@@ -1,0 +1,31 @@
+= Rogue Browser
+
+this is my attempt to create a web browser specifically designed for Googlebooks
+
+it is heavily influenced by Chromium's source code
+
+but
+
+written in Flutter/Dart for `android` only +
+SDK 37 only+
+
+as such +
+most of the non-UI code will probably be a Dart translation of existing code not written by me +
+thus, i'm keeping the Chromium LICENSE file, as is
+
+just note that **this is not their creation nor supported by them or Google** +
+**do not report errors to the Chromium Projects or Google**
+
+rather +
+use GitHub for that so i can take care of it
+
+== NOTICE
+
+if this project fails +
+it will be deleted from this repo
+
+'''
+
+wish me luck
+
+**Sarah Rogue**
