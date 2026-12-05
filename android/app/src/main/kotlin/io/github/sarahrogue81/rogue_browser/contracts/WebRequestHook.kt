@@ -15,4 +15,11 @@ interface WebRequestHook {
         request: WebResourceRequest,
         profileId: String,
     ): WebResourceResponse?
+
+    /**
+     * The app itself is about to load [url] in [webView] (user navigation,
+     * extension popup, `chrome.tabs`), as opposed to a page navigating.
+     * Called on the UI thread before `WebView.loadUrl`.
+     */
+    fun onAppNavigation(webView: WebView, url: String) {}
 }

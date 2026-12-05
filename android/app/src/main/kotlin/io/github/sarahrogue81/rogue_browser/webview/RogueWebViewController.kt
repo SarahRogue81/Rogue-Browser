@@ -179,6 +179,7 @@ class RogueWebViewController(
         webView.addJavascriptInterface(NativeJsBridge(), "__rogueNative")
 
         if (initialUrl.isNotBlank() && initialUrl != "about:blank") {
+            webRequestHookProvider()?.onAppNavigation(webView, initialUrl)
             webView.loadUrl(initialUrl)
         }
     }
@@ -207,6 +208,7 @@ class RogueWebViewController(
                     return
                 }
                 val headers = call.argument<Map<String, String>>("headers")
+                webRequestHookProvider()?.onAppNavigation(webView, url)
                 if (!headers.isNullOrEmpty()) {
                     webView.loadUrl(url, headers)
                 } else {

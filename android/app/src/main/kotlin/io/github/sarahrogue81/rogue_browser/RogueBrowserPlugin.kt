@@ -50,6 +50,10 @@ class RogueBrowserPlugin :
             return SharedExtensionRuntime.assetServer.intercept(webView, request, profileId)
                 ?: SharedExtensionRuntime.dnrInterceptor.intercept(webView, request, profileId)
         }
+
+        override fun onAppNavigation(webView: WebView, url: String) {
+            SharedExtensionRuntime.assetServer.onAppNavigation(webView, url)
+        }
     }
 
     private val deduplicatedPageLifecycleHook = object : PageLifecycleHook {

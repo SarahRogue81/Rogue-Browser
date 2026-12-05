@@ -37,6 +37,13 @@ class ExtensionAssetServer : WebRequestHook {
     @Volatile
     var customChromeApiFactoryJs: String? = null
 
+    internal val navigationGuard = ExtensionNavigationGuard()
+
+    /** The app is about to load [url] in [webView] (user, popup, or chrome.tabs). */
+    override fun onAppNavigation(webView: WebView, url: String) {
+        navigationGuard.allowAppNavigation(webView, url)
+    }
+
     fun registerExtension(
         extensionId: String,
         installPath: String,
@@ -75,6 +82,7 @@ class ExtensionAssetServer : WebRequestHook {
     ): WebResourceResponse? {
         val uri = request.url ?: return null
         if (!uri.scheme.equals("chrome-extension", ignoreCase = true)) {
+            if (request.isForMainFrame) navigationGuard.noteWebMainFrame(webView)
             return null
         }
 
@@ -89,6 +97,7 @@ class ExtensionAssetServer : WebRequestHook {
             isInternalRedirect = false,
             initiatorUrl = initiatorUrl,
             isMainFrame = request.isForMainFrame,
+            viewKey = webView,
         )
     }
 
@@ -97,6 +106,7 @@ class ExtensionAssetServer : WebRequestHook {
         isInternalRedirect: Boolean = false,
         initiatorUrl: String? = null,
         isMainFrame: Boolean = true,
+        viewKey: Any? = null,
     ): WebResourceResponse? {
         val uri = try {
             Uri.parse(url)
@@ -136,8 +146,11 @@ class ExtensionAssetServer : WebRequestHook {
             return forbiddenResponse()
         }
 
-        if (!isAuthorized(entry, relativePath, isInternalRedirect, initiatorUrl, isMainFrame)) {
+        if (!isAuthorized(entry, relativePath, url, isInternalRedirect, initiatorUrl, isMainFrame, viewKey)) {
             return forbiddenResponse()
+        }
+        if (isMainFrame && viewKey != null) {
+            navigationGuard.recordMainFrame(viewKey, url, entry.extensionId)
         }
 
         if (!target.exists() || !target.isFile) {
@@ -180,48 +193,65 @@ class ExtensionAssetServer : WebRequestHook {
         )
     }
 
-    private fun isAuthorized(
+    /**
+     * Whether a request for [relativePath] of [entry] may be served.
+     *
+     * Allowed: DNR redirects declared by the extension; requests made by the
+     * extension's own pages; top-level pages the app opened or that were
+     * already allowed in this WebView (see [ExtensionNavigationGuard]);
+     * requests with no Origin/Referer while the extension's own page is the
+     * top-level document; and `web_accessible_resources` for the initiating
+     * site or extension. A request with no initiator from any other context is
+     * treated as coming from an unknown web page (a page can strip its
+     * Referer), so it only gets resources accessible to every site.
+     */
+    internal fun isAuthorized(
         entry: ExtensionAssetEntry,
         relativePath: String,
+        requestUrl: String,
         isInternalRedirect: Boolean,
         initiatorUrl: String?,
         isMainFrame: Boolean,
+        viewKey: Any?,
     ): Boolean {
         if (isInternalRedirect) {
             return true
         }
-        if (initiatorUrl.isNullOrBlank() && isMainFrame) {
+
+        val initiator = initiatorUrl?.takeIf { it.isNotBlank() }
+            ?.let { ExtensionPatternMatcher.splitUrl(it) }
+        val initiatorExtId = initiator
+            ?.takeIf { it.scheme == "chrome-extension" }
+            ?.host?.lowercase(Locale.ROOT)
+        if (initiatorExtId == entry.extensionId) {
             return true
         }
 
-        val initiatorUri = try {
-            if (initiatorUrl.isNullOrBlank()) null else Uri.parse(initiatorUrl)
-        } catch (_: Exception) {
-            null
+        if (viewKey != null) {
+            if (isMainFrame && navigationGuard.isAllowedMainFrame(viewKey, requestUrl)) {
+                return true
+            }
+            if (initiator == null &&
+                navigationGuard.mainFrameExtensionId(viewKey) == entry.extensionId
+            ) {
+                return true
+            }
         }
 
-        val initiatorScheme = initiatorUri?.scheme?.lowercase(Locale.ROOT)
-        val initiatorHost = initiatorUri?.host?.lowercase(Locale.ROOT)
-        if (initiatorScheme == "chrome-extension" && initiatorHost == entry.extensionId) {
-            return true
-        }
-
-        val initiatorExtId = if (initiatorScheme == "chrome-extension") initiatorHost else null
         for (rule in entry.webAccessibleRules) {
             val resourceMatches = rule.resources.any { glob ->
                 matchesGlob(glob.trimStart('/'), relativePath)
             }
             if (!resourceMatches) continue
 
-            if (!initiatorUrl.isNullOrBlank() && rule.matches.isNotEmpty()) {
-                if (rule.matches.any { pattern ->
-                        ExtensionPatternMatcher.matchesPattern(pattern, initiatorUrl)
-                    }
-                ) {
+            if (initiator != null && initiatorExtId == null) {
+                if (rule.matches.any { ExtensionPatternMatcher.matchesPattern(it, initiatorUrl!!) }) {
                     return true
                 }
             }
-
+            if (initiator == null && rule.matches.any { it in ALL_SITES_PATTERNS }) {
+                return true
+            }
             if (initiatorExtId != null && rule.extensionIds.isNotEmpty()) {
                 if (rule.extensionIds.contains("*") ||
                     rule.extensionIds.any { it.equals(initiatorExtId, ignoreCase = true) }
@@ -310,6 +340,11 @@ class ExtensionAssetServer : WebRequestHook {
             mapOf("Cache-Control" to "no-store"),
             ByteArrayInputStream(ByteArray(0)),
         )
+    }
+
+    private companion object {
+        /** web_accessible_resources match patterns that cover every site. */
+        val ALL_SITES_PATTERNS = setOf("<all_urls>", "*://*/*")
     }
 
     private fun forbiddenResponse(): WebResourceResponse {

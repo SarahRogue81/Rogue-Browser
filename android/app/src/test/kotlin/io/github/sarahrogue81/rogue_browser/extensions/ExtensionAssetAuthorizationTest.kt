@@ -1,0 +1,115 @@
+package io.github.sarahrogue81.rogue_browser.extensions
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.io.File
+
+class ExtensionAssetAuthorizationTest {
+    private val ext = "abcdefghijklmnopabcdefghijklmnop"
+    private val other = "ponmlkjihgfedcbaponmlkjihgfedcba"
+    private val base = "chrome-extension://$ext"
+
+    private lateinit var server: ExtensionAssetServer
+    private lateinit var entry: ExtensionAssetEntry
+    private val tab = Any() // stands in for a WebView
+    private val otherTab = Any()
+
+    @Before
+    fun setUp() {
+        server = ExtensionAssetServer()
+        entry = ExtensionAssetEntry(
+            extensionId = ext,
+            canonicalRoot = File("/nonexistent"),
+            webAccessibleRules = listOf(
+                WebAccessibleRule(resources = listOf("public/*"), matches = listOf("<all_urls>")),
+                WebAccessibleRule(resources = listOf("partner.html"), matches = listOf("https://partner.test/*")),
+                WebAccessibleRule(resources = listOf("shared.js"), extensionIds = listOf(other)),
+            ),
+        )
+    }
+
+    private fun allowed(
+        path: String,
+        initiator: String? = null,
+        mainFrame: Boolean = true,
+        view: Any? = tab,
+        internalRedirect: Boolean = false,
+    ) = server.isAuthorized(entry, path, "$base/$path", internalRedirect, initiator, mainFrame, view)
+
+    @Test
+    fun webPageCannotOpenPrivatePagesEvenWithReferrerStripped() {
+        // The old rule let any top-level navigation without a Referer through.
+        assertFalse(allowed("options.html", initiator = null))
+        assertFalse(allowed("options.html", initiator = "https://evil.test/"))
+        assertFalse(allowed("options.html", initiator = "https://evil.test/", mainFrame = false))
+        assertFalse(allowed("options.html", initiator = null, mainFrame = false))
+    }
+
+    @Test
+    fun appOpenedPagesAreAllowedAndStayAllowedForReloadAndHistory() {
+        server.navigationGuard.allowAppNavigation(tab, "$base/options.html#section")
+        assertTrue(allowed("options.html"))
+        // Still allowed later (reload, back/forward) ...
+        assertTrue(allowed("options.html"))
+        // ... but only that URL, only in that WebView.
+        assertFalse(allowed("popup.html"))
+        assertFalse(allowed("options.html", view = otherTab))
+        assertFalse(
+            server.isAuthorized(entry, "options.html", "$base/options.html?evil=1", false, null, true, tab),
+        )
+    }
+
+    @Test
+    fun extensionPageMayLoadAndNavigateWithinItself() {
+        server.navigationGuard.allowAppNavigation(tab, "$base/popup.html")
+        assertTrue(allowed("popup.html"))
+        server.navigationGuard.recordMainFrame(tab, "$base/popup.html", ext)
+        // Subresources and further navigation, even without a Referer.
+        assertTrue(allowed("popup.js", mainFrame = false))
+        assertTrue(allowed("options.html"))
+        // With a Referer from its own origin, from any WebView.
+        assertTrue(allowed("secret.json", initiator = "$base/popup.html", mainFrame = false, view = null))
+
+        // Once the tab moves to a web page, that context is gone.
+        server.navigationGuard.noteWebMainFrame(tab)
+        assertFalse(allowed("secret.json", mainFrame = false))
+        assertTrue(allowed("popup.html")) // history entry still fine
+    }
+
+    @Test
+    fun anotherExtensionsPageGetsNoAccess() {
+        server.navigationGuard.recordMainFrame(tab, "chrome-extension://$other/page.html", other)
+        assertFalse(allowed("options.html", mainFrame = false))
+        assertFalse(allowed("options.html", initiator = "chrome-extension://$other/page.html"))
+        // ... except resources shared with it by extension ID.
+        assertTrue(allowed("shared.js", initiator = "chrome-extension://$other/page.html", mainFrame = false))
+    }
+
+    @Test
+    fun webAccessibleResourcesFollowTheirMatches() {
+        assertTrue(allowed("public/logo.png", initiator = "https://any.test/", mainFrame = false))
+        // Accessible to every site, so a missing initiator is fine.
+        assertTrue(allowed("public/logo.png", initiator = null, mainFrame = false))
+        assertTrue(allowed("partner.html", initiator = "https://partner.test/x"))
+        assertFalse(allowed("partner.html", initiator = "https://evil.test/"))
+        // A stripped Referer must not unlock site-restricted resources.
+        assertFalse(allowed("partner.html", initiator = null))
+    }
+
+    @Test
+    fun declaredDnrRedirectsAreAllowed() {
+        assertTrue(allowed("options.html", internalRedirect = true, view = null))
+    }
+
+    @Test
+    fun navigationKeyNormalizes() {
+        assertEquals("$base/", ExtensionNavigationGuard.navigationKey("CHROME-EXTENSION://${ext.uppercase()}"))
+        assertEquals("$base/a?b=1", ExtensionNavigationGuard.navigationKey("$base/a?b=1#frag"))
+        assertNull(ExtensionNavigationGuard.navigationKey("https://example.com/"))
+        assertNull(ExtensionNavigationGuard.navigationKey("chrome-extension:///x"))
+    }
+}
