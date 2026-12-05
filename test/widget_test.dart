@@ -1,30 +1,183 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
+import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:rogue_browser/main.dart';
+import 'package:rogue_browser/src/contracts/app_keys.dart';
+import 'package:rogue_browser/src/contracts/persistence_port.dart';
+import 'package:rogue_browser/src/contracts/webview_port.dart';
+
+class _StubWebViewController implements WebViewControllerPort {
+  _StubWebViewController(this.viewId);
+
+  @override
+  final int viewId;
+  final StreamController<WebViewEvent> _events =
+      StreamController<WebViewEvent>.broadcast();
+
+  @override
+  Stream<WebViewEvent> get events => _events.stream;
+
+  @override
+  Future<void> loadUrl(String url, {Map<String, String>? headers}) async {}
+
+  @override
+  Future<void> reload() async {}
+
+  @override
+  Future<void> stopLoading() async {}
+
+  @override
+  Future<void> goBack() async {}
+
+  @override
+  Future<void> goForward() async {}
+
+  @override
+  Future<String?> evaluateJavascript(String script) async => null;
+
+  @override
+  Future<void> setUserAgent(String userAgent) async {}
+
+  @override
+  Future<void> setProfileContext(
+    String profileId, {
+    bool incognito = false,
+  }) async {}
+
+  @override
+  Future<void> findAllAsync(String query) async {}
+
+  @override
+  Future<void> findNext({bool forward = true}) async {}
+
+  @override
+  Future<void> clearMatches() async {}
+
+  @override
+  Future<void> printPage({String? jobName}) async {}
+
+  @override
+  Future<void> execEditCommand(WebViewEditCommand command) async {}
+
+  @override
+  Future<String?> saveWebArchive(String filePath) async => null;
+
+  @override
+  Future<String?> captureHtml() async => null;
+
+  @override
+  Future<bool> enterPip() async => false;
+
+  @override
+  Future<void> respondExtensionMessage(
+    String requestId, {
+    dynamic result,
+    String? error,
+  }) async {}
+
+  @override
+  Future<void> dispose() async {
+    await _events.close();
+  }
+}
+
+class _StubWebViewFactory implements WebViewFactory {
+  int _nextId = 1;
+
+  @override
+  Widget buildView({
+    Key? key,
+    required WebViewCreationParams params,
+    required void Function(WebViewControllerPort controller) onControllerCreated,
+  }) {
+    return _StubWebViewPlaceholder(
+      key: key,
+      onMount: () => onControllerCreated(_StubWebViewController(_nextId++)),
+    );
+  }
+}
+
+class _StubWebViewPlaceholder extends StatefulWidget {
+  const _StubWebViewPlaceholder({super.key, required this.onMount});
+
+  final VoidCallback onMount;
+
+  @override
+  State<_StubWebViewPlaceholder> createState() =>
+      _StubWebViewPlaceholderState();
+}
+
+class _StubWebViewPlaceholderState extends State<_StubWebViewPlaceholder> {
+  @override
+  void initState() {
+    super.initState();
+    scheduleMicrotask(widget.onMount);
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.expand();
+}
+
+Future<void> _settleWithPlatformChannels(
+  WidgetTester tester,
+  Finder readyFinder,
+) async {
+  for (var i = 0; i < 20; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 20)),
+    );
+    await tester.pump();
+    if (readyFinder.evaluate().isNotEmpty) {
+      break;
+    }
+  }
+  await tester.pumpAndSettle();
+}
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  testWidgets('RogueBrowserApp renders wired BrowserShell', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(
+      RogueBrowserApp(persistenceStore: InMemoryPersistenceStore()),
+    );
+    await _settleWithPlatformChannels(
+      tester,
+      find.byKey(AppKeys.browserToolbar),
+    );
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+    expect(find.byKey(AppKeys.browserShell), findsOneWidget);
+    expect(find.byKey(AppKeys.tabStrip), findsOneWidget);
+    expect(find.byKey(AppKeys.browserToolbar), findsOneWidget);
+    expect(find.byKey(AppKeys.newTabPage), findsOneWidget);
+    expect(find.text('Rogue Browser'), findsOneWidget);
+  });
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
+  testWidgets('RoguePwaApp renders wired PwaShell and title', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(
+      RoguePwaApp(
+        appId: 'pwa_1',
+        initialUrl: 'https://example.com',
+        title: 'Example App',
+        profileId: 'default',
+        persistenceStore: InMemoryPersistenceStore(),
+        webViewFactory: _StubWebViewFactory(),
+      ),
+    );
+    await _settleWithPlatformChannels(
+      tester,
+      find.byKey(AppKeys.pwaExtensionsButton),
+    );
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    expect(find.byKey(AppKeys.pwaShell), findsOneWidget);
+    expect(find.byKey(AppKeys.pwaTitleBar), findsOneWidget);
+    expect(find.byKey(AppKeys.pwaExtensionsButton), findsOneWidget);
+    expect(find.byKey(AppKeys.pwaMenuButton), findsOneWidget);
+    expect(find.text('Example App'), findsOneWidget);
+    expect(find.text('https://example.com'), findsOneWidget);
   });
 }

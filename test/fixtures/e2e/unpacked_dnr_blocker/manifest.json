@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "Rogue E2E DNR Blocker",
+  "version": "1.0.0",
+  "description": "Synthetic MV3 declarativeNetRequest blocker and redirector for E2E testing.",
+  "permissions": ["declarativeNetRequest"],
+  "host_permissions": ["<all_urls>"],
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "ruleset_1",
+        "enabled": true,
+        "path": "rules.json"
+      }
+    ]
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Rogue DNR Blocker",
+    "default_icon": {
+      "48": "icon48.png"
+    }
+  },
+  "icons": {
+    "48": "icon48.png"
+  }
+}

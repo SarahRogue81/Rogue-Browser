@@ -1,0 +1,325 @@
+package io.github.sarahrogue81.rogue_browser.extensions
+
+import android.net.Uri
+import android.webkit.MimeTypeMap
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import io.github.sarahrogue81.rogue_browser.contracts.WebRequestHook
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileInputStream
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+
+data class WebAccessibleRule(
+    val resources: List<String>,
+    val matches: List<String> = emptyList(),
+    val extensionIds: List<String> = emptyList(),
+    val useDynamicUrl: Boolean = false,
+)
+
+data class ExtensionAssetEntry(
+    val extensionId: String,
+    val canonicalRoot: File,
+    val webAccessibleRules: List<WebAccessibleRule> = emptyList(),
+    val manifestJson: String? = null,
+)
+
+/**
+ * Serves `chrome-extension://<id>/<path>` assets directly from unpacked local extension
+ * directories, enforcing canonical path traversal checks, `web_accessible_resources`,
+ * and synchronous `<head>` `chrome.*` shim injection on HTML pages.
+ */
+class ExtensionAssetServer : WebRequestHook {
+    private val extensions = ConcurrentHashMap<String, ExtensionAssetEntry>()
+
+    @Volatile
+    var customChromeApiFactoryJs: String? = null
+
+    fun registerExtension(
+        extensionId: String,
+        installPath: String,
+        webAccessibleResources: List<WebAccessibleRule> = emptyList(),
+        manifestJson: String? = null,
+    ) {
+        val cleanId = extensionId.lowercase(Locale.ROOT)
+        val canonicalRoot = File(installPath).canonicalFile
+        val existing = extensions[cleanId]
+        extensions[cleanId] = ExtensionAssetEntry(
+            extensionId = cleanId,
+            canonicalRoot = canonicalRoot,
+            webAccessibleRules = webAccessibleResources,
+            manifestJson = manifestJson ?: existing?.manifestJson,
+        )
+    }
+
+    fun setManifestJson(extensionId: String, manifestJson: String?) {
+        val cleanId = extensionId.lowercase(Locale.ROOT)
+        val existing = extensions[cleanId] ?: return
+        extensions[cleanId] = existing.copy(manifestJson = manifestJson)
+    }
+
+    fun unregisterExtension(extensionId: String) {
+        extensions.remove(extensionId.lowercase(Locale.ROOT))
+    }
+
+    fun clear() {
+        extensions.clear()
+    }
+
+    override fun intercept(
+        webView: WebView,
+        request: WebResourceRequest,
+        profileId: String,
+    ): WebResourceResponse? {
+        val uri = request.url ?: return null
+        if (!uri.scheme.equals("chrome-extension", ignoreCase = true)) {
+            return null
+        }
+
+        val headers = request.requestHeaders
+        val initiatorUrl = headers?.get("Origin")
+            ?: headers?.get("origin")
+            ?: headers?.get("Referer")
+            ?: headers?.get("referer")
+
+        return serveExtensionUrl(
+            url = uri.toString(),
+            isInternalRedirect = false,
+            initiatorUrl = initiatorUrl,
+            isMainFrame = request.isForMainFrame,
+        )
+    }
+
+    fun serveExtensionUrl(
+        url: String,
+        isInternalRedirect: Boolean = false,
+        initiatorUrl: String? = null,
+        isMainFrame: Boolean = true,
+    ): WebResourceResponse? {
+        val uri = try {
+            Uri.parse(url)
+        } catch (_: Exception) {
+            return notFoundResponse()
+        }
+        if (!uri.scheme.equals("chrome-extension", ignoreCase = true)) {
+            return null
+        }
+
+        val extensionId = uri.host?.lowercase(Locale.ROOT) ?: return notFoundResponse()
+        val entry = extensions[extensionId] ?: return notFoundResponse()
+
+        val rawPath = uri.path ?: ""
+        val relativePath = rawPath.trimStart('/')
+        if (relativePath.isEmpty() ||
+            relativePath.contains('\u0000') ||
+            relativePath.contains('\\') ||
+            relativePath.split('/').any { it == ".." }
+        ) {
+            return forbiddenResponse()
+        }
+
+        val target = try {
+            File(entry.canonicalRoot, relativePath).canonicalFile
+        } catch (_: Exception) {
+            return forbiddenResponse()
+        }
+
+        val rootPath = entry.canonicalRoot.path
+        val rootPrefix = if (rootPath.endsWith(File.separator)) {
+            rootPath
+        } else {
+            rootPath + File.separator
+        }
+        if (!target.path.startsWith(rootPrefix)) {
+            return forbiddenResponse()
+        }
+
+        if (!isAuthorized(entry, relativePath, isInternalRedirect, initiatorUrl, isMainFrame)) {
+            return forbiddenResponse()
+        }
+
+        if (!target.exists() || !target.isFile) {
+            return notFoundResponse()
+        }
+
+        val mimeType = detectMimeType(relativePath)
+        val headers = mapOf(
+            "Access-Control-Allow-Origin" to "*",
+            "Cache-Control" to "no-store",
+        )
+
+        if (mimeType == "text/html" && entry.manifestJson != null) {
+            val html = target.readText(Charsets.UTF_8)
+            val shimJs = ChromeShimSupport.buildExtensionShimJs(
+                extensionId = entry.extensionId,
+                manifestJson = entry.manifestJson,
+                factoryOverride = customChromeApiFactoryJs,
+            )
+            val injectedHtml = injectHeadShim(html, shimJs)
+            val bytes = injectedHtml.toByteArray(Charsets.UTF_8)
+            return WebResourceResponse(
+                "text/html",
+                "utf-8",
+                200,
+                "OK",
+                headers,
+                ByteArrayInputStream(bytes),
+            )
+        }
+
+        val encoding = if (isTextMimeType(mimeType)) "utf-8" else null
+        return WebResourceResponse(
+            mimeType,
+            encoding,
+            200,
+            "OK",
+            headers,
+            FileInputStream(target),
+        )
+    }
+
+    private fun isAuthorized(
+        entry: ExtensionAssetEntry,
+        relativePath: String,
+        isInternalRedirect: Boolean,
+        initiatorUrl: String?,
+        isMainFrame: Boolean,
+    ): Boolean {
+        if (isInternalRedirect) {
+            return true
+        }
+        if (initiatorUrl.isNullOrBlank() && isMainFrame) {
+            return true
+        }
+
+        val initiatorUri = try {
+            if (initiatorUrl.isNullOrBlank()) null else Uri.parse(initiatorUrl)
+        } catch (_: Exception) {
+            null
+        }
+
+        val initiatorScheme = initiatorUri?.scheme?.lowercase(Locale.ROOT)
+        val initiatorHost = initiatorUri?.host?.lowercase(Locale.ROOT)
+        if (initiatorScheme == "chrome-extension" && initiatorHost == entry.extensionId) {
+            return true
+        }
+
+        val initiatorExtId = if (initiatorScheme == "chrome-extension") initiatorHost else null
+        for (rule in entry.webAccessibleRules) {
+            val resourceMatches = rule.resources.any { glob ->
+                matchesGlob(glob.trimStart('/'), relativePath)
+            }
+            if (!resourceMatches) continue
+
+            if (!initiatorUrl.isNullOrBlank() && rule.matches.isNotEmpty()) {
+                if (rule.matches.any { pattern ->
+                        ExtensionPatternMatcher.matchesPattern(pattern, initiatorUrl)
+                    }
+                ) {
+                    return true
+                }
+            }
+
+            if (initiatorExtId != null && rule.extensionIds.isNotEmpty()) {
+                if (rule.extensionIds.contains("*") ||
+                    rule.extensionIds.any { it.equals(initiatorExtId, ignoreCase = true) }
+                ) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private fun injectHeadShim(html: String, shimJs: String): String {
+        val safeJs = shimJs.replace(Regex("</script", RegexOption.IGNORE_CASE), "<\\/script")
+        val scriptTag = "<script data-rogue-chrome-shim=\"1\">$safeJs</script>"
+        val headRegex = Regex("<head(?:\\s[^>]*)?>", RegexOption.IGNORE_CASE)
+        val headMatch = headRegex.find(html)
+        if (headMatch != null) {
+            val idx = headMatch.range.last + 1
+            return html.substring(0, idx) + scriptTag + html.substring(idx)
+        }
+        val scriptRegex = Regex("<script\\b", RegexOption.IGNORE_CASE)
+        val scriptMatch = scriptRegex.find(html)
+        if (scriptMatch != null) {
+            val idx = scriptMatch.range.first
+            return html.substring(0, idx) + scriptTag + html.substring(idx)
+        }
+        val htmlRegex = Regex("<html(?:\\s[^>]*)?>", RegexOption.IGNORE_CASE)
+        val htmlMatch = htmlRegex.find(html)
+        if (htmlMatch != null) {
+            val idx = htmlMatch.range.last + 1
+            return html.substring(0, idx) + scriptTag + html.substring(idx)
+        }
+        return scriptTag + html
+    }
+
+    private fun matchesGlob(glob: String, value: String): Boolean {
+        val sb = StringBuilder("^")
+        for (ch in glob) {
+            when (ch) {
+                '*' -> sb.append(".*")
+                '?' -> sb.append('.')
+                else -> sb.append(ExtensionPatternMatcher.escapeRegexChar(ch))
+            }
+        }
+        sb.append('$')
+        return Regex(sb.toString()).matches(value)
+    }
+
+    private fun detectMimeType(path: String): String {
+        val ext = path.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        return when (ext) {
+            "html", "htm" -> "text/html"
+            "js", "mjs" -> "application/javascript"
+            "css" -> "text/css"
+            "json" -> "application/json"
+            "png" -> "image/png"
+            "jpg", "jpeg" -> "image/jpeg"
+            "gif" -> "image/gif"
+            "svg" -> "image/svg+xml"
+            "webp" -> "image/webp"
+            "ico" -> "image/x-icon"
+            "woff" -> "font/woff"
+            "woff2" -> "font/woff2"
+            "ttf" -> "font/ttf"
+            "otf" -> "font/otf"
+            "wasm" -> "application/wasm"
+            "txt", "md" -> "text/plain"
+            else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+                ?: "application/octet-stream"
+        }
+    }
+
+    private fun isTextMimeType(mimeType: String): Boolean {
+        return mimeType.startsWith("text/") ||
+            mimeType == "application/javascript" ||
+            mimeType == "application/json" ||
+            mimeType == "image/svg+xml"
+    }
+
+    private fun notFoundResponse(): WebResourceResponse {
+        return WebResourceResponse(
+            "text/plain",
+            "utf-8",
+            404,
+            "Not Found",
+            mapOf("Cache-Control" to "no-store"),
+            ByteArrayInputStream(ByteArray(0)),
+        )
+    }
+
+    private fun forbiddenResponse(): WebResourceResponse {
+        return WebResourceResponse(
+            "text/plain",
+            "utf-8",
+            403,
+            "Forbidden",
+            mapOf("Cache-Control" to "no-store"),
+            ByteArrayInputStream(ByteArray(0)),
+        )
+    }
+}

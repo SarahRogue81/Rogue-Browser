@@ -1,0 +1,78 @@
+import 'package:flutter/foundation.dart';
+
+import 'models.dart';
+
+const String kExtensionsMethodChannel = 'rogue_browser/extensions';
+
+@immutable
+class ExtensionInstallResult {
+  const ExtensionInstallResult({
+    required this.success,
+    this.extension,
+    this.errorMessage,
+  });
+
+  final bool success;
+  final ExtensionRecord? extension;
+  final String? errorMessage;
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is ExtensionInstallResult &&
+        other.success == success &&
+        other.extension == extension &&
+        other.errorMessage == errorMessage;
+  }
+
+  @override
+  int get hashCode => Object.hash(success, extension, errorMessage);
+}
+
+abstract interface class ExtensionServicePort {
+  Stream<List<ExtensionRecord>> get extensionsStream;
+  List<ExtensionRecord> get installedExtensions;
+
+  Future<void> initialize();
+  Future<ExtensionInstallResult> installFromCrxBytes(
+    Uint8List crxBytes, {
+    String? extensionIdHint,
+    String? profileId,
+  });
+  Future<ExtensionInstallResult> installFromCws({
+    required String extensionId,
+    String? crxUrl,
+    String? profileId,
+  });
+  Future<void> uninstall(String extensionId);
+  Future<void> setEnabled({
+    required String extensionId,
+    required String profileId,
+    required bool enabled,
+  });
+  Future<void> setPinned({
+    required String extensionId,
+    required String profileId,
+    required bool pinned,
+  });
+  Future<void> setFullAccess({
+    required String extensionId,
+    required String profileId,
+    required bool fullAccess,
+  });
+  List<ExtensionRecord> getActiveExtensions({
+    required String profileId,
+    String? url,
+  });
+  List<ExtensionRecord> getPinnedExtensions(String profileId);
+  List<ExtensionRecord> getFullAccessExtensions(String profileId);
+  Future<dynamic> handleJsApiCall({
+    required String extensionId,
+    required String profileId,
+    required String namespace,
+    required String method,
+    Map<String, dynamic> args = const <String, dynamic>{},
+  });
+  Future<void> syncNative(String profileId);
+  String? resolveExtensionAssetUrl(String extensionId, String relativePath);
+}

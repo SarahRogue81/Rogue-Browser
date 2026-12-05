@@ -1,0 +1,18 @@
+package io.github.sarahrogue81.rogue_browser.contracts
+
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+
+/**
+ * Synchronous request interception hook evaluated in WebViewClient.shouldInterceptRequest.
+ * Implementations MUST be thread-safe and non-blocking (never await Dart platform channels),
+ * because Android WebView invokes shouldInterceptRequest on a background thread.
+ */
+interface WebRequestHook {
+    fun intercept(
+        webView: WebView,
+        request: WebResourceRequest,
+        profileId: String,
+    ): WebResourceResponse?
+}

@@ -1,0 +1,606 @@
+package io.github.sarahrogue81.rogue_browser.webview
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.PictureInPictureParams
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.print.PrintManager
+import android.util.Rational
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.URLUtil
+import android.webkit.WebSettings
+import android.webkit.WebView
+import io.github.sarahrogue81.rogue_browser.contracts.PageLifecycleHook
+import io.github.sarahrogue81.rogue_browser.contracts.WebRequestHook
+import io.github.sarahrogue81.rogue_browser.media.MediaSessionCoordinator
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.platform.PlatformView
+import org.json.JSONObject
+import org.json.JSONTokener
+import java.io.File
+
+@SuppressLint("SetJavaScriptEnabled")
+class RogueWebViewController(
+    private val context: Context,
+    messenger: BinaryMessenger,
+    val viewId: Int,
+    val tabId: String,
+    initialProfileId: String,
+    initialIncognito: Boolean,
+    initialUrl: String,
+    initialUserAgent: String,
+    val isPwa: Boolean,
+    private val activityProvider: () -> Activity?,
+    private val webRequestHookProvider: () -> WebRequestHook?,
+    private val pageLifecycleHookProvider: () -> PageLifecycleHook?,
+    private val onDisposed: () -> Unit,
+) : PlatformView, MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val methodChannel = MethodChannel(messenger, "rogue_browser/webview/$viewId")
+    private val eventChannel = EventChannel(messenger, "rogue_browser/webview/$viewId/events")
+
+    @Volatile
+    private var profileId: String = initialProfileId
+
+    @Volatile
+    private var incognito: Boolean = initialIncognito
+
+    @Volatile
+    private var eventSink: EventChannel.EventSink? = null
+
+    @Volatile
+    private var disposed: Boolean = false
+
+    val webView: WebView = WebView(context)
+
+    private val mediaSessionCoordinator = MediaSessionCoordinator(
+        context = context,
+        controlAction = { action ->
+            mainHandler.post {
+                if (!disposed) {
+                    webView.evaluateJavascript(
+                        "window.__rogueMediaControl && window.__rogueMediaControl(${JSONObject.quote(action)});",
+                        null,
+                    )
+                }
+            }
+        },
+        onStateChanged = { state ->
+            emitEvent(
+                mapOf(
+                    "type" to "onMediaStateChanged",
+                    "state" to state,
+                ),
+            )
+        },
+    )
+
+    private val chromeClient = RogueWebChromeClient(
+        activityProvider = { resolveActivity() },
+        mediaSessionCoordinator = mediaSessionCoordinator,
+        emitEvent = { event -> emitEvent(event) },
+    )
+
+    private val webViewClient = RogueWebViewClient(
+        profileIdProvider = { profileId },
+        webRequestHookProvider = webRequestHookProvider,
+        pageLifecycleHookProvider = pageLifecycleHookProvider,
+        emitEvent = { event -> emitEvent(event) },
+    )
+
+    init {
+        methodChannel.setMethodCallHandler(this)
+        eventChannel.setStreamHandler(this)
+
+        webView.layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        )
+
+        @Suppress("DEPRECATION")
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            databaseEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            setSupportZoom(true)
+            builtInZoomControls = true
+            displayZoomControls = false
+            javaScriptCanOpenWindowsAutomatically = true
+            setSupportMultipleWindows(true)
+            allowContentAccess = true
+            allowFileAccess = false
+            userAgentString = initialUserAgent
+        }
+
+        CookieManager.getInstance().apply {
+            setAcceptCookie(true)
+            setAcceptThirdPartyCookies(webView, !incognito)
+        }
+
+        webView.webChromeClient = chromeClient
+        webView.webViewClient = webViewClient
+
+        webView.setFindListener { activeMatchOrdinal, numberOfMatches, isDoneCounting ->
+            emitEvent(
+                mapOf(
+                    "type" to "onFindResult",
+                    "activeMatchOrdinal" to activeMatchOrdinal,
+                    "numberOfMatches" to numberOfMatches,
+                    "isDoneCounting" to isDoneCounting,
+                ),
+            )
+        }
+
+        webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, contentLength ->
+            if (RogueWebViewClient.isCwsCrxUrl(url)) {
+                val extId = RogueWebViewClient.extractExtensionId(url) ?: ""
+                emitEvent(
+                    mapOf(
+                        "type" to "onCwsInstallRequested",
+                        "extensionId" to extId,
+                        "crxUrl" to url,
+                        "pageUrl" to webView.url,
+                    ),
+                )
+            } else {
+                val guessed = URLUtil.guessFileName(url, contentDisposition, mimetype)
+                emitEvent(
+                    mapOf(
+                        "type" to "onDownloadRequested",
+                        "url" to url,
+                        "suggestedFilename" to guessed,
+                        "mimeType" to mimetype,
+                        "contentDisposition" to contentDisposition,
+                        "contentLength" to if (contentLength >= 0) contentLength else null,
+                        "userAgent" to userAgent,
+                    ),
+                )
+            }
+        }
+
+        webView.addJavascriptInterface(NativeJsBridge(), "__rogueNative")
+
+        if (initialUrl.isNotBlank() && initialUrl != "about:blank") {
+            webView.loadUrl(initialUrl)
+        }
+    }
+
+    override fun getView(): View = webView
+
+    override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+        eventSink = events
+    }
+
+    override fun onCancel(arguments: Any?) {
+        eventSink = null
+    }
+
+    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        if (disposed && call.method != "dispose") {
+            result.error("DISPOSED", "WebView($viewId) has been disposed", null)
+            return
+        }
+
+        when (call.method) {
+            "loadUrl" -> {
+                val url = call.argument<String>("url")
+                if (url.isNullOrBlank()) {
+                    result.error("INVALID_ARGS", "url is required", null)
+                    return
+                }
+                val headers = call.argument<Map<String, String>>("headers")
+                if (!headers.isNullOrEmpty()) {
+                    webView.loadUrl(url, headers)
+                } else {
+                    webView.loadUrl(url)
+                }
+                result.success(null)
+            }
+            "reload" -> {
+                webView.reload()
+                result.success(null)
+            }
+            "stopLoading" -> {
+                webView.stopLoading()
+                result.success(null)
+            }
+            "goBack" -> {
+                if (webView.canGoBack()) {
+                    webView.goBack()
+                }
+                result.success(null)
+            }
+            "goForward" -> {
+                if (webView.canGoForward()) {
+                    webView.goForward()
+                }
+                result.success(null)
+            }
+            "evaluateJavascript" -> {
+                val script = call.argument<String>("script") ?: ""
+                webView.evaluateJavascript(script) { value ->
+                    result.success(value)
+                }
+            }
+            "setUserAgent" -> {
+                val userAgent = call.argument<String>("userAgent") ?: DEFAULT_DESKTOP_USER_AGENT
+                webView.settings.userAgentString = userAgent
+                result.success(null)
+            }
+            "setProfileContext" -> {
+                val newProfileId = call.argument<String>("profileId") ?: profileId
+                val newIncognito = call.argument<Boolean>("incognito") ?: false
+                profileId = newProfileId
+                incognito = newIncognito
+                CookieManager.getInstance().setAcceptThirdPartyCookies(webView, !newIncognito)
+                result.success(null)
+            }
+            "findAllAsync" -> {
+                val query = call.argument<String>("query") ?: ""
+                webView.findAllAsync(query)
+                result.success(null)
+            }
+            "findNext" -> {
+                val forward = call.argument<Boolean>("forward") ?: true
+                webView.findNext(forward)
+                result.success(null)
+            }
+            "clearMatches" -> {
+                webView.clearMatches()
+                result.success(null)
+            }
+            "printPage" -> {
+                val activity = resolveActivity()
+                if (activity == null) {
+                    result.error("NO_ACTIVITY", "Cannot print without an attached Activity", null)
+                    return
+                }
+                val jobName = call.argument<String>("jobName")?.takeIf { it.isNotBlank() }
+                    ?: webView.title?.takeIf { it.isNotBlank() }
+                    ?: "Rogue Browser"
+                val printManager = activity.getSystemService(Context.PRINT_SERVICE) as? PrintManager
+                if (printManager == null) {
+                    result.error("UNAVAILABLE", "PrintManager service unavailable", null)
+                    return
+                }
+                val adapter = webView.createPrintDocumentAdapter(jobName)
+                printManager.print(jobName, adapter, null)
+                result.success(null)
+            }
+            "execEditCommand" -> {
+                val command = call.argument<String>("command") ?: ""
+                handleEditCommand(command)
+                result.success(null)
+            }
+            "saveWebArchive" -> {
+                val filePath = call.argument<String>("filePath")
+                if (filePath.isNullOrBlank()) {
+                    result.error("INVALID_ARGS", "filePath is required", null)
+                    return
+                }
+                File(filePath).parentFile?.mkdirs()
+                webView.saveWebArchive(filePath, false) { savedPath ->
+                    result.success(savedPath)
+                }
+            }
+            "captureHtml" -> {
+                webView.evaluateJavascript(
+                    "(function(){return document.documentElement?document.documentElement.outerHTML:'';})();",
+                ) { raw ->
+                    val decoded = decodeEvaluateJsString(raw)
+                    result.success(decoded)
+                }
+            }
+            "enterPip" -> {
+                val activity = resolveActivity()
+                if (activity == null) {
+                    result.success(false)
+                    return
+                }
+                val entered = try {
+                    val params = PictureInPictureParams.Builder()
+                        .setAspectRatio(Rational(16, 9))
+                        .build()
+                    activity.enterPictureInPictureMode(params)
+                } catch (_: Exception) {
+                    false
+                }
+                if (entered) {
+                    mediaSessionCoordinator.setInPip(true)
+                }
+                result.success(entered)
+            }
+            "respondExtensionMessage" -> {
+                val requestId = call.argument<String>("requestId") ?: ""
+                val responseValue = call.argument<Any?>("result")
+                val error = call.argument<String>("error")
+                val resultLiteral = serializeForJs(responseValue)
+                val errorLiteral = if (error != null) JSONObject.quote(error) else "null"
+                val script =
+                    "window.__rogueResolveExtensionCall && window.__rogueResolveExtensionCall(${JSONObject.quote(requestId)}, $resultLiteral, $errorLiteral);"
+                webView.evaluateJavascript(script, null)
+                result.success(null)
+            }
+            "dispose" -> {
+                dispose()
+                result.success(null)
+            }
+            else -> result.notImplemented()
+        }
+    }
+
+    fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+        return chromeClient.handleActivityResult(requestCode, resultCode, data)
+    }
+
+    fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ): Boolean {
+        return chromeClient.handleRequestPermissionsResult(requestCode, permissions, grantResults)
+    }
+
+    fun onPictureInPictureModeChanged(isInPip: Boolean) {
+        mediaSessionCoordinator.setInPip(isInPip)
+    }
+
+    fun hasActiveVideo(): Boolean = mediaSessionCoordinator.hasActiveVideo()
+
+    override fun dispose() {
+        if (disposed) return
+        disposed = true
+        methodChannel.setMethodCallHandler(null)
+        eventChannel.setStreamHandler(null)
+        mainHandler.post {
+            eventSink?.endOfStream()
+            eventSink = null
+        }
+        chromeClient.dispose()
+        mediaSessionCoordinator.dispose()
+        webView.stopLoading()
+        webView.removeJavascriptInterface("__rogueNative")
+        webView.destroy()
+        onDisposed()
+    }
+
+    private fun resolveActivity(): Activity? {
+        return activityProvider() ?: (context as? Activity)
+    }
+
+    private fun handleEditCommand(command: String) {
+        webView.requestFocus()
+        when (command) {
+            "selectAll" -> {
+                dispatchCtrlKey(KeyEvent.KEYCODE_A)
+                webView.evaluateJavascript(
+                    "(function(){var el=document.activeElement;if(el&&(el.tagName==='INPUT'||el.tagName==='TEXTAREA')&&el.select){el.select();return;}if(document.execCommand){document.execCommand('selectAll');}})();",
+                    null,
+                )
+            }
+            "copy" -> {
+                webView.evaluateJavascript(READ_SELECTION_JS) { raw ->
+                    val selected = decodeEvaluateJsString(raw)
+                    if (selected.isNotEmpty()) {
+                        copyTextToClipboard(selected)
+                    }
+                    dispatchKeyTap(KeyEvent.KEYCODE_COPY)
+                }
+            }
+            "cut" -> {
+                webView.evaluateJavascript(CUT_SELECTION_JS) { raw ->
+                    val decoded = decodeEvaluateJsString(raw)
+                    try {
+                        val obj = if (decoded.isNotEmpty()) JSONObject(decoded) else null
+                        val text = obj?.optString("text", "") ?: ""
+                        val handledInJs = obj?.optBoolean("spliced", false) ?: false
+                        if (text.isNotEmpty()) {
+                            copyTextToClipboard(text)
+                        }
+                        if (!handledInJs) {
+                            dispatchKeyTap(KeyEvent.KEYCODE_CUT)
+                        }
+                    } catch (_: Exception) {
+                        if (decoded.isNotEmpty()) {
+                            copyTextToClipboard(decoded)
+                        }
+                        dispatchKeyTap(KeyEvent.KEYCODE_CUT)
+                    }
+                }
+            }
+            "paste" -> {
+                val clipboard =
+                    context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                val clipText = clipboard?.primaryClip
+                    ?.takeIf { it.itemCount > 0 }
+                    ?.getItemAt(0)
+                    ?.coerceToText(context)
+                    ?.toString()
+                if (!clipText.isNullOrEmpty()) {
+                    val quoted = JSONObject.quote(clipText)
+                    val pasteJs = """
+                        (function(txt){
+                          var el = document.activeElement;
+                          if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') && typeof el.selectionStart === 'number') {
+                            var start = el.selectionStart;
+                            var end = el.selectionEnd || start;
+                            var val = el.value || '';
+                            el.value = val.slice(0, start) + txt + val.slice(end);
+                            el.selectionStart = el.selectionEnd = start + txt.length;
+                            el.dispatchEvent(new Event('input', { bubbles: true }));
+                            return true;
+                          }
+                          if (document.execCommand) {
+                            return document.execCommand('insertText', false, txt);
+                          }
+                          return false;
+                        })($quoted);
+                    """.trimIndent()
+                    webView.evaluateJavascript(pasteJs) { res ->
+                        if (res != "true") {
+                            dispatchKeyTap(KeyEvent.KEYCODE_PASTE)
+                        }
+                    }
+                } else {
+                    dispatchKeyTap(KeyEvent.KEYCODE_PASTE)
+                }
+            }
+        }
+    }
+
+    private fun copyTextToClipboard(text: String) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboard?.setPrimaryClip(ClipData.newPlainText("Rogue Browser", text))
+    }
+
+    private fun dispatchKeyTap(keyCode: Int) {
+        val now = SystemClock.uptimeMillis()
+        webView.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
+        webView.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0))
+    }
+
+    private fun dispatchCtrlKey(keyCode: Int) {
+        val now = SystemClock.uptimeMillis()
+        webView.dispatchKeyEvent(
+            KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, KeyEvent.META_CTRL_ON),
+        )
+        webView.dispatchKeyEvent(
+            KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, KeyEvent.META_CTRL_ON),
+        )
+    }
+
+    private fun emitEvent(payload: Map<String, Any?>) {
+        if (disposed) return
+        mainHandler.post {
+            if (!disposed) {
+                eventSink?.success(payload)
+            }
+        }
+    }
+
+    private inner class NativeJsBridge {
+        @JavascriptInterface
+        fun postExtensionMessage(
+            requestId: String?,
+            extensionId: String?,
+            namespace: String?,
+            method: String?,
+            argsJson: String?,
+        ) {
+            emitEvent(
+                mapOf(
+                    "type" to "onExtensionApiCall",
+                    "requestId" to (requestId ?: ""),
+                    "extensionId" to (extensionId ?: ""),
+                    "namespace" to (namespace ?: ""),
+                    "method" to (method ?: ""),
+                    "argsJson" to (argsJson ?: "{}"),
+                ),
+            )
+        }
+
+        @JavascriptInterface
+        fun requestCwsInstall(
+            extensionId: String?,
+            crxUrl: String?,
+            pageUrl: String?,
+        ) {
+            emitEvent(
+                mapOf(
+                    "type" to "onCwsInstallRequested",
+                    "extensionId" to (extensionId ?: ""),
+                    "crxUrl" to crxUrl,
+                    "pageUrl" to pageUrl,
+                ),
+            )
+        }
+
+        @JavascriptInterface
+        fun notifyMediaState(stateJson: String?) {
+            mainHandler.post {
+                if (!disposed) {
+                    mediaSessionCoordinator.updateFromJs(stateJson)
+                }
+            }
+        }
+    }
+
+    companion object {
+        const val DEFAULT_DESKTOP_USER_AGENT =
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
+
+        private const val READ_SELECTION_JS = """
+            (function(){
+              var el = document.activeElement;
+              if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') && typeof el.selectionStart === 'number') {
+                return (el.value || '').substring(el.selectionStart, el.selectionEnd || el.selectionStart);
+              }
+              var sel = window.getSelection ? window.getSelection().toString() : '';
+              return sel || '';
+            })();
+        """
+
+        private const val CUT_SELECTION_JS = """
+            (function(){
+              var el = document.activeElement;
+              if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') && typeof el.selectionStart === 'number') {
+                var start = el.selectionStart;
+                var end = el.selectionEnd || start;
+                var val = el.value || '';
+                var text = val.substring(start, end);
+                if (!el.readOnly && !el.disabled && end > start) {
+                  el.value = val.slice(0, start) + val.slice(end);
+                  el.selectionStart = el.selectionEnd = start;
+                  el.dispatchEvent(new Event('input', { bubbles: true }));
+                  return JSON.stringify({ text: text, spliced: true });
+                }
+                return JSON.stringify({ text: text, spliced: false });
+              }
+              var sel = window.getSelection ? window.getSelection().toString() : '';
+              var spliced = false;
+              if (sel && document.execCommand) {
+                try { spliced = !!document.execCommand('cut'); } catch (e) {}
+              }
+              return JSON.stringify({ text: sel || '', spliced: spliced });
+            })();
+        """
+
+        fun decodeEvaluateJsString(raw: String?): String {
+            if (raw.isNullOrBlank() || raw == "null") return ""
+            return try {
+                val parsed = JSONTokener(raw).nextValue()
+                if (parsed is String) parsed else raw
+            } catch (_: Exception) {
+                raw
+            }
+        }
+
+        fun serializeForJs(value: Any?): String {
+            return when (value) {
+                null -> "null"
+                is String -> JSONObject.quote(value)
+                is Boolean, is Number -> value.toString()
+                else -> JSONObject.wrap(value)?.toString() ?: "null"
+            }
+        }
+    }
+}
