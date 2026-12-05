@@ -481,6 +481,15 @@ class ExtensionService implements ExtensionServicePort {
         'Extension "$extensionId" is not active on this page',
       );
     }
+    // Matches Chrome: a call from a web page comes from a content script,
+    // and content scripts only get chrome.storage and chrome.runtime.
+    if (callerUrl != null &&
+        !_isExtensionPageUrl(callerUrl) &&
+        !_contentScriptNamespaces.contains(namespace)) {
+      throw StateError(
+        'chrome.$namespace is not available in content scripts',
+      );
+    }
 
     switch (namespace) {
       case 'storage':
@@ -1019,6 +1028,14 @@ class ExtensionService implements ExtensionServicePort {
     }
     return effective;
   }
+
+  static const Set<String> _contentScriptNamespaces = <String>{
+    'storage',
+    'runtime',
+  };
+
+  static bool _isExtensionPageUrl(String url) =>
+      Uri.tryParse(url.trim())?.scheme.toLowerCase() == 'chrome-extension';
 
   /// Whether a bridge call made from the page at [callerUrl] may act as [ext].
   ///

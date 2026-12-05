@@ -83,6 +83,21 @@ class ExtensionScriptBridgeFilesTest {
     }
 
     @Test
+    fun contentScriptWrapperRemovesTabsBeforeScriptRuns() {
+        // Like Chrome, content scripts get no chrome.tabs.
+        val js = ChromeShimSupport.buildContentScriptWrapperJs(
+            extensionId = "abcdefghijklmnopabcdefghijklmnop",
+            manifestJson = "{}",
+            scriptBody = "USER_SCRIPT_BODY();",
+            idleCallback = true,
+            factoryOverride = "",
+        )
+        val deleteAt = js.indexOf("delete chromeApi.tabs;")
+        assertTrue(deleteAt >= 0)
+        assertTrue(deleteAt < js.indexOf("USER_SCRIPT_BODY();"))
+    }
+
+    @Test
     fun serializeForJsQuotesStrings() {
         assertEquals("null", ExtensionScriptBridge.serializeForJs(null))
         assertEquals("\"a\\\"b\"", ExtensionScriptBridge.serializeForJs("a\"b"))

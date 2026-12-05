@@ -615,6 +615,14 @@ void main() {
           namespace: 'tabs',
           method: 'query',
           args: const <String, dynamic>{'active': true},
+          pageUrl: 'chrome-extension://$contentId/popup.html',
+        );
+        pageController.emitExtensionApiCall(
+          requestId: 't4_tabs_from_page',
+          extensionId: contentId,
+          namespace: 'tabs',
+          method: 'query',
+          args: const <String, dynamic>{'active': true},
         );
         await tester.pumpAndSettle();
 
@@ -629,6 +637,11 @@ void main() {
         expect(jsonEncode(byReq['t4_get']!.result), contains('#1a73e8'));
         expect(byReq['t4_manifest']!.error, isNull);
         expect(byReq['t4_tabs']!.error, isNull);
+        // Like Chrome, content scripts (web pages) get no chrome.tabs.
+        expect(
+          byReq['t4_tabs_from_page']!.error,
+          contains('not available in content scripts'),
+        );
 
         // Disable DNR blocker and uninstall content popup in rb://extensions.
         await rig.enterOmniboxText(tester, RbRoutes.extensions);

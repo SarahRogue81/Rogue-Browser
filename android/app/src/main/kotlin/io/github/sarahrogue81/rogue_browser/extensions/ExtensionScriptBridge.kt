@@ -857,6 +857,8 @@ $factory
         val inner = """
 (function () {
   var chromeApi = window.__rogueCreateChromeApi($idQuoted, $manifestLiteral);
+  // Like Chrome, content scripts get no chrome.tabs.
+  delete chromeApi.tabs;
   if (!window.chrome) { window.chrome = chromeApi; }
   (function (chrome) {
     try {

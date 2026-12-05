@@ -65,6 +65,12 @@ void main() {
       );
       expect(immediate, contains('console.log("hi");'));
       expect(immediate, isNot(contains('requestIdleCallback')));
+      // Like Chrome, content scripts get no chrome.tabs; removed before the
+      // script body runs.
+      expect(
+        immediate.indexOf('delete chromeApi.tabs;'),
+        allOf(isNonNegative, lessThan(immediate.indexOf('console.log("hi");'))),
+      );
 
       final idle = ChromeApiJs.buildContentScriptWrapperJs(
         extensionId: 'abcdefghijklmnopabcdefghijklmnop',

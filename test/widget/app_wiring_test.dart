@@ -516,6 +516,8 @@ void main() {
         ExtensionApiCallEvent(
           requestId: 'req_query',
           extensionId: extId,
+          // chrome.tabs is only for extension pages, not content scripts.
+          pageUrl: 'chrome-extension://$extId/popup.html',
           namespace: 'tabs',
           method: 'query',
           args: const <String, dynamic>{
@@ -533,11 +535,29 @@ void main() {
       expect(activeTabMap['url'], equals('https://example.com'));
       final tabId = activeTabMap['id'] as int;
 
+      // The same call from the web page (a content script) is refused.
+      controller.emit(
+        ExtensionApiCallEvent(
+          requestId: 'req_query_from_page',
+          extensionId: extId,
+          pageUrl: 'https://example.com',
+          namespace: 'tabs',
+          method: 'query',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        controller.extensionResponses.removeLast().error,
+        contains('not available in content scripts'),
+      );
+
       // 2. chrome.tabs.sendMessage -> invokes window.__rogueDispatchRuntimeMessage
       controller.emit(
         ExtensionApiCallEvent(
           requestId: 'req_send',
           extensionId: extId,
+          // chrome.tabs is only for extension pages, not content scripts.
+          pageUrl: 'chrome-extension://$extId/popup.html',
           namespace: 'tabs',
           method: 'sendMessage',
           args: <String, dynamic>{
@@ -563,6 +583,8 @@ void main() {
         ExtensionApiCallEvent(
           requestId: 'req_update',
           extensionId: extId,
+          // chrome.tabs is only for extension pages, not content scripts.
+          pageUrl: 'chrome-extension://$extId/popup.html',
           namespace: 'tabs',
           method: 'update',
           args: <String, dynamic>{

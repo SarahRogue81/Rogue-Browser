@@ -353,6 +353,17 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        // chrome.tabs works from the extension's own pages only.
+        controller.emitExtensionApiCall(
+          requestId: 'req_tabs_ext_page',
+          extensionId: extId,
+          namespace: 'tabs',
+          method: 'query',
+          args: const <String, dynamic>{'active': true},
+          pageUrl: 'chrome-extension://$extId/popup.html',
+        );
+        await tester.pumpAndSettle();
+
         final byReq = <String, dynamic>{
           for (final r in controller.extensionResponses) r.requestId: r,
         };
@@ -373,7 +384,12 @@ void main() {
           jsonEncode(byReq['req_manifest']!.result),
           contains('Rogue E2E Content & Popup'),
         );
-        expect(byReq['req_tabs']!.error, isNull);
+        // Like Chrome, content scripts (web pages) get no chrome.tabs.
+        expect(
+          byReq['req_tabs']!.error,
+          contains('not available in content scripts'),
+        );
+        expect(byReq['req_tabs_ext_page']!.error, isNull);
       },
     );
 

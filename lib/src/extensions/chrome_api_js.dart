@@ -419,6 +419,8 @@ ${buildChromeApiFactoryJs()}
     final runner = '''
 (function () {
   var chromeApi = window.__rogueCreateChromeApi($encodedId, $encodedManifest);
+  // Like Chrome, content scripts get no chrome.tabs.
+  delete chromeApi.tabs;
   if (!window.chrome) {
     window.chrome = chromeApi;
   }
