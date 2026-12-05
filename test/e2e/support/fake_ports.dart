@@ -258,6 +258,7 @@ class FakeWebViewController implements WebViewControllerPort {
     required String namespace,
     required String method,
     Map<String, dynamic> args = const <String, dynamic>{},
+    String? pageUrl,
   }) {
     emitEvent(
       ExtensionApiCallEvent(
@@ -266,6 +267,7 @@ class FakeWebViewController implements WebViewControllerPort {
         namespace: namespace,
         method: method,
         args: args,
+        pageUrl: pageUrl,
       ),
     );
   }
@@ -1369,6 +1371,7 @@ class FakeExtensionServicePort implements ExtensionServicePort {
     required String namespace,
     required String method,
     Map<String, dynamic> args = const <String, dynamic>{},
+    String? callerUrl,
   }) async {
     calls.add(
       RecordedPortCall('handleJsApiCall', <String, dynamic>{
@@ -1377,6 +1380,7 @@ class FakeExtensionServicePort implements ExtensionServicePort {
         'namespace': namespace,
         'method': method,
         'args': args,
+        'callerUrl': callerUrl,
       }),
     );
     if (onJsApiCall != null) {

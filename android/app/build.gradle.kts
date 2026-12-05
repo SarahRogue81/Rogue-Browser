@@ -81,6 +81,18 @@ android {
             isShrinkResources = false
         }
     }
+
+    testOptions {
+        // JVM unit tests (src/test) cover pure-Kotlin logic; any android.* call
+        // returns a default instead of throwing "not mocked".
+        unitTests.isReturnDefaultValues = true
+    }
+}
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+    // Real org.json for unit tests (android.jar only ships stubs).
+    testImplementation("org.json:json:20250517")
 }
 
 kotlin {

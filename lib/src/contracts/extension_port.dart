@@ -72,6 +72,11 @@ abstract interface class ExtensionServicePort {
     required String namespace,
     required String method,
     Map<String, dynamic> args = const <String, dynamic>{},
+
+    /// URL of the calling page. When given, the call is rejected unless that
+    /// page may act as [extensionId] (its own extension page, or a web page
+    /// its content scripts run on).
+    String? callerUrl,
   });
   Future<void> syncNative(String profileId);
   String? resolveExtensionAssetUrl(String extensionId, String relativePath);

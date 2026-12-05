@@ -505,16 +505,27 @@ class RogueWebViewController(
             method: String?,
             argsJson: String?,
         ) {
-            emitEvent(
-                mapOf(
-                    "type" to "onExtensionApiCall",
-                    "requestId" to (requestId ?: ""),
-                    "extensionId" to (extensionId ?: ""),
-                    "namespace" to (namespace ?: ""),
-                    "method" to (method ?: ""),
-                    "argsJson" to (argsJson ?: "{}"),
-                ),
-            )
+            // Read the calling page's URL on the UI thread (WebView.getUrl()
+            // requires it) so Dart can check the page may act as extensionId.
+            mainHandler.post {
+                if (disposed) return@post
+                val pageUrl = try {
+                    webView.url
+                } catch (_: Exception) {
+                    null
+                }
+                eventSink?.success(
+                    mapOf(
+                        "type" to "onExtensionApiCall",
+                        "requestId" to (requestId ?: ""),
+                        "extensionId" to (extensionId ?: ""),
+                        "namespace" to (namespace ?: ""),
+                        "method" to (method ?: ""),
+                        "argsJson" to (argsJson ?: "{}"),
+                        "pageUrl" to pageUrl,
+                    ),
+                )
+            }
         }
 
         @JavascriptInterface

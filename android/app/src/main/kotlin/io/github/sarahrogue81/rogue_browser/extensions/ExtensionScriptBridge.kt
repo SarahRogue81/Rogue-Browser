@@ -67,6 +67,14 @@ class ExtensionScriptBridge : PageLifecycleHook {
         ) {
             val attachment = attachments[attachmentKey] ?: return
             mainHandler.post {
+                // The caller names the extension itself, so report the page it
+                // really came from; Dart rejects calls that page may not make.
+                // WebView.getUrl() must be read on the UI thread.
+                val pageUrl = try {
+                    attachment.webViewRef.get()?.url
+                } catch (_: Exception) {
+                    null
+                }
                 attachment.eventEmitter(
                     mapOf(
                         "type" to "onExtensionApiCall",
@@ -75,6 +83,7 @@ class ExtensionScriptBridge : PageLifecycleHook {
                         "namespace" to namespace,
                         "method" to method,
                         "argsJson" to (argsJson ?: "{}"),
+                        "pageUrl" to pageUrl,
                     ),
                 )
             }
@@ -343,17 +352,7 @@ class ExtensionScriptBridge : PageLifecycleHook {
         val cacheKey = "${extensionId.lowercase(Locale.ROOT)}::$cleanRel"
         assetCache[cacheKey]?.let { return it }
 
-        val rootCanonical = File(installPath).canonicalFile
-        val target = File(rootCanonical, cleanRel).canonicalFile
-        val rootPrefix = if (rootCanonical.path.endsWith(File.separator)) {
-            rootCanonical.path
-        } else {
-            rootCanonical.path + File.separator
-        }
-        if (!target.path.startsWith(rootPrefix) || !target.exists() || !target.isFile) {
-            return null
-        }
-
+        val target = resolveInsideInstallDir(installPath, cleanRel) ?: return null
         val content = target.readText(Charsets.UTF_8)
         assetCache[cacheKey] = content
         return content
@@ -386,6 +385,32 @@ class ExtensionScriptBridge : PageLifecycleHook {
     companion object {
         const val JS_INTERFACE_NAME = "RogueExtensionBridge"
 
+        /**
+         * Resolves [relativePath] to an existing regular file under
+         * [installPath], or null if it escapes the install directory (`..`,
+         * absolute paths, NUL bytes, symlinks pointing outside).
+         */
+        internal fun resolveInsideInstallDir(installPath: String, relativePath: String): File? {
+            val cleanRel = relativePath.trim().replace('\\', '/').trimStart('/')
+            if (cleanRel.isEmpty() ||
+                cleanRel.contains('\u0000') ||
+                cleanRel.split('/').any { it == ".." }
+            ) {
+                return null
+            }
+            val rootCanonical = File(installPath).canonicalFile
+            val target = File(rootCanonical, cleanRel).canonicalFile
+            val rootPrefix = if (rootCanonical.path.endsWith(File.separator)) {
+                rootCanonical.path
+            } else {
+                rootCanonical.path + File.separator
+            }
+            if (!target.path.startsWith(rootPrefix) || !target.exists() || !target.isFile) {
+                return null
+            }
+            return target
+        }
+
         internal fun serializeForJs(value: Any?): String {
             return when (value) {
                 null -> "null"
@@ -415,13 +440,59 @@ internal object ExtensionPatternMatcher {
         }
     }
 
-    fun matchesPattern(pattern: String, url: String): Boolean {
-        val uri = try {
-            Uri.parse(url)
-        } catch (_: Exception) {
-            return false
+    /** The parts of a URL that match patterns look at, still percent-encoded. */
+    data class UrlParts(
+        val scheme: String,
+        val host: String?,
+        val path: String,
+        val query: String?,
+    )
+
+    private val schemeRegex = Regex("^[A-Za-z][A-Za-z0-9+.-]*$")
+
+    /**
+     * Splits [url] without android.net.Uri, so matching runs on the JVM in unit
+     * tests. Path and query stay percent-encoded, as in Chrome and the Dart
+     * `MatchPattern`, so both sides agree on URLs like `/a%2Fb`.
+     */
+    fun splitUrl(url: String): UrlParts? {
+        val trimmed = url.trim()
+        val colon = trimmed.indexOf(':')
+        if (colon <= 0) return null
+        val scheme = trimmed.substring(0, colon)
+        if (!schemeRegex.matches(scheme)) return null
+        var rest = trimmed.substring(colon + 1)
+        val hash = rest.indexOf('#')
+        if (hash >= 0) rest = rest.substring(0, hash)
+
+        var host: String? = null
+        if (rest.startsWith("//")) {
+            rest = rest.substring(2)
+            // Chromium also ends the authority at a backslash, so in
+            // "a.test<backslash>@b.test" the host is a.test, not b.test.
+            val authorityEnd = rest.indexOfAny(charArrayOf('/', '?', '\\')).let {
+                if (it < 0) rest.length else it
+            }
+            val authority = rest.substring(0, authorityEnd).substringAfterLast('@')
+            rest = rest.substring(authorityEnd)
+            host = if (authority.startsWith('[')) {
+                val close = authority.indexOf(']')
+                if (close < 0) return null
+                authority.substring(0, close + 1)
+            } else {
+                authority.substringBefore(':')
+            }
         }
-        val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return false
+
+        val q = rest.indexOf('?')
+        val path = if (q >= 0) rest.substring(0, q) else rest
+        val query = if (q >= 0) rest.substring(q + 1) else null
+        return UrlParts(scheme.lowercase(Locale.ROOT), host, path, query)
+    }
+
+    fun matchesPattern(pattern: String, url: String): Boolean {
+        val uri = splitUrl(url) ?: return false
+        val scheme = uri.scheme
         if (scheme != "http" && scheme != "https" && scheme != "file" && scheme != "ftp") {
             return false
         }
@@ -472,8 +543,8 @@ internal object ExtensionPatternMatcher {
             }
         }
 
-        val uPath = uri.path?.ifEmpty { "/" } ?: "/"
-        val pathAndQuery = if (!uri.query.isNullOrEmpty()) "$uPath?${uri.query}" else uPath
+        val uPath = uri.path.ifEmpty { "/" }
+        val pathAndQuery = if (uri.query != null) "$uPath?${uri.query}" else uPath
 
         val sb = StringBuilder("^")
         for (ch in pPath) {

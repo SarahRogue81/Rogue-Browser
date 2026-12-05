@@ -132,6 +132,9 @@ class _ExtensionPopupSheetState extends State<ExtensionPopupSheet> {
         namespace: event.namespace,
         method: event.method,
         args: event.args,
+        // The popup page belongs to this extension, so it may only act as it.
+        callerUrl: event.pageUrl ??
+            'chrome-extension://${widget.extensionRecord.id}/',
       );
       await controller.respondExtensionMessage(
         event.requestId,

@@ -459,6 +459,7 @@ class _PwaShellState extends State<PwaShell> {
         namespace: event.namespace,
         method: event.method,
         args: event.args,
+        callerUrl: event.pageUrl ?? _currentUrl,
       );
       succeeded = true;
     } catch (e) {

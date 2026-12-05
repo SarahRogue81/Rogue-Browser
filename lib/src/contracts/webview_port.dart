@@ -102,6 +102,7 @@ sealed class WebViewEvent {
           namespace: map['namespace'] as String? ?? '',
           method: map['method'] as String? ?? '',
           args: _parseArgs(map['args'], map['argsJson']),
+          pageUrl: map['pageUrl'] as String?,
         );
       case 'onFullscreenChanged':
         return FullscreenChangedEvent(map['isFullscreen'] as bool? ?? false);
@@ -215,6 +216,7 @@ final class ExtensionApiCallEvent extends WebViewEvent {
     required this.namespace,
     required this.method,
     this.args = const <String, dynamic>{},
+    this.pageUrl,
   });
 
   final String requestId;
@@ -222,6 +224,9 @@ final class ExtensionApiCallEvent extends WebViewEvent {
   final String namespace;
   final String method;
   final Map<String, dynamic> args;
+
+  /// URL of the page that made the call, as reported by the native WebView.
+  final String? pageUrl;
 }
 
 final class FullscreenChangedEvent extends WebViewEvent {

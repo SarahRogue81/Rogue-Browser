@@ -465,6 +465,7 @@ class ExtensionService implements ExtensionServicePort {
     required String namespace,
     required String method,
     Map<String, dynamic> args = const <String, dynamic>{},
+    String? callerUrl,
   }) async {
     final record = _findRecord(extensionId);
     if (record == null) {
@@ -473,6 +474,11 @@ class ExtensionService implements ExtensionServicePort {
     if (!record.isEnabledFor(profileId)) {
       throw StateError(
         'Extension "$extensionId" is disabled for profile "$profileId"',
+      );
+    }
+    if (callerUrl != null && !_callerMayActAs(record, profileId, callerUrl)) {
+      throw StateError(
+        'Extension "$extensionId" is not active on this page',
       );
     }
 
@@ -510,6 +516,7 @@ class ExtensionService implements ExtensionServicePort {
         namespace: event.namespace,
         method: event.method,
         args: event.args,
+        callerUrl: event.pageUrl,
       );
       await controller.respondExtensionMessage(
         event.requestId,
@@ -554,7 +561,7 @@ class ExtensionService implements ExtensionServicePort {
                 const <Mv3WebAccessibleResource>[])
             .map((w) => w.toJson())
             .toList(growable: false),
-        'contentScripts': ext.contentScripts
+        'contentScripts': _effectiveContentScripts(ext, profileId)
             .map((cs) => cs.toJson())
             .toList(growable: false),
         'dnrRules': DnrCompiler.toNativeRulesPayload(rules),
@@ -971,6 +978,70 @@ class ExtensionService implements ExtensionServicePort {
           .toList(growable: false);
     }
     return result;
+  }
+
+  /// The content scripts that may actually run for [profileId].
+  ///
+  /// Without "full access on all sites", host-wide match patterns
+  /// (`<all_urls>`, `*://*/*`, `https://*/*`, ...) are withheld, like Chrome's
+  /// withheld host permissions. A withheld pattern covering every path is
+  /// replaced by the hosts the user granted explicitly; scripts left with no
+  /// match patterns are dropped. Site-specific patterns are kept.
+  List<ExtensionContentScript> _effectiveContentScripts(
+    ExtensionRecord ext,
+    String profileId,
+  ) {
+    if (ext.hasFullAccessFor(profileId)) return ext.contentScripts;
+    final granted = (ext.grantedHostsByProfile[profileId] ?? const <String>[])
+        .where(MatchPattern.isValid)
+        .toList(growable: false);
+    final effective = <ExtensionContentScript>[];
+    for (final script in ext.contentScripts) {
+      final matches = <String>[];
+      var substituteGranted = false;
+      for (final pattern in script.matches) {
+        final parsed =
+            MatchPattern.isValid(pattern) ? MatchPattern.parse(pattern) : null;
+        final hostWide = parsed != null && (parsed.isAllUrls || parsed.host == '*');
+        if (!hostWide) {
+          matches.add(pattern);
+        } else if (parsed.isAllUrls || parsed.pathPattern == '/*') {
+          substituteGranted = true;
+        }
+      }
+      if (substituteGranted) {
+        for (final g in granted) {
+          if (!matches.contains(g)) matches.add(g);
+        }
+      }
+      if (matches.isEmpty) continue;
+      effective.add(script.copyWith(matches: matches));
+    }
+    return effective;
+  }
+
+  /// Whether a bridge call made from the page at [callerUrl] may act as [ext].
+  ///
+  /// The native bridge is visible to every page and the caller names the
+  /// extension itself, so without this check any website could use an
+  /// installed extension's storage or tabs access. An extension page may only
+  /// act as its own extension; a web page only as an extension whose content
+  /// scripts run on it.
+  bool _callerMayActAs(ExtensionRecord ext, String profileId, String callerUrl) {
+    final uri = Uri.tryParse(callerUrl.trim());
+    if (uri == null || uri.scheme.isEmpty) return false;
+    if (uri.scheme.toLowerCase() == 'chrome-extension') {
+      return uri.host.toLowerCase() == ext.id.toLowerCase();
+    }
+    bool matchesAny(List<String> patterns) => patterns.any(
+          (pattern) =>
+              MatchPattern.isValid(pattern) &&
+              MatchPattern.parse(pattern).matchesUri(uri),
+        );
+    return _effectiveContentScripts(ext, profileId).any(
+      (script) =>
+          matchesAny(script.matches) && !matchesAny(script.excludeMatches),
+    );
   }
 
   bool _hasHostAccess(ExtensionRecord ext, String profileId, Uri uri) {

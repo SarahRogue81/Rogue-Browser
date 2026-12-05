@@ -103,6 +103,7 @@ class _FakeExtensionService implements ExtensionServicePort {
     required String namespace,
     required String method,
     Map<String, dynamic> args = const <String, dynamic>{},
+    String? callerUrl,
   }) async => null;
 
   @override

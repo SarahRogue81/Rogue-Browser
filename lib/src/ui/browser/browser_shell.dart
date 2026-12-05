@@ -647,6 +647,7 @@ class _BrowserShellState extends State<BrowserShell> {
         namespace: event.namespace,
         method: event.method,
         args: event.args,
+        callerUrl: event.pageUrl ?? tab.url,
       );
     } catch (e) {
       apiError = e;

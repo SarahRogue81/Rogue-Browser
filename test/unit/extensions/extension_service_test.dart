@@ -702,5 +702,138 @@ void main() {
 
       await service.dispose();
     });
+
+    test('binds bridge calls to the page that made them', () async {
+      final service = ExtensionService(
+        persistenceStore: store,
+        platformPort: platformPort,
+        tabDelegate: _FakeTabDelegate(),
+      );
+      // No content scripts at all.
+      final dnrId = (await service.installFromCrxBytes(
+        await File('test/fixtures/e2e/valid_dnr_blocker.crx').readAsBytes(),
+        profileId: 'p1',
+      ))
+          .extension!
+          .id;
+      // Content scripts on *.example.com (start/end) and <all_urls> (idle),
+      // all excluding admin.example.com.
+      final contentId = (await service.installFromCrxBytes(
+        await File('test/fixtures/e2e/valid_content_popup.crx').readAsBytes(),
+        profileId: 'p1',
+      ))
+          .extension!
+          .id;
+
+      Future<dynamic> manifestFrom(String extId, String callerUrl) =>
+          service.handleJsApiCall(
+            extensionId: extId,
+            profileId: 'p1',
+            namespace: 'runtime',
+            method: 'getManifest',
+            callerUrl: callerUrl,
+          );
+      final notActive = throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          contains('not active on this page'),
+        ),
+      );
+
+      // A page its content scripts run on, and its own extension pages.
+      await manifestFrom(contentId, 'https://www.example.com/a');
+      await manifestFrom(contentId, 'https://unrelated.test/'); // <all_urls>
+      await manifestFrom(contentId, 'chrome-extension://$contentId/popup.html');
+
+      // exclude_matches covers every script on admin.example.com.
+      await expectLater(
+        manifestFrom(contentId, 'https://admin.example.com/'),
+        notActive,
+      );
+      // Another extension's page cannot act as this one.
+      await expectLater(
+        manifestFrom(contentId, 'chrome-extension://$dnrId/popup.html'),
+        notActive,
+      );
+      // Internal pages and garbage never run content scripts.
+      await expectLater(manifestFrom(contentId, 'rb://newtab'), notActive);
+      await expectLater(manifestFrom(contentId, ''), notActive);
+      // A web page cannot borrow an extension that injects nothing into it.
+      await expectLater(
+        manifestFrom(dnrId, 'https://www.example.com/a'),
+        notActive,
+      );
+      await manifestFrom(dnrId, 'chrome-extension://$dnrId/popup.html');
+
+      // Turning off full access withholds the <all_urls> script, so the
+      // unrelated site loses access while *.example.com keeps it.
+      await service.setFullAccess(
+        extensionId: contentId,
+        profileId: 'p1',
+        fullAccess: false,
+      );
+      await expectLater(
+        manifestFrom(contentId, 'https://unrelated.test/'),
+        notActive,
+      );
+      await manifestFrom(contentId, 'https://www.example.com/a');
+
+      await service.dispose();
+    });
+
+    test('withholds host-wide content scripts without full access', () async {
+      final service = ExtensionService(
+        persistenceStore: store,
+        platformPort: platformPort,
+        tabDelegate: _FakeTabDelegate(),
+      );
+      final contentId = (await service.installFromCrxBytes(
+        await File('test/fixtures/e2e/valid_content_popup.crx').readAsBytes(),
+        profileId: 'p1',
+      ))
+          .extension!
+          .id;
+
+      List<Map<String, dynamic>> syncedScripts() {
+        final call = recordedCalls.lastWhere(
+          (c) => c.method == 'syncProfileExtensions',
+        );
+        final ext = ((call.arguments as Map)['extensions'] as List)
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .singleWhere((e) => e['id'] == contentId);
+        return (ext['contentScripts'] as List)
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .toList();
+      }
+
+      expect(syncedScripts(), hasLength(3));
+      expect(
+        syncedScripts().map((s) => s['matches']),
+        contains(equals(<String>['<all_urls>'])),
+      );
+
+      await service.setFullAccess(
+        extensionId: contentId,
+        profileId: 'p1',
+        fullAccess: false,
+      );
+      final restricted = syncedScripts();
+      expect(restricted, hasLength(2), reason: '<all_urls> script dropped');
+      for (final script in restricted) {
+        expect(script['matches'], isNot(contains('<all_urls>')));
+        expect(script['matches'], contains('https://*.example.com/*'));
+        expect(script['excludeMatches'], ['https://admin.example.com/*']);
+      }
+
+      await service.setFullAccess(
+        extensionId: contentId,
+        profileId: 'p1',
+        fullAccess: true,
+      );
+      expect(syncedScripts(), hasLength(3));
+
+      await service.dispose();
+    });
   });
 }
