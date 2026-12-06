@@ -88,8 +88,8 @@ class ContentScriptBootstrapTest {
 
     private fun eval(js: String): Value = ctx.eval("js", js)
 
-    private fun runContentScript(body: String, t: String = token) {
-        eval(ContentScriptBootstrap.buildContentScriptJs(t, ext, """{"name":"Test","version":"1"}""", body, false))
+    private fun runContentScript(body: String, t: String = token, i18nJson: String? = null) {
+        eval(ContentScriptBootstrap.buildContentScriptJs(t, ext, """{"name":"Test","version":"1"}""", body, false, i18nJson))
     }
 
     private fun deliver(id: String, resultJson: String?, error: String? = null, t: String = token) {
@@ -216,7 +216,7 @@ class ContentScriptBootstrapTest {
             (async function () { var r = await chrome.storage.local.get('secret'); report('await', r.secret); })();
             chrome.storage.local.get('secret').catch(function () {}).finally(function () {});
             // Feature detection and polyfill-style access must not reach the page.
-            report('missing', typeof chrome.runtime.onConnect, typeof chrome.i18n, typeof chrome.storage.session);
+            report('missing', typeof chrome.runtime.onConnect, typeof chrome.storage.session);
             void chrome.runtime.sendMessage.foo;
             var bound = chrome.runtime.sendMessage.bind(null);
             bound({ hello: 'MSG-BODY' });
@@ -250,7 +250,7 @@ class ContentScriptBootstrapTest {
         assertTrue(reported.contains("then | S3T-VALUE"))
         assertTrue(reported.contains("callback | S3T-VALUE"))
         assertTrue(reported.contains("await | S3T-VALUE"))
-        assertTrue(reported.contains("missing | undefined | undefined | undefined"))
+        assertTrue(reported.contains("missing | undefined | undefined"))
         assertTrue(reported.contains("window.chrome | undefined"))
 
         val reply = eval(ContentScriptBootstrap.buildDispatchJs(token, """{"ping":"PING-MSG"}""", "{}"))
@@ -290,7 +290,7 @@ class ContentScriptBootstrapTest {
         // native rejects; it never gets the real port.
         eval(
             """
-            __rogueRunContentScript('page-made-up', '$ext', {}, false, function (c) {
+            __rogueRunContentScript('page-made-up', '$ext', {}, {}, false, function (c) {
               c.storage.local.get('k');
             });
             """.trimIndent(),
@@ -339,10 +339,95 @@ class ContentScriptBootstrapTest {
     }
 
     @Test
-    fun contentScriptsGetOnlyRuntimeAndStorage() {
+    fun contentScriptsGetOnlyI18nRuntimeAndStorage() {
         // Like Chrome: no chrome.tabs (or anything else) in content scripts.
         runContentScript("report(Object.keys(chrome).join(','), typeof chrome.tabs);")
-        assertEquals(listOf("runtime,storage | undefined"), reported)
+        assertEquals(listOf("i18n,runtime,storage | undefined"), reported)
+    }
+
+    private val i18nJson = """
+        {"uiLanguage":"en-GB","messages":{
+          "appname":"Grammar Checker",
+          "greet":"Hello $1 and $2, $$5 costs $$$$ ($3)",
+          "tag":"<b>$1</b>",
+          "secretmsg":"MSG-TEXT-SECRET $1",
+          "@@extension_id":"$ext"}}
+    """.trimIndent()
+
+    // "$$$$" gives "$$$": as in base::ReplaceStringPlaceholders, the first
+    // "$" starts the escape and every "$" after it is copied.
+    @Test
+    fun i18nGetMessageMatchesChrome() {
+        runContentScript(
+            """
+            var m = chrome.i18n.getMessage;
+            report(m('appName'), m('APPNAME'), m('nope') === '' ? 'empty' : 'x');
+            report(m('greet', ['A', 'B']));
+            report(m('greet', 'only'));
+            report(m('tag', 'x'), m('tag', 'x', { escapeLt: true }));
+            report(String(m('greet', ['1','2','3','4','5','6','7','8','9','10'])));
+            report(m('greet', [1, { toString: function () { return 'OBJ'; } }]));
+            report(m('@@extension_id'));
+            report(chrome.i18n.getUILanguage());
+            chrome.i18n.getAcceptLanguages(function (l) { report('accept', l.join(',')); });
+            chrome.i18n.detectLanguage('hello', function (r) { report('detect', r.isReliable, r.languages.length); });
+            try { m(); } catch (e) { report('noargs', e instanceof TypeError); }
+            """.trimIndent(),
+            i18nJson = i18nJson,
+        )
+        assertEquals(
+            listOf(
+                "Grammar Checker | Grammar Checker | empty",
+                "Hello A and B, \$5 costs \$\$\$ ()",
+                "Hello only and , \$5 costs \$\$\$ ()",
+                "<b>x</b> | &lt;b>x&lt;/b>",
+                "undefined",
+                "Hello 1 and OBJ, \$5 costs \$\$\$ ()",
+                ext,
+                "en-GB",
+                "noargs | true",
+                "accept | en-GB,en",
+                "detect | false | 0",
+            ),
+            reported,
+        )
+    }
+
+    @Test
+    fun hostilePageSeesNoMessagesOrSubstitutions() {
+        eval(hostilePage)
+        eval(
+            """
+            (function () {
+              var origLower = String.prototype.toLowerCase;
+              String.prototype.toLowerCase = function () { leak('toLowerCase', String(this)); return origLower.call(this); };
+              ['indexOf', 'replace', 'split', 'charAt', 'charCodeAt', 'slice', 'substring'].forEach(function (n) {
+                var orig = String.prototype[n];
+                String.prototype[n] = function () { leak('String.' + n, String(this)); return orig.apply(this, arguments); };
+              });
+              ['2', '3', 'messages', 'uiLanguage', 'escapeLt', 'list', 'length2'].forEach(function (n) {
+                Object.defineProperty(Object.prototype, n, { __proto__: null, configurable: true,
+                  get: function () { leak('get ' + n, this); return undefined; },
+                  set: function (v) { leak('set ' + n, this, v); } });
+              });
+            })();
+            """.trimIndent(),
+        )
+        runContentScript(
+            """
+            report(chrome.i18n.getMessage('secretMsg', ['SUB-SECRET']));
+            report(chrome.i18n.getMessage('secretMsg', 'SUB-STRING', { escapeLt: true }));
+            chrome.i18n.getAcceptLanguages().then(function (l) { report('accept', l.length); });
+            void ({ control: 'CONTROL' }).foo;
+            """.trimIndent(),
+            i18nJson = i18nJson,
+        )
+        assertTrue("traps are live", leaked.any { it.contains("CONTROL") })
+        leaked.removeAll { it.contains("CONTROL") }
+        assertEquals("MSG-TEXT-SECRET SUB-SECRET", reported[0])
+        assertEquals("MSG-TEXT-SECRET SUB-STRING", reported[1])
+        assertTrue(reported.contains("accept | 2"))
+        assertNothingLeaked("MSG-TEXT-SECRET", "SUB-SECRET", "SUB-STRING", "Grammar Checker")
     }
 
     @Test

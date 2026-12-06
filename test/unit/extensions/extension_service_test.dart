@@ -359,6 +359,72 @@ void main() {
       await service.dispose();
     });
 
+    test('localizes the manifest at install and again at each start',
+        () async {
+      Map<String, Object?> msgs(String name, String desc) => <String, Object?>{
+        'appName': <String, String>{'message': name},
+        'appDesc': <String, String>{'message': desc},
+      };
+      final crx = fixtures.buildCrx3FromEntries(<String, List<int>>{
+        'manifest.json': utf8.encode(jsonEncode(<String, Object?>{
+          'manifest_version': 3,
+          'name': '__MSG_appName__',
+          'description': '__MSG_appDesc__',
+          'version': '1.0.0',
+          'default_locale': 'en',
+        })),
+        '_locales/en/messages.json':
+            utf8.encode(jsonEncode(msgs('Grammar Checker', 'Checks'))),
+        '_locales/de/messages.json':
+            utf8.encode(jsonEncode(msgs('Grammatikprüfung', 'Prüft'))),
+      }, keySeed: 'i18n_service');
+
+      final service = ExtensionService(
+        persistenceStore: store,
+        platformPort: platformPort,
+        uiLanguage: () => 'en-GB',
+      );
+      final res = await service.installFromCrxBytes(crx, profileId: 'default');
+      expect(res.success, isTrue, reason: res.errorMessage);
+      expect(res.extension!.name, 'Grammar Checker');
+      expect(res.extension!.description, 'Checks');
+      expect(service.manifestFor(res.extension!.id)!.rawJson['current_locale'],
+          'en_GB');
+      await service.dispose();
+
+      final german = ExtensionService(
+        persistenceStore: store,
+        platformPort: platformPort,
+        uiLanguage: () => 'de-DE',
+      );
+      await german.initialize();
+      expect(german.installedExtensions.single.name, 'Grammatikprüfung');
+      expect(german.installedExtensions.single.description, 'Prüft');
+      await german.dispose();
+    });
+
+    test('refuses a package whose localization Chrome would refuse',
+        () async {
+      final crx = fixtures.buildCrx3FromEntries(<String, List<int>>{
+        'manifest.json': utf8.encode(jsonEncode(<String, Object?>{
+          'manifest_version': 3,
+          'name': '__MSG_appName__',
+          'version': '1.0.0',
+          'default_locale': 'en',
+        })),
+      }, keySeed: 'i18n_refused');
+      final service = ExtensionService(
+        persistenceStore: store,
+        platformPort: platformPort,
+        uiLanguage: () => 'en',
+      );
+      final res = await service.installFromCrxBytes(crx);
+      expect(res.success, isFalse);
+      expect(res.errorMessage, contains('_locales'));
+      expect(service.installedExtensions, isEmpty);
+      await service.dispose();
+    });
+
     group('an approved Chrome Web Store install', () {
       String manifest({List<String> hosts = const <String>[]}) =>
           jsonEncode(<String, Object?>{

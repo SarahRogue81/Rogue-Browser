@@ -20,7 +20,7 @@ import org.json.JSONObject
  *    SyntaxError): `__rogueRunContentScript`, `__rogueDeliver`,
  *    `__rogueDispatch`.
  *  - Each content script is evaluated as
- *    `__rogueRunContentScript(token, id, manifest, idle, function (chrome) {...})`.
+ *    `__rogueRunContentScript(token, id, manifest, i18n, idle, function (chrome) {...})`.
  *    The token (see [ExtensionCallerRegistry]) appears only in that source,
  *    which the page cannot read, and every native call must carry it.
  *  - The `chrome` object, its namespaces and functions have no prototype, so
@@ -80,6 +80,11 @@ internal object ContentScriptBootstrap {
   var channelPost = channel ? channel.postMessage : undefined;
 
   if (apply(hasOwn, W, ['__rogueRunContentScript'])) return;
+  var i18nFactory = ${ExtensionI18nSupport.FACTORY_JS};
+  var i18nDeps = {
+    __proto__: null, hasOwn: hasOwn, keys: keys, create: create, apply: apply,
+    StringCtor: StringCtor, isArray: isArray, TypeErrorCtor: TypeErrorCtor
+  };
   try { delete W.$CHANNEL_NAME; } catch (e) {}
 
   function hidden(value) {
@@ -225,7 +230,7 @@ internal object ContentScriptBootstrap {
   var pending = create(null);
   var seq = 0;
 
-  function makePort(token, extId, manifest) {
+  function makePort(token, extId, manifest, i18nData) {
     var port = create(null);
     port.token = token;
     port.extId = extId;
@@ -350,7 +355,35 @@ internal object ContentScriptBootstrap {
     put(storage, 'sync', storageArea('sync'));
     put(storage, 'onChanged', onChanged.target);
 
+    // chrome.i18n: messages are resolved natively, so getMessage is synchronous.
+    var i18nCore = i18nFactory(i18nData, i18nDeps);
+    function resolvedWith(value) {
+      return new SafePromise(function (resolve) { resolve(shieldValue(value)); });
+    }
+    var i18n = create(null);
+    put(i18n, 'getMessage', harden(function getMessage() {
+      return apply(i18nCore.getMessage, null, argsFrom(arguments, 0));
+    }));
+    put(i18n, 'getUILanguage', harden(function getUILanguage() {
+      return i18nCore.getUILanguage();
+    }));
+    put(i18n, 'getAcceptLanguages', harden(function getAcceptLanguages(callback) {
+      var langs = i18nCore.acceptLanguages();
+      var out = [];
+      for (var i = 0; i < langs.length; i++) put(out, i, langs.list[i]);
+      return settle(resolvedWith(out), callback);
+    }));
+    // No language detector on Android WebView: Chrome's answer for text it
+    // cannot identify.
+    put(i18n, 'detectLanguage', harden(function detectLanguage(text, callback) {
+      var result = {};
+      put(result, 'isReliable', false);
+      put(result, 'languages', []);
+      return settle(resolvedWith(result), callback);
+    }));
+
     var api = create(null);
+    put(api, 'i18n', i18n);
     put(api, 'runtime', runtime);
     put(api, 'storage', storage);
     port.api = api;
@@ -359,11 +392,11 @@ internal object ContentScriptBootstrap {
 
   var ports = create(null);
 
-  function runContentScript(token, extId, manifest, idle, fn) {
+  function runContentScript(token, extId, manifest, i18nData, idle, fn) {
     if (typeof token !== 'string' || typeof fn !== 'function') return;
     var port = ports[token];
     if (port === undefined) {
-      port = makePort(token, StringCtor(extId), manifest);
+      port = makePort(token, StringCtor(extId), manifest, i18nData);
       ports[token] = port;
     }
     var api = port.api;
@@ -442,6 +475,7 @@ internal object ContentScriptBootstrap {
         manifestJson: String,
         scriptBody: String,
         idleCallback: Boolean,
+        i18nJson: String? = null,
     ): String {
         val manifestLiteral = manifestJson.trim().ifEmpty { "{}" }
         // The body goes inside a function whose only parameter is chrome; a
@@ -450,6 +484,7 @@ internal object ContentScriptBootstrap {
             JSONObject.quote(token) + ", " +
             JSONObject.quote(extensionId) + ", " +
             manifestLiteral + ", " +
+            ExtensionI18nSupport.literal(i18nJson) + ", " +
             idleCallback + ", function (chrome) {\n" +
             scriptBody +
             "\n});"

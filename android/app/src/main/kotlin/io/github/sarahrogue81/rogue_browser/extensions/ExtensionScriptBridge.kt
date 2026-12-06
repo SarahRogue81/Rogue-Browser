@@ -26,6 +26,8 @@ data class ProfileExtensionConfig(
     val installPath: String,
     val manifestJson: String,
     val contentScripts: List<ContentScriptConfig> = emptyList(),
+    /** Resolved `chrome.i18n` data from Dart (see [ExtensionI18nSupport]). */
+    val i18nJson: String? = null,
 )
 
 /**
@@ -165,7 +167,8 @@ class ExtensionScriptBridge internal constructor(
 
                 if (includeCss && script.cssFiles.isNotEmpty()) {
                     for (cssFile in script.cssFiles) {
-                        val css = readExtensionFile(ext.id, ext.installPath, cssFile) ?: continue
+                        val css = readExtensionFile(ext.id, ext.installPath, cssFile)
+                            ?.let { ExtensionI18nSupport.localizeCss(it, ext.i18nJson) } ?: continue
                         val cssId = JSONObject.quote("${ext.id}:$cssFile")
                         val cssLiteral = JSONObject.quote(css)
                         val cssJs = """
@@ -193,6 +196,7 @@ class ExtensionScriptBridge internal constructor(
                             manifestJson = ext.manifestJson,
                             scriptBody = jsBody,
                             idleCallback = idleCallback,
+                            i18nJson = ext.i18nJson,
                         )
                         evaluateOnMain(webView, wrapped)
                     }
@@ -557,7 +561,8 @@ internal object ChromeShimSupport {
     return promise;
   }
 
-  window.__rogueCreateChromeApi = function (extId, manifestObj, token) {
+  var i18nFactory = ${ExtensionI18nSupport.FACTORY_JS};
+  window.__rogueCreateChromeApi = function (extId, manifestObj, token, i18nData) {
     var cleanExtId = String(extId);
     function callApi(namespace, method, args) {
       return window.__rogueCallExtensionApi(token, cleanExtId, namespace, method, args);
@@ -697,7 +702,28 @@ internal object ChromeShimSupport {
       }
     };
 
+    var i18nCore = i18nFactory(i18nData || {}, {
+      hasOwn: Object.prototype.hasOwnProperty, keys: Object.keys, create: Object.create,
+      apply: Reflect.apply, StringCtor: String, isArray: Array.isArray, TypeErrorCtor: TypeError
+    });
+    var i18nApi = {
+      getMessage: function () { return i18nCore.getMessage.apply(null, arguments); },
+      getUILanguage: function () { return i18nCore.getUILanguage(); },
+      getAcceptLanguages: function (callback) {
+        var langs = i18nCore.acceptLanguages();
+        var out = [];
+        for (var i = 0; i < langs.length; i++) out.push(langs.list[i]);
+        return invokeWithCallbackOrPromise(function () { return Promise.resolve(out); }, callback, runtimeApi);
+      },
+      detectLanguage: function (text, callback) {
+        return invokeWithCallbackOrPromise(function () {
+          return Promise.resolve({ isReliable: false, languages: [] });
+        }, callback, runtimeApi);
+      }
+    };
+
     return {
+      i18n: i18nApi,
       runtime: runtimeApi,
       storage: {
         local: createStorageArea('local'),
@@ -720,6 +746,7 @@ internal object ChromeShimSupport {
         extensionId: String,
         manifestJson: String,
         token: String?,
+        i18nJson: String? = null,
     ): String {
         val factory = buildChromeApiFactoryJs()
         val idQuoted = JSONObject.quote(extensionId).replace("</", "<\\/")
@@ -728,7 +755,7 @@ internal object ChromeShimSupport {
         return """
 $factory
 (function () {
-  var api = window.__rogueCreateChromeApi($idQuoted, $manifestLiteral, $tokenLiteral);
+  var api = window.__rogueCreateChromeApi($idQuoted, $manifestLiteral, $tokenLiteral, ${ExtensionI18nSupport.literal(i18nJson)});
   window.chrome = api;
   window.__rogueChromeShimReady = true;
 })();

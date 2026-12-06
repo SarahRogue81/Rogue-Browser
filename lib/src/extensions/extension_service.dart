@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show FlutterError;
 import 'package:flutter/services.dart';
@@ -16,6 +17,7 @@ import 'chrome_api_js.dart';
 import 'crx3_parser.dart';
 import 'cws_store_api.dart';
 import 'dnr_compiler.dart';
+import 'extension_i18n.dart';
 import 'mv3_manifest.dart';
 
 /// Optional delegate invoked by [ExtensionService] for `chrome.tabs.*` calls.
@@ -67,7 +69,9 @@ class ExtensionService implements ExtensionServicePort {
     CrxBytesDownloader? crxDownloader,
     this._tabDelegate,
     this._onRuntimeMessage,
-  })  : _extensionsChannel =
+    String Function()? uiLanguage,
+  })  : _uiLanguage = uiLanguage ?? _deviceUiLanguage,
+        _extensionsChannel =
             extensionsChannel ?? const MethodChannel(kExtensionsMethodChannel),
         _crxDownloader = crxDownloader ?? _defaultHttpDownload;
 
@@ -81,6 +85,12 @@ class ExtensionService implements ExtensionServicePort {
   final ExtensionTabDelegate? _tabDelegate;
   final RuntimeMessageHandler? _onRuntimeMessage;
 
+  /// The browser's UI language ("en-GB"), which extensions are localized to.
+  final String Function() _uiLanguage;
+
+  static String _deviceUiLanguage() =>
+      ui.PlatformDispatcher.instance.locale.toLanguageTag();
+
   final StreamController<List<ExtensionRecord>> _extensionsController =
       StreamController<List<ExtensionRecord>>.broadcast();
 
@@ -89,6 +99,7 @@ class ExtensionService implements ExtensionServicePort {
       <String, List<CompiledDnrRule>>{};
   final Map<String, Mv3Manifest> _manifestsByExt = <String, Mv3Manifest>{};
   final Map<String, String> _rawManifestJsonByExt = <String, String>{};
+  final Map<String, ExtensionI18n> _i18nByExt = <String, ExtensionI18n>{};
 
   bool _initialized = false;
 
@@ -142,6 +153,7 @@ class ExtensionService implements ExtensionServicePort {
     _compiledDnrByExt.clear();
     _manifestsByExt.clear();
     _rawManifestJsonByExt.clear();
+    _i18nByExt.clear();
 
     final saved = await _persistenceStore.readJson(registryStorageKey);
     final rawList = saved?['extensions'];
@@ -152,8 +164,7 @@ class ExtensionService implements ExtensionServicePort {
           final record = ExtensionRecord.fromJson(
             Map<String, dynamic>.from(item),
           );
-          await _hydrateExtensionMetadataFromDisk(record);
-          _installed.add(record);
+          _installed.add(await _hydrateExtensionMetadataFromDisk(record));
         } catch (_) {
           // Skip corrupt persisted entry without failing startup.
         }
@@ -212,7 +223,21 @@ class ExtensionService implements ExtensionServicePort {
         );
       }
 
-      final rawManifestText = utf8.decode(manifestBytes);
+      final packageManifestText = utf8.decode(manifestBytes);
+      final packageManifest = Mv3Manifest.parseJsonString(packageManifestText);
+      final i18n = ExtensionI18n.load(
+        manifest: packageManifest.rawJson,
+        extensionId: pkg.extensionId,
+        uiLanguage: _uiLanguage(),
+        readFile: (path) {
+          final bytes = pkg.entries[path];
+          return bytes == null ? null : utf8.decode(bytes);
+        },
+        hasLocalesDir: pkg.entries.keys.any((k) => k.startsWith('_locales/')),
+      );
+      final rawManifestText = jsonEncode(
+        i18n.localizeManifest(packageManifest.rawJson),
+      );
       final manifest = Mv3Manifest.parseJsonString(rawManifestText);
 
       if (approvedManifestJson != null) {
@@ -225,7 +250,7 @@ class ExtensionService implements ExtensionServicePort {
           );
         }
         final excess = CwsStoreApi.manifestExcess(
-          manifest,
+          packageManifest,
           Mv3Manifest.parseJsonString(approvedManifestJson),
         );
         if (excess != null) {
@@ -298,6 +323,7 @@ class ExtensionService implements ExtensionServicePort {
           List<CompiledDnrRule>.unmodifiable(compiledRules);
       _manifestsByExt[record.id] = manifest;
       _rawManifestJsonByExt[record.id] = rawManifestText;
+      _i18nByExt[record.id] = i18n;
 
       await _persistRegistry();
       _emitExtensions();
@@ -393,6 +419,7 @@ class ExtensionService implements ExtensionServicePort {
     _compiledDnrByExt.remove(extensionId);
     _manifestsByExt.remove(extensionId);
     _rawManifestJsonByExt.remove(extensionId);
+    _i18nByExt.remove(extensionId);
 
     final dir = Directory(removed.installPath);
     if (await dir.exists()) {
@@ -613,6 +640,7 @@ class ExtensionService implements ExtensionServicePort {
         'installPath': ext.installPath,
         'hasFullAccess': ext.hasFullAccessFor(profileId),
         'manifestJson': manifestJson,
+        'i18nJson': _i18nByExt[ext.id]?.toNativeJson(),
         'webAccessibleResources': (manifest?.webAccessibleResources ??
                 const <Mv3WebAccessibleResource>[])
             .map((w) => w.toJson())
@@ -738,12 +766,35 @@ class ExtensionService implements ExtensionServicePort {
     _emitExtensions();
   }
 
-  Future<void> _hydrateExtensionMetadataFromDisk(ExtensionRecord record) async {
+  /// Loads [record]'s manifest from disk, localized to the current UI
+  /// language (as Chrome does at each start), and returns the record with
+  /// its localized name and description.
+  Future<ExtensionRecord> _hydrateExtensionMetadataFromDisk(
+    ExtensionRecord record,
+  ) async {
     final manifestFile = File(p.join(record.installPath, 'manifest.json'));
     if (!await manifestFile.exists()) {
-      return;
+      return record;
     }
-    final rawText = await manifestFile.readAsString();
+    final packageText = await manifestFile.readAsString();
+    var rawText = packageText;
+    final packageJson = Mv3Manifest.parseJsonString(packageText).rawJson;
+    try {
+      final i18n = ExtensionI18n.load(
+        manifest: packageJson,
+        extensionId: record.id,
+        uiLanguage: _uiLanguage(),
+        readFile: (path) {
+          final f = File(p.joinAll(<String>[record.installPath, ...path.split('/')]));
+          return f.existsSync() ? f.readAsStringSync() : null;
+        },
+        hasLocalesDir: Directory(p.join(record.installPath, '_locales')).existsSync(),
+      );
+      _i18nByExt[record.id] = i18n;
+      rawText = jsonEncode(i18n.localizeManifest(packageJson));
+    } on FormatException {
+      // Installed before localization was checked: keep it, unlocalized.
+    }
     final manifest = Mv3Manifest.parseJsonString(rawText);
 
     final compiledRules = <CompiledDnrRule>[];
@@ -763,6 +814,10 @@ class ExtensionService implements ExtensionServicePort {
     _manifestsByExt[record.id] = manifest;
     _compiledDnrByExt[record.id] =
         List<CompiledDnrRule>.unmodifiable(compiledRules);
+    return record.copyWith(
+      name: manifest.name,
+      description: manifest.description,
+    );
   }
 
   Future<void> _registerExtensionAssetsNative(ExtensionRecord record) async {
@@ -771,6 +826,7 @@ class ExtensionService implements ExtensionServicePort {
       'extensionId': record.id,
       'installPath': record.installPath,
       'manifestJson': _rawManifestJsonByExt[record.id],
+      'i18nJson': _i18nByExt[record.id]?.toNativeJson(),
       'webAccessibleResources': (manifest?.webAccessibleResources ??
               const <Mv3WebAccessibleResource>[])
           .map((w) => w.toJson())

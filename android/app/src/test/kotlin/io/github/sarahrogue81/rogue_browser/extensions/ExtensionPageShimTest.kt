@@ -42,6 +42,32 @@ class ExtensionPageShimTest {
     }
 
     @Test
+    fun i18nOnExtensionPages() {
+        ctx.eval(
+            "js",
+            ChromeShimSupport.buildExtensionShimJs(
+                ext,
+                """{"name":"X"}""",
+                token,
+                i18nJson = """{"uiLanguage":"de-DE","messages":{"title":"Hallo $1","x</script>":"y"}}""",
+            ),
+        )
+        ctx.eval(
+            "js",
+            """
+            report(chrome.i18n.getMessage('Title', 'Welt'), chrome.i18n.getUILanguage());
+            chrome.i18n.getAcceptLanguages().then(function (l) { report(l.join(',')); });
+            """.trimIndent(),
+        )
+        assertEquals(listOf("Hallo Welt | de-DE", "de-DE,de"), reported)
+        // The data is embedded in HTML: it must not be able to close the script.
+        assertFalse(
+            ChromeShimSupport.buildExtensionShimJs(ext, "{}", null, """{"messages":{"a":"</script>"}}""")
+                .contains("</script>"),
+        )
+    }
+
+    @Test
     fun callsCarryThePageToken() {
         loadShim(token)
         ctx.eval(

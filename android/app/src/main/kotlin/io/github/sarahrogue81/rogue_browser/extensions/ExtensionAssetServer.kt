@@ -24,6 +24,8 @@ data class ExtensionAssetEntry(
     val canonicalRoot: File,
     val webAccessibleRules: List<WebAccessibleRule> = emptyList(),
     val manifestJson: String? = null,
+    /** Resolved `chrome.i18n` data from Dart (see [ExtensionI18nSupport]). */
+    val i18nJson: String? = null,
 )
 
 /**
@@ -50,6 +52,7 @@ class ExtensionAssetServer internal constructor(
         installPath: String,
         webAccessibleResources: List<WebAccessibleRule> = emptyList(),
         manifestJson: String? = null,
+        i18nJson: String? = null,
     ) {
         val cleanId = extensionId.lowercase(Locale.ROOT)
         val canonicalRoot = File(installPath).canonicalFile
@@ -59,6 +62,7 @@ class ExtensionAssetServer internal constructor(
             canonicalRoot = canonicalRoot,
             webAccessibleRules = webAccessibleResources,
             manifestJson = manifestJson ?: existing?.manifestJson,
+            i18nJson = i18nJson ?: existing?.i18nJson,
         )
     }
 
@@ -183,6 +187,7 @@ class ExtensionAssetServer internal constructor(
                 extensionId = entry.extensionId,
                 manifestJson = entry.manifestJson,
                 token = token,
+                i18nJson = entry.i18nJson,
             )
             val injectedHtml = injectHeadShim(html, shimJs)
             val bytes = injectedHtml.toByteArray(Charsets.UTF_8)
@@ -193,6 +198,19 @@ class ExtensionAssetServer internal constructor(
                 "OK",
                 headers,
                 ByteArrayInputStream(bytes),
+            )
+        }
+
+        // Chrome replaces __MSG_name__ in the CSS an extension serves.
+        if (mimeType == "text/css") {
+            val css = ExtensionI18nSupport.localizeCss(target.readText(Charsets.UTF_8), entry.i18nJson)
+            return WebResourceResponse(
+                mimeType,
+                "utf-8",
+                200,
+                "OK",
+                headers,
+                ByteArrayInputStream(css.toByteArray(Charsets.UTF_8)),
             )
         }
 

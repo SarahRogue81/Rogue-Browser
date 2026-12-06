@@ -68,6 +68,7 @@ class ExtensionBridgeChannel(
             val version = extMap["version"] as? String ?: "1.0.0"
             val installPath = extMap["installPath"] as? String ?: continue
             val manifestJson = extMap["manifestJson"] as? String ?: "{}"
+            val i18nJson = extMap["i18nJson"] as? String
 
             val webAccessible = parseWebAccessibleRules(extMap["webAccessibleResources"])
             assetServer.registerExtension(
@@ -75,6 +76,7 @@ class ExtensionBridgeChannel(
                 installPath = installPath,
                 webAccessibleResources = webAccessible,
                 manifestJson = manifestJson,
+                i18nJson = i18nJson,
             )
 
             val contentScripts = parseContentScripts(extMap["contentScripts"])
@@ -86,6 +88,7 @@ class ExtensionBridgeChannel(
                     installPath = installPath,
                     manifestJson = manifestJson,
                     contentScripts = contentScripts,
+                    i18nJson = i18nJson,
                 ),
             )
 
@@ -115,6 +118,7 @@ class ExtensionBridgeChannel(
         }
 
         val manifestJson = args["manifestJson"] as? String
+        val i18nJson = args["i18nJson"] as? String
         val webAccessible = parseWebAccessibleRules(args["webAccessibleResources"])
 
         assetServer.registerExtension(
@@ -122,6 +126,7 @@ class ExtensionBridgeChannel(
             installPath = installPath,
             webAccessibleResources = webAccessible,
             manifestJson = manifestJson,
+            i18nJson = i18nJson,
         )
         if (manifestJson != null) {
             scriptBridge.registerManifest(extensionId, manifestJson)
