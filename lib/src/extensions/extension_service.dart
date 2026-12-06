@@ -161,6 +161,32 @@ class ExtensionService implements ExtensionServicePort {
 
   bool _initialized = false;
 
+  static const String uiPrefsStorageKey = 'extensions_ui_prefs';
+  static const String runtimeGrantsStorageKey = 'extensions_runtime_grants';
+
+  /// Per profile: "Pin new extensions to toolbar" (default on) and
+  /// "Developer mode" (default off), from the Extensions page.
+  final Map<String, bool> _pinNew = <String, bool>{};
+  final Map<String, bool> _developerMode = <String, bool>{};
+
+  /// Optional permissions the user granted through permissions.request:
+  /// "ext/profile" → {permissions, origins}.
+  final Map<String, ({List<String> permissions, List<String> origins})>
+      _runtimeGrants =
+      <String, ({List<String> permissions, List<String> origins})>{};
+
+  /// Asks the user to grant [warnings] to [extension] (Chrome's
+  /// permissions.request prompt); set by the browser UI. Without it,
+  /// requests for new permissions are refused.
+  Future<bool> Function(ExtensionRecord extension, List<String> warnings)?
+      permissionPrompt;
+
+  final StreamController<ExtensionRecord> _newInstalls =
+      StreamController<ExtensionRecord>.broadcast();
+
+  /// Extensions just installed (not updated), for the "added" bubble.
+  Stream<ExtensionRecord> get newInstalls => _newInstalls.stream;
+
   @override
   Stream<List<ExtensionRecord>> get extensionsStream =>
       _extensionsController.stream;
@@ -228,6 +254,34 @@ class ExtensionService implements ExtensionServicePort {
         }
       }
     }
+
+    final prefs = await _persistenceStore.readJson(uiPrefsStorageKey);
+    void loadBools(Object? raw, Map<String, bool> into) {
+      into.clear();
+      if (raw is Map) {
+        raw.forEach((k, v) {
+          if (v is bool) into['$k'] = v;
+        });
+      }
+    }
+
+    loadBools(prefs?['pinNew'], _pinNew);
+    loadBools(prefs?['developerMode'], _developerMode);
+    _runtimeGrants.clear();
+    final grants = await _persistenceStore.readJson(runtimeGrantsStorageKey);
+    grants?.forEach((key, value) {
+      if (value is Map) {
+        _runtimeGrants[key] = (
+          permissions: <String>[
+            for (final p in value['permissions'] as List? ?? const <Object?>[])
+              '$p',
+          ],
+          origins: <String>[
+            for (final o in value['origins'] as List? ?? const <Object?>[]) '$o',
+          ],
+        );
+      }
+    });
 
     _initialized = true;
     _emitExtensions();
@@ -367,12 +421,21 @@ class ExtensionService implements ExtensionServicePort {
         enabledByProfile[profileId] = true;
       }
 
+      final pinnedByProfile = Map<String, bool>.from(
+        existing?.pinnedByProfile ?? const <String, bool>{},
+      );
+      if (existing == null) {
+        final pinProfile =
+            (profileId == null || profileId.isEmpty) ? 'default' : profileId;
+        if (pinNewExtensionsFor(pinProfile)) pinnedByProfile[pinProfile] = true;
+      }
+
       final record = manifest.toExtensionRecord(
         id: pkg.extensionId,
         installPath: unpacked.installPath,
         installedAt: DateTime.now().toUtc(),
         enabledByProfile: enabledByProfile,
-        pinnedByProfile: existing?.pinnedByProfile ?? const <String, bool>{},
+        pinnedByProfile: pinnedByProfile,
         fullAccessByProfile:
             existing?.fullAccessByProfile ?? const <String, bool>{},
         grantedHostsByProfile:
@@ -409,6 +472,7 @@ class ExtensionService implements ExtensionServicePort {
       await _registerExtensionAssetsNative(record);
       await syncNative(profileId ?? 'default');
 
+      if (existing == null && !_newInstalls.isClosed) _newInstalls.add(record);
       return ExtensionInstallResult(success: true, extension: record);
     } on FormatException catch (e) {
       return ExtensionInstallResult(
@@ -514,6 +578,11 @@ class ExtensionService implements ExtensionServicePort {
     _installEvents.remove(extensionId);
     _sessionStorage.removeWhere((k, _) => k.startsWith('$extensionId/'));
     _contextMenus.removeWhere((k, _) => k.startsWith('$extensionId/'));
+    _clickGrants.removeWhere((k, _) => k.startsWith('$extensionId/'));
+    if (_runtimeGrants.keys.any((k) => k.startsWith('$extensionId/'))) {
+      _runtimeGrants.removeWhere((k, _) => k.startsWith('$extensionId/'));
+      await _saveRuntimeGrants();
+    }
 
     // runtime.setUninstallURL: Chrome opens it once the extension is gone.
     final uninstallUrlKey = _uninstallUrlKey(extensionId);
@@ -581,12 +650,180 @@ class ExtensionService implements ExtensionServicePort {
     required String profileId,
     required bool fullAccess,
   }) async {
+    final record = _findRecord(extensionId);
+    if (record == null) {
+      throw StateError('Extension "$extensionId" is not installed');
+    }
+    // Off: the specific sites it asked for, as Chrome's "On specific sites".
+    await setSiteAccess(
+      extensionId: extensionId,
+      profileId: profileId,
+      access: fullAccess ? SiteAccess.onAllSites : SiteAccess.onSpecificSites,
+      allowedSites: fullAccess
+          ? null
+          : (ExtensionRecord.withoutAllSites(record.requestedHostPatterns)),
+    );
+  }
+
+  @override
+  Future<void> setSiteAccess({
+    required String extensionId,
+    required String profileId,
+    required SiteAccess access,
+    List<String>? allowedSites,
+  }) async {
     await _updateRecord(extensionId, (record) {
-      final updated = Map<String, bool>.from(record.fullAccessByProfile);
-      updated[profileId] = fullAccess;
-      return record.copyWith(fullAccessByProfile: updated);
+      final full = Map<String, bool>.from(record.fullAccessByProfile);
+      final granted =
+          Map<String, List<String>>.from(record.grantedHostsByProfile);
+      switch (access) {
+        case SiteAccess.onAllSites:
+          full[profileId] = true;
+          granted.remove(profileId);
+        case SiteAccess.onSpecificSites:
+          final sites = allowedSites ?? record.allowedSitesFor(profileId);
+          full[profileId] = false;
+          granted[profileId] = <String>[
+            for (final site in sites)
+              if (MatchPattern.isValid(site)) site,
+          ];
+        case SiteAccess.onClick:
+          full[profileId] = false;
+          granted.remove(profileId);
+      }
+      return record.copyWith(
+        fullAccessByProfile: full,
+        grantedHostsByProfile: granted,
+      );
     });
     await syncNative(profileId);
+  }
+
+  @override
+  bool pinNewExtensionsFor(String profileId) => _pinNew[profileId] ?? true;
+
+  @override
+  bool developerModeFor(String profileId) =>
+      _developerMode[profileId] ?? false;
+
+  @override
+  Future<void> setPinNewExtensions(String profileId, bool value) async {
+    _pinNew[profileId] = value;
+    await _saveUiPrefs();
+  }
+
+  @override
+  Future<void> setDeveloperMode(String profileId, bool value) async {
+    _developerMode[profileId] = value;
+    await _saveUiPrefs();
+  }
+
+  Future<void> _saveUiPrefs() async {
+    await _persistenceStore.writeJson(uiPrefsStorageKey, <String, dynamic>{
+      'pinNew': _pinNew,
+      'developerMode': _developerMode,
+    });
+    _emitExtensions();
+  }
+
+  Future<void> _saveRuntimeGrants() =>
+      _persistenceStore.writeJson(runtimeGrantsStorageKey, <String, dynamic>{
+        for (final e in _runtimeGrants.entries)
+          e.key: <String, dynamic>{
+            'permissions': e.value.permissions,
+            'origins': e.value.origins,
+          },
+      });
+
+  List<String> _optionalPermissionsFor(String extensionId, String profileId) =>
+      _runtimeGrants['$extensionId/$profileId']?.permissions ??
+      const <String>[];
+
+  List<String> _optionalOriginsFor(String extensionId, String profileId) =>
+      _runtimeGrants['$extensionId/$profileId']?.origins ?? const <String>[];
+
+  /// The API permissions [record] has in [profileId]: required, plus
+  /// optional ones granted at runtime.
+  List<String> effectivePermissionsFor(ExtensionRecord record, String profileId) =>
+      <String>{
+        ...record.permissions,
+        ..._optionalPermissionsFor(record.id, profileId),
+      }.toList(growable: false);
+
+  /// The extension's own context-menu items for its toolbar icon (contexts
+  /// "action" or "all"), as Chrome adds them to the icon's menu.
+  List<Map<String, dynamic>> actionMenuItemsFor(
+    String extensionId,
+    String profileId,
+  ) =>
+      contextMenuItemsFor(extensionId, profileId).where((item) {
+        final contexts = item['contexts'];
+        final list = contexts is List
+            ? contexts.map((c) => '$c').toList()
+            : contexts is String
+                ? <String>[contexts]
+                : const <String>['page'];
+        return (list.contains('action') || list.contains('all')) &&
+            item['visible'] != false &&
+            item['type'] != 'separator';
+      }).toList(growable: false);
+
+  /// The user clicked the toolbar icon of an extension without a popup:
+  /// Chrome fires action.onClicked with the tab.
+  Future<void> clickAction({
+    required String extensionId,
+    required String profileId,
+    String? appTabId,
+  }) async {
+    final ext = _findRecord(extensionId);
+    if (ext == null) return;
+    var tab = appTabId == null
+        ? null
+        : await _tabDelegate?.describeTab(profileId, appTabId);
+    if (tab != null) {
+      tab = Map<String, dynamic>.from(
+        _redactTabsResult(ext, profileId, tab) as Map,
+      );
+    }
+    await _invokeChannel('fireBackgroundEvent', <String, dynamic>{
+      'profileId': profileId,
+      'extensionId': extensionId,
+      'name': 'action.onClicked',
+      'argsJson': jsonEncode(<Object?>[tab ?? <String, dynamic>{}]),
+    });
+  }
+
+  /// The user chose [item] in the toolbar icon's menu, on the tab with the
+  /// app's ID [appTabId].
+  Future<void> clickActionMenuItem({
+    required String extensionId,
+    required String profileId,
+    required Map<String, dynamic> item,
+    String? appTabId,
+  }) async {
+    final ext = _findRecord(extensionId);
+    var tab = appTabId == null
+        ? null
+        : await _tabDelegate?.describeTab(profileId, appTabId);
+    if (tab != null && ext != null) {
+      tab = Map<String, dynamic>.from(
+        _redactTabsResult(ext, profileId, tab) as Map,
+      );
+    }
+    await _invokeChannel('fireBackgroundEvent', <String, dynamic>{
+        'profileId': profileId,
+        'extensionId': extensionId,
+        'name': 'contextMenus.onClicked',
+        'argsJson': jsonEncode(<Object?>[
+          <String, dynamic>{
+            'menuItemId': item['id'],
+            if (item['parentId'] != null) 'parentMenuItemId': item['parentId'],
+            'editable': false,
+            if (tab?['url'] != null) 'pageUrl': tab!['url'],
+          },
+          ?tab,
+        ]),
+      });
   }
 
   @override
@@ -744,7 +981,7 @@ class ExtensionService implements ExtensionServicePort {
       );
     }
 
-    if (!_namespaceAvailable(record, namespace)) {
+    if (!_namespaceAvailable(record, profileId, namespace)) {
       throw ExtensionApiException(
         'chrome.$namespace is not available: check the extension\'s '
         'permissions',
@@ -779,7 +1016,13 @@ class ExtensionService implements ExtensionServicePort {
       case 'management':
         return _handleManagementCall(record, method, _positional(args));
       case 'permissions':
-        return _handlePermissionsCall(record, method, _positional(args));
+        return _handlePermissionsCall(
+          record,
+          profileId,
+          method,
+          _positional(args),
+          fromBackground: fromBackground,
+        );
       case 'action':
         if (method == 'getUserSettings') {
           return <String, dynamic>{'isOnToolbar': record.isPinnedFor(profileId)};
@@ -845,9 +1088,14 @@ class ExtensionService implements ExtensionServicePort {
     'commands': 'commands',
   };
 
-  bool _namespaceAvailable(ExtensionRecord record, String namespace) {
+  bool _namespaceAvailable(
+    ExtensionRecord record,
+    String profileId,
+    String namespace,
+  ) {
     final perms = _namespacePermissions[namespace];
-    if (perms != null && !perms.any(record.permissions.contains)) {
+    final have = effectivePermissionsFor(record, profileId);
+    if (perms != null && !perms.any(have.contains)) {
       return false;
     }
     final key = _namespaceManifestKeys[namespace];
@@ -960,48 +1208,102 @@ class ExtensionService implements ExtensionServicePort {
 
   Future<dynamic> _handlePermissionsCall(
     ExtensionRecord record,
+    String profileId,
     String method,
-    List<dynamic> args,
-  ) async {
+    List<dynamic> args, {
+    required bool fromBackground,
+  }) async {
     final query = args.isNotEmpty && args[0] is Map
         ? Map<String, dynamic>.from(args[0] as Map)
         : const <String, dynamic>{};
-    final perms = (query['permissions'] as List?)?.map((e) => '$e') ??
-        const <String>[];
-    final origins =
-        (query['origins'] as List?)?.map((e) => '$e') ?? const <String>[];
-    bool hasOrigin(String origin) {
-      final MatchPattern wanted;
+    final perms = <String>[
+      for (final p in query['permissions'] as List? ?? const <Object?>[]) '$p',
+    ];
+    final origins = <String>[
+      for (final o in query['origins'] as List? ?? const <Object?>[]) '$o',
+    ];
+    final wanted = <MatchPattern>[];
+    for (final origin in origins) {
       try {
-        wanted = MatchPattern.parse(origin);
+        wanted.add(MatchPattern.parse(origin));
       } on Mv3ManifestException {
         throw ExtensionApiException('Invalid value for origin pattern $origin');
       }
-      for (final granted in record.hostPermissions) {
-        try {
-          if (MatchPattern.parse(granted).contains(wanted)) return true;
-        } on Mv3ManifestException {
-          continue;
-        }
-      }
-      return false;
     }
+    final grantedPerms = _optionalPermissionsFor(record.id, profileId);
+    final grantedOrigins = _optionalOriginsFor(record.id, profileId);
+    bool coveredBy(Iterable<String> patterns, MatchPattern p) => patterns.any(
+          (g) => MatchPattern.isValid(g) && MatchPattern.parse(g).contains(p),
+        );
+    bool hasOrigin(MatchPattern p) =>
+        coveredBy(record.hostPermissions, p) || coveredBy(grantedOrigins, p);
+    bool hasPermission(String p) =>
+        record.permissions.contains(p) || grantedPerms.contains(p);
+    bool containsAll() => perms.every(hasPermission) && wanted.every(hasOrigin);
 
-    bool containsAll() =>
-        perms.every(record.permissions.contains) && origins.every(hasOrigin);
+    final raw = _manifestJsonOf(record);
+    final optionalPerms = <String>[
+      for (final p in raw['optional_permissions'] as List? ?? const <Object?>[])
+        '$p',
+    ];
+    final optionalHosts = <String>[
+      for (final p
+          in raw['optional_host_permissions'] as List? ?? const <Object?>[])
+        '$p',
+    ];
 
     switch (method) {
       case 'getAll':
         return <String, dynamic>{
-          'permissions': record.permissions,
-          'origins': record.hostPermissions,
+          'permissions': <String>{...record.permissions, ...grantedPerms}
+              .toList(),
+          'origins': <String>{...record.hostPermissions, ...grantedOrigins}
+              .toList(),
         };
       case 'contains':
         return containsAll();
       case 'request':
-        // Granted already, or the user would have to be asked; there is
-        // no prompt yet, so anything new is refused.
-        return containsAll();
+        if (containsAll()) return true;
+        if (fromBackground) {
+          throw const ExtensionApiException(
+            'This function must be called during a user gesture',
+          );
+        }
+        final newPerms = perms.where((p) => !hasPermission(p)).toList();
+        final newOrigins = <String>[
+          for (var i = 0; i < origins.length; i++)
+            if (!hasOrigin(wanted[i])) origins[i],
+        ];
+        final allDeclared = newPerms.every(optionalPerms.contains) &&
+            newOrigins.every(
+              (o) => coveredBy(optionalHosts, MatchPattern.parse(o)),
+            );
+        if (!allDeclared) {
+          throw const ExtensionApiException(
+            'Only permissions specified in the manifest may be requested.',
+          );
+        }
+        final prompt = permissionPrompt;
+        if (prompt == null) return false;
+        final warnings = CwsStoreApi.warningsFor(
+          permissions: newPerms,
+          hostPatterns: newOrigins,
+        );
+        if (!await prompt(record, warnings)) return false;
+        _runtimeGrants['${record.id}/$profileId'] = (
+          permissions: <String>{...grantedPerms, ...newPerms}.toList(),
+          origins: <String>{...grantedOrigins, ...newOrigins}.toList(),
+        );
+        await _saveRuntimeGrants();
+        await _firePermissionsEvent(
+          record.id,
+          profileId,
+          'permissions.onAdded',
+          newPerms,
+          newOrigins,
+        );
+        await syncNative(profileId);
+        return true;
       case 'remove':
         if (perms.any(record.permissions.contains) ||
             origins.any(record.hostPermissions.contains)) {
@@ -1009,11 +1311,46 @@ class ExtensionService implements ExtensionServicePort {
             'You cannot remove required permissions.',
           );
         }
-        return false;
+        final removedPerms = perms.where(grantedPerms.contains).toList();
+        final removedOrigins = origins.where(grantedOrigins.contains).toList();
+        if (removedPerms.isNotEmpty || removedOrigins.isNotEmpty) {
+          _runtimeGrants['${record.id}/$profileId'] = (
+            permissions:
+                grantedPerms.where((p) => !removedPerms.contains(p)).toList(),
+            origins:
+                grantedOrigins.where((o) => !removedOrigins.contains(o)).toList(),
+          );
+          await _saveRuntimeGrants();
+          await _firePermissionsEvent(
+            record.id,
+            profileId,
+            'permissions.onRemoved',
+            removedPerms,
+            removedOrigins,
+          );
+          await syncNative(profileId);
+        }
+        return true;
       default:
         throw _notSupportedYet('permissions', method);
     }
   }
+
+  Future<void> _firePermissionsEvent(
+    String extensionId,
+    String profileId,
+    String name,
+    List<String> permissions,
+    List<String> origins,
+  ) =>
+      _invokeChannel('fireBackgroundEvent', <String, dynamic>{
+        'profileId': profileId,
+        'extensionId': extensionId,
+        'name': name,
+        'argsJson': jsonEncode(<Object?>[
+          <String, dynamic>{'permissions': permissions, 'origins': origins},
+        ]),
+      });
 
   /// The one window the app has, as a `windows.Window`.
   Future<Map<String, dynamic>> _windowObject(
@@ -1303,6 +1640,7 @@ class ExtensionService implements ExtensionServicePort {
   /// Releases internal stream resources when the service is torn down.
   Future<void> dispose() async {
     _alarms.dispose();
+    await _newInstalls.close();
     await _extensionsController.close();
   }
 
@@ -1318,60 +1656,71 @@ class ExtensionService implements ExtensionServicePort {
     String profileId,
     Uri uri,
   ) {
-    final explicitFullAccess = ext.fullAccessByProfile[profileId];
-    if (ext.hasFullAccessFor(profileId)) {
-      return MatchPattern.parse('<all_urls>').matchesUri(uri);
+    if (!_siteAllowed(ext, profileId, uri)) return false;
+    // Asked for by a host permission, a runtime grant, or a content script
+    // that is not excluded here.
+    if (_matchesAny(ext.hostPermissions, uri) ||
+        _matchesAny(_optionalOriginsFor(ext.id, profileId), uri) ||
+        _tabGrantAllows(ext.id, profileId, uri)) {
+      return true;
     }
-
-    final granted = ext.grantedHostsByProfile[profileId] ?? const <String>[];
-    for (final patternStr in granted) {
-      if (MatchPattern.isValid(patternStr) &&
-          MatchPattern.parse(patternStr).matchesUri(uri)) {
-        return true;
-      }
-    }
-
-    const broadAllUrlPatterns = <String>{
-      '<all_urls>',
-      '*://*/*',
-      'http://*/*',
-      'https://*/*',
-    };
-
-    for (final patternStr in ext.hostPermissions) {
-      if (explicitFullAccess == false &&
-          broadAllUrlPatterns.contains(patternStr)) {
-        continue;
-      }
-      if (MatchPattern.isValid(patternStr) &&
-          MatchPattern.parse(patternStr).matchesUri(uri)) {
-        return true;
-      }
-    }
-
     for (final script in ext.contentScripts) {
-      var matched = false;
-      for (final patternStr in script.matches) {
-        if (MatchPattern.isValid(patternStr) &&
-            MatchPattern.parse(patternStr).matchesUri(uri)) {
-          matched = true;
-          break;
-        }
-      }
-      if (!matched) continue;
-
-      var excluded = false;
-      for (final excludeStr in script.excludeMatches) {
-        if (MatchPattern.isValid(excludeStr) &&
-            MatchPattern.parse(excludeStr).matchesUri(uri)) {
-          excluded = true;
-          break;
-        }
-      }
-      if (!excluded) return true;
+      if (!_matchesAny(script.matches, uri)) continue;
+      if (!_matchesAny(script.excludeMatches, uri)) return true;
     }
-
     return false;
+  }
+
+  static bool _matchesAny(Iterable<String> patterns, Uri uri) => patterns.any(
+        (p) => MatchPattern.isValid(p) && MatchPattern.parse(p).matchesUri(uri),
+      );
+
+  /// Whether [ext] may read and change [uri] in [profileId], as Chrome's
+  /// runtime host permissions decide: the extension must have asked for the
+  /// site (or been granted it at runtime), and the user's site access
+  /// setting must allow it there.
+  bool _siteAllowed(ExtensionRecord ext, String profileId, Uri uri) {
+    if (_matchesAny(_optionalOriginsFor(ext.id, profileId), uri)) return true;
+    if (_tabGrantAllows(ext.id, profileId, uri)) return true;
+    if (!_matchesAny(ext.requestedHostPatterns, uri)) return false;
+    switch (ext.siteAccessFor(profileId)) {
+      case SiteAccess.onAllSites:
+        return true;
+      case SiteAccess.onSpecificSites:
+        return _matchesAny(ext.allowedSitesFor(profileId), uri);
+      case SiteAccess.onClick:
+        return false;
+    }
+  }
+
+  /// "When you click the extension": a click grants the site it was
+  /// clicked on until the browser restarts. "ext/profile" → origins.
+  final Map<String, Set<String>> _clickGrants = <String, Set<String>>{};
+
+  bool _tabGrantAllows(String extensionId, String profileId, Uri uri) {
+    final origins = _clickGrants['$extensionId/$profileId'];
+    return origins != null && origins.contains(_originOf(uri.toString()));
+  }
+
+  /// The user clicked [extensionId]'s toolbar icon on [url]: as in Chrome,
+  /// with site access "on click" that lets it run there.
+  /// Returns whether this granted something new (the page needs a reload).
+  Future<bool> grantOnClick({
+    required String extensionId,
+    required String profileId,
+    required String url,
+  }) async {
+    final ext = _findRecord(extensionId);
+    final uri = Uri.tryParse(url);
+    final origin = _originOf(url);
+    if (ext == null || uri == null || origin == null) return false;
+    if (_siteAllowed(ext, profileId, uri)) return false;
+    if (!_matchesAny(ext.requestedHostPatterns, uri)) return false;
+    final added = _clickGrants
+        .putIfAbsent('$extensionId/$profileId', () => <String>{})
+        .add(origin);
+    if (added) await syncNative(profileId);
+    return added;
   }
 
   Future<void> _updateRecord(
@@ -1967,36 +2316,38 @@ class ExtensionService implements ExtensionServicePort {
 
   /// The content scripts that may actually run for [profileId].
   ///
-  /// Without "full access on all sites", host-wide match patterns
-  /// (`<all_urls>`, `*://*/*`, `https://*/*`, ...) are withheld, like Chrome's
-  /// withheld host permissions. A withheld pattern covering every path is
-  /// replaced by the hosts the user granted explicitly; scripts left with no
-  /// match patterns are dropped. Site-specific patterns are kept.
+  /// As with Chrome's withheld host permissions, a script runs only where
+  /// site access allows: everywhere it matches with "on all sites"; with
+  /// "on specific sites" (or "on click"), its match patterns are narrowed
+  /// to the allowed sites (and sites granted by a click or at runtime) they
+  /// cover. Scripts left with no match patterns are dropped.
   List<ExtensionContentScript> _effectiveContentScripts(
     ExtensionRecord ext,
     String profileId,
   ) {
-    if (ext.hasFullAccessFor(profileId)) return ext.contentScripts;
-    final granted = (ext.grantedHostsByProfile[profileId] ?? const <String>[])
-        .where(MatchPattern.isValid)
-        .toList(growable: false);
+    final access = ext.siteAccessFor(profileId);
+    if (access == SiteAccess.onAllSites) return ext.contentScripts;
+    final allowed = <MatchPattern>[
+      for (final g in <String>[
+        if (access == SiteAccess.onSpecificSites) ...ext.allowedSitesFor(profileId),
+        ..._optionalOriginsFor(ext.id, profileId),
+        for (final origin in _clickGrants['${ext.id}/$profileId'] ?? const <String>{})
+          '$origin/*',
+      ])
+        if (MatchPattern.isValid(g)) MatchPattern.parse(g),
+    ];
     final effective = <ExtensionContentScript>[];
     for (final script in ext.contentScripts) {
       final matches = <String>[];
-      var substituteGranted = false;
       for (final pattern in script.matches) {
-        final parsed =
-            MatchPattern.isValid(pattern) ? MatchPattern.parse(pattern) : null;
-        final hostWide = parsed != null && (parsed.isAllUrls || parsed.host == '*');
-        if (!hostWide) {
-          matches.add(pattern);
-        } else if (parsed.isAllUrls || parsed.pathPattern == '/*') {
-          substituteGranted = true;
+        if (!MatchPattern.isValid(pattern)) continue;
+        final parsed = MatchPattern.parse(pattern);
+        if (allowed.any((g) => g.contains(parsed))) {
+          if (!matches.contains(pattern)) matches.add(pattern);
+          continue;
         }
-      }
-      if (substituteGranted) {
-        for (final g in granted) {
-          if (!matches.contains(g)) matches.add(g);
+        for (final g in allowed) {
+          if (parsed.contains(g) && !matches.contains(g.raw)) matches.add(g.raw);
         }
       }
       if (matches.isEmpty) continue;
@@ -2037,17 +2388,8 @@ class ExtensionService implements ExtensionServicePort {
     );
   }
 
-  bool _hasHostAccess(ExtensionRecord ext, String profileId, Uri uri) {
-    if (ext.hasFullAccessFor(profileId)) {
-      return MatchPattern.parse('<all_urls>').matchesUri(uri);
-    }
-    final granted = ext.grantedHostsByProfile[profileId] ?? const <String>[];
-    return granted.any(
-      (pattern) =>
-          MatchPattern.isValid(pattern) &&
-          MatchPattern.parse(pattern).matchesUri(uri),
-    );
-  }
+  bool _hasHostAccess(ExtensionRecord ext, String profileId, Uri uri) =>
+      _siteAllowed(ext, profileId, uri);
 
   Future<void> _persistRegistry() async {
     await _persistenceStore.writeJson(

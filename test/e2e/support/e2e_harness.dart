@@ -507,6 +507,41 @@ class E2ETestRig {
     return buffer.toString();
   }
 
+  /// Opens chrome://extensions with Developer mode on, so cards show each
+  /// extension's version and ID (as Chrome does only in Developer mode).
+  Future<void> openExtensionsPage(WidgetTester tester) async {
+    await enterOmniboxText(tester, RbRoutes.extensions);
+    final devMode = find.byKey(const Key('rb_ext_developer_mode'));
+    if (devMode.evaluate().isNotEmpty &&
+        !tester.widget<Switch>(devMode).value) {
+      await tester.tap(devMode);
+      await tester.pumpAndSettle();
+    }
+  }
+
+  /// The enable switch on [extensionId]'s card.
+  Finder extensionEnableSwitch(String extensionId) =>
+      find.byKey(Key('rb_ext_enabled_$extensionId'));
+
+  /// Sets [extensionId]'s site access on its details page, choosing the
+  /// option labelled [label] ("On click", "On specific sites", "On all
+  /// sites").
+  Future<void> setExtensionSiteAccess(
+    WidgetTester tester,
+    String extensionId,
+    String label,
+  ) async {
+    await enterOmniboxText(tester, '${RbRoutes.extensions}?id=$extensionId');
+    final dropdown = find.byKey(const Key('rb_ext_site_access'));
+    expect(dropdown, findsOneWidget);
+    await Scrollable.ensureVisible(tester.element(dropdown), alignment: 0.5);
+    await tester.pumpAndSettle();
+    await tester.tap(dropdown);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(label).last);
+    await tester.pumpAndSettle();
+  }
+
   /// Opens the toolbar Extensions menu, pins [extensionName] via its row's
   /// pin button, then closes the menu (it stays open after pinning, as in
   /// Chrome) so the toolbar is interactable again.
@@ -520,10 +555,16 @@ class E2ETestRig {
     final row = find
         .ancestor(of: find.text(extensionName), matching: find.byType(ListTile))
         .first;
-    await tester.tap(
-      find.descendant(of: row, matching: find.byTooltip('Pin to toolbar')),
+    // New extensions are pinned by default ("Pin new extensions to
+    // toolbar"), in which case there is nothing to do.
+    final pin = find.descendant(
+      of: row,
+      matching: find.byTooltip('Pin to toolbar'),
     );
-    await tester.pumpAndSettle();
+    if (pin.evaluate().isNotEmpty) {
+      await tester.tap(pin);
+      await tester.pumpAndSettle();
+    }
     await dismissModal(tester);
   }
 

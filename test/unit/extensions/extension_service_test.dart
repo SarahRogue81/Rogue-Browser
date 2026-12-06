@@ -43,8 +43,7 @@ class _FakePlatformPort implements PlatformIntegrationPort {
   Future<bool> openInMainBrowser({
     required String url,
     String? profileId,
-  }) async =>
-      true;
+  }) async => true;
 
   @override
   Future<bool> pinShortcut({
@@ -54,8 +53,7 @@ class _FakePlatformPort implements PlatformIntegrationPort {
     required String profileId,
     bool openAsWindow = false,
     Uint8List? iconPngBytes,
-  }) async =>
-      true;
+  }) async => true;
 
   @override
   Future<void> setFullscreen(bool enabled) async {}
@@ -71,8 +69,11 @@ class _FakeTabDelegate implements ExtensionTabDelegate {
   Future<Map<String, dynamic>?> describeTab(
     String profileId,
     String appTabId,
-  ) async =>
-      <String, dynamic>{'id': 7, 'appTabId': appTabId, 'url': 'https://example.com/'};
+  ) async => <String, dynamic>{
+    'id': 7,
+    'appTabId': appTabId,
+    'url': 'https://example.com/',
+  };
 
   @override
   Future<bool> removeTab(String profileId, int tabId) async {
@@ -133,10 +134,7 @@ class _FakeTabDelegate implements ExtensionTabDelegate {
     int? tabId,
     Map<String, dynamic> updateProperties,
   ) async {
-    return <String, dynamic>{
-      'id': tabId ?? 1,
-      ...updateProperties,
-    };
+    return <String, dynamic>{'id': tabId ?? 1, ...updateProperties};
   }
 }
 
@@ -158,8 +156,7 @@ class _FakeWebViewController implements WebViewControllerPort {
   Future<String?> dispatchExtensionMessage(
     String extensionId,
     String messageJson,
-  ) async =>
-      null;
+  ) async => null;
 
   @override
   Future<void> respondCwsCall(
@@ -250,20 +247,20 @@ void main() {
 
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
-      const MethodChannel(kExtensionsMethodChannel),
-      (MethodCall call) async {
-        recordedCalls.add(call);
-        return true;
-      },
-    );
+          const MethodChannel(kExtensionsMethodChannel),
+          (MethodCall call) async {
+            recordedCalls.add(call);
+            return true;
+          },
+        );
   });
 
   tearDown(() async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
-      const MethodChannel(kExtensionsMethodChannel),
-      null,
-    );
+          const MethodChannel(kExtensionsMethodChannel),
+          null,
+        );
     if (await tempRoot.exists()) {
       await tempRoot.delete(recursive: true);
     }
@@ -289,9 +286,8 @@ void main() {
       expect(contentRes.extension?.name, 'Rogue E2E Content & Popup');
       expect(contentRes.extension?.popupPath, 'popup.html');
 
-      final dnrBytes = await File(
-        'test/fixtures/e2e/valid_dnr_blocker.crx',
-      ).readAsBytes();
+      final dnrBytes = await File('test/fixtures/e2e/valid_dnr_blocker.crx')
+          .readAsBytes();
       final dnrRes = await service.installFromCrxBytes(
         dnrBytes,
         profileId: 'p1',
@@ -312,8 +308,9 @@ void main() {
           .map((e) => Map<String, dynamic>.from(e as Map))
           .firstWhere((e) => e['id'] == dnrRes.extension!.id);
       expect(syncedDnrExt['dnrRules'], hasLength(4));
-      final firstRule =
-          Map<String, dynamic>.from((syncedDnrExt['dnrRules'] as List).first as Map);
+      final firstRule = Map<String, dynamic>.from(
+        (syncedDnrExt['dnrRules'] as List).first as Map,
+      );
       expect(firstRule['compiledUrlRegex'], isNotNull);
       expect(firstRule['actionType'], 'block');
 
@@ -346,53 +343,60 @@ void main() {
       await service.dispose();
     });
 
-    test('installFromCws validates ID and installs downloaded CRX bytes', () async {
-      final crxBytes = await File(
-        'test/fixtures/e2e/valid_minimal.crx',
-      ).readAsBytes();
-      Uri? requestedUri;
+    test(
+      'installFromCws validates ID and installs downloaded CRX bytes',
+      () async {
+        final crxBytes = await File('test/fixtures/e2e/valid_minimal.crx')
+            .readAsBytes();
+        Uri? requestedUri;
 
-      final service = ExtensionService(
-        persistenceStore: store,
-        platformPort: platformPort,
-        crxDownloader: (uri) async {
-          requestedUri = uri;
-          return crxBytes;
-        },
-      );
+        final service = ExtensionService(
+          persistenceStore: store,
+          platformPort: platformPort,
+          crxDownloader: (uri) async {
+            requestedUri = uri;
+            return crxBytes;
+          },
+        );
 
-      final badIdRes = await service.installFromCws(extensionId: 'invalid_id');
-      expect(badIdRes.success, isFalse);
+        final badIdRes = await service.installFromCws(
+          extensionId: 'invalid_id',
+        );
+        expect(badIdRes.success, isFalse);
 
-      const cwsId = 'cjpalhdlnbpafiamejdnhcphjbkeiagm';
-      final okRes = await service.installFromCws(
-        extensionId: cwsId,
-        profileId: 'default',
-      );
-      expect(okRes.success, isTrue);
-      expect(requestedUri.toString(), contains('clients2.google.com'));
-      expect(requestedUri.toString(), contains(cwsId));
-      await service.dispose();
-    });
+        const cwsId = 'cjpalhdlnbpafiamejdnhcphjbkeiagm';
+        final okRes = await service.installFromCws(
+          extensionId: cwsId,
+          profileId: 'default',
+        );
+        expect(okRes.success, isTrue);
+        expect(requestedUri.toString(), contains('clients2.google.com'));
+        expect(requestedUri.toString(), contains(cwsId));
+        await service.dispose();
+      },
+    );
 
-    test('localizes the manifest at install and again at each start',
-        () async {
+    test('localizes the manifest at install and again at each start', () async {
       Map<String, Object?> msgs(String name, String desc) => <String, Object?>{
         'appName': <String, String>{'message': name},
         'appDesc': <String, String>{'message': desc},
       };
       final crx = fixtures.buildCrx3FromEntries(<String, List<int>>{
-        'manifest.json': utf8.encode(jsonEncode(<String, Object?>{
-          'manifest_version': 3,
-          'name': '__MSG_appName__',
-          'description': '__MSG_appDesc__',
-          'version': '1.0.0',
-          'default_locale': 'en',
-        })),
-        '_locales/en/messages.json':
-            utf8.encode(jsonEncode(msgs('Grammar Checker', 'Checks'))),
-        '_locales/de/messages.json':
-            utf8.encode(jsonEncode(msgs('Grammatikprüfung', 'Prüft'))),
+        'manifest.json': utf8.encode(
+          jsonEncode(<String, Object?>{
+            'manifest_version': 3,
+            'name': '__MSG_appName__',
+            'description': '__MSG_appDesc__',
+            'version': '1.0.0',
+            'default_locale': 'en',
+          }),
+        ),
+        '_locales/en/messages.json': utf8.encode(
+          jsonEncode(msgs('Grammar Checker', 'Checks')),
+        ),
+        '_locales/de/messages.json': utf8.encode(
+          jsonEncode(msgs('Grammatikprüfung', 'Prüft')),
+        ),
       }, keySeed: 'i18n_service');
 
       final service = ExtensionService(
@@ -404,8 +408,10 @@ void main() {
       expect(res.success, isTrue, reason: res.errorMessage);
       expect(res.extension!.name, 'Grammar Checker');
       expect(res.extension!.description, 'Checks');
-      expect(service.manifestFor(res.extension!.id)!.rawJson['current_locale'],
-          'en_GB');
+      expect(
+        service.manifestFor(res.extension!.id)!.rawJson['current_locale'],
+        'en_GB',
+      );
       await service.dispose();
 
       final german = ExtensionService(
@@ -419,15 +425,16 @@ void main() {
       await german.dispose();
     });
 
-    test('refuses a package whose localization Chrome would refuse',
-        () async {
+    test('refuses a package whose localization Chrome would refuse', () async {
       final crx = fixtures.buildCrx3FromEntries(<String, List<int>>{
-        'manifest.json': utf8.encode(jsonEncode(<String, Object?>{
-          'manifest_version': 3,
-          'name': '__MSG_appName__',
-          'version': '1.0.0',
-          'default_locale': 'en',
-        })),
+        'manifest.json': utf8.encode(
+          jsonEncode(<String, Object?>{
+            'manifest_version': 3,
+            'name': '__MSG_appName__',
+            'version': '1.0.0',
+            'default_locale': 'en',
+          }),
+        ),
       }, keySeed: 'i18n_refused');
       final service = ExtensionService(
         persistenceStore: store,
@@ -533,59 +540,72 @@ void main() {
       });
     });
 
-    test('rejects negative CRX3 fixtures without crashing or persisting', () async {
-      final service = ExtensionService(
-        persistenceStore: store,
-        platformPort: platformPort,
-      );
-      await service.initialize();
+    test(
+      'rejects negative CRX3 fixtures without crashing or persisting',
+      () async {
+        final service = ExtensionService(
+          persistenceStore: store,
+          platformPort: platformPort,
+        );
+        await service.initialize();
 
-      for (final name in <String>[
-        'invalid_magic.crx',
-        'crx2_legacy.crx',
-        'truncated_header.crx',
-        'corrupt_zip.crx',
-        'missing_manifest.crx',
-        'malformed_manifest.crx',
-        'mv2_unsupported.crx',
-      ]) {
-        final bytes = await File('test/fixtures/e2e/$name').readAsBytes();
-        final res = await service.installFromCrxBytes(bytes);
-        expect(res.success, isFalse, reason: name);
-        expect(res.errorMessage, isNotEmpty, reason: name);
-      }
-      expect(service.installedExtensions, isEmpty);
-      await service.dispose();
-    });
+        for (final name in <String>[
+          'invalid_magic.crx',
+          'crx2_legacy.crx',
+          'truncated_header.crx',
+          'corrupt_zip.crx',
+          'missing_manifest.crx',
+          'malformed_manifest.crx',
+          'mv2_unsupported.crx',
+        ]) {
+          final bytes = await File('test/fixtures/e2e/$name').readAsBytes();
+          final res = await service.installFromCrxBytes(bytes);
+          expect(res.success, isFalse, reason: name);
+          expect(res.errorMessage, isNotEmpty, reason: name);
+        }
+        expect(service.installedExtensions, isEmpty);
+        await service.dispose();
+      },
+    );
 
-    test('initialize skips persisted entry if disk manifest fails hydration', () async {
-      final corruptDir = Directory(p.join(tempRoot.path, 'extensions', 'abcdefghijklmnopabcdefghijklmnop'));
-      await corruptDir.create(recursive: true);
-      await File(p.join(corruptDir.path, 'manifest.json')).writeAsString('{corrupt json');
+    test(
+      'initialize skips persisted entry if disk manifest fails hydration',
+      () async {
+        final corruptDir = Directory(
+          p.join(
+            tempRoot.path,
+            'extensions',
+            'abcdefghijklmnopabcdefghijklmnop',
+          ),
+        );
+        await corruptDir.create(recursive: true);
+        await File(p.join(corruptDir.path, 'manifest.json'))
+            .writeAsString('{corrupt json');
 
-      await store.writeJson(
-        ExtensionService.registryStorageKey,
-        <String, dynamic>{
-          'extensions': <Map<String, dynamic>>[
-            ExtensionRecord(
-              id: 'abcdefghijklmnopabcdefghijklmnop',
-              name: 'Broken Ext',
-              version: '1.0.0',
-              installPath: corruptDir.path,
-              installedAt: DateTime.utc(2026, 11, 30),
-            ).toJson(),
-          ],
-        },
-      );
+        await store.writeJson(
+          ExtensionService.registryStorageKey,
+          <String, dynamic>{
+            'extensions': <Map<String, dynamic>>[
+              ExtensionRecord(
+                id: 'abcdefghijklmnopabcdefghijklmnop',
+                name: 'Broken Ext',
+                version: '1.0.0',
+                installPath: corruptDir.path,
+                installedAt: DateTime.utc(2026, 11, 30),
+              ).toJson(),
+            ],
+          },
+        );
 
-      final service = ExtensionService(
-        persistenceStore: store,
-        platformPort: platformPort,
-      );
-      await service.initialize();
-      expect(service.installedExtensions, isEmpty);
-      await service.dispose();
-    });
+        final service = ExtensionService(
+          persistenceStore: store,
+          platformPort: platformPort,
+        );
+        await service.initialize();
+        expect(service.installedExtensions, isEmpty);
+        await service.dispose();
+      },
+    );
   });
 
   group('ExtensionService per-profile controls, JS APIs, and uninstall', () {
@@ -595,15 +615,22 @@ void main() {
         platformPort: platformPort,
         tabDelegate: _FakeTabDelegate(),
       );
-      final crxBytes = await File(
-        'test/fixtures/e2e/valid_content_popup.crx',
-      ).readAsBytes();
+      final crxBytes = await File('test/fixtures/e2e/valid_content_popup.crx')
+          .readAsBytes();
       final res = await service.installFromCrxBytes(crxBytes, profileId: 'p1');
       final extId = res.extension!.id;
 
       // Pin on p1 only, disable on p2, revoke fullAccess on p2
-      await service.setPinned(extensionId: extId, profileId: 'p1', pinned: true);
-      await service.setEnabled(extensionId: extId, profileId: 'p2', enabled: false);
+      await service.setPinned(
+        extensionId: extId,
+        profileId: 'p1',
+        pinned: true,
+      );
+      await service.setEnabled(
+        extensionId: extId,
+        profileId: 'p2',
+        enabled: false,
+      );
       await service.setFullAccess(
         extensionId: extId,
         profileId: 'p2',
@@ -615,7 +642,10 @@ void main() {
       expect(service.getFullAccessExtensions('p1').map((e) => e.id), [extId]);
       expect(service.getFullAccessExtensions('p2'), isEmpty);
       expect(
-        service.getActiveExtensions(profileId: 'p1', url: 'https://example.com'),
+        service.getActiveExtensions(
+          profileId: 'p1',
+          url: 'https://example.com',
+        ),
         hasLength(1),
       );
       expect(
@@ -623,7 +653,10 @@ void main() {
         isEmpty,
       );
       expect(
-        service.getActiveExtensions(profileId: 'p2', url: 'https://example.com'),
+        service.getActiveExtensions(
+          profileId: 'p2',
+          url: 'https://example.com',
+        ),
         isEmpty,
       );
 
@@ -666,10 +699,7 @@ void main() {
         profileId: 'p1',
         namespace: 'storage',
         method: 'get',
-        args: const <String, dynamic>{
-          'area': 'sync',
-          'keys': 'color',
-        },
+        args: const <String, dynamic>{'area': 'sync', 'keys': 'color'},
       ) as Map<String, dynamic>;
       expect(syncGet, <String, dynamic>{'color': '#0f9d58'});
 
@@ -732,14 +762,19 @@ void main() {
         profileId: 'p1',
       );
       expect(fakeController.lastRequestId, 'req_1');
-      expect((fakeController.lastResult as Map)['name'], 'Rogue E2E Content & Popup');
+      expect(
+        (fakeController.lastResult as Map)['name'],
+        'Rogue E2E Content & Popup',
+      );
 
       final tabsQuery = await service.handleJsApiCall(
         extensionId: extId,
         profileId: 'p1',
         namespace: 'tabs',
         method: 'query',
-        args: const <String, dynamic>{'queryInfo': <String, dynamic>{'active': true}},
+        args: const <String, dynamic>{
+          'queryInfo': <String, dynamic>{'active': true},
+        },
       ) as List;
       expect(tabsQuery, hasLength(1));
 
@@ -819,81 +854,86 @@ void main() {
       await service.dispose();
     });
 
-    test('enforces Chrome permission semantics for chrome.storage and chrome.tabs', () async {
-      final service = ExtensionService(
-        persistenceStore: store,
-        platformPort: platformPort,
-        tabDelegate: _FakeTabDelegate(),
-      );
-      // DNR Blocker: no "tabs"/"storage" permission, host_permissions <all_urls>.
-      final dnr = await service.installFromCrxBytes(
-        await File('test/fixtures/e2e/valid_dnr_blocker.crx').readAsBytes(),
-        profileId: 'p1',
-      );
-      // Content & Popup: declares "tabs" and "storage".
-      final content = await service.installFromCrxBytes(
-        await File('test/fixtures/e2e/valid_content_popup.crx').readAsBytes(),
-        profileId: 'p1',
-      );
-      final dnrId = dnr.extension!.id;
-      final contentId = content.extension!.id;
+    test(
+      'enforces Chrome permission semantics for chrome.storage and chrome.tabs',
+      () async {
+        final service = ExtensionService(
+          persistenceStore: store,
+          platformPort: platformPort,
+          tabDelegate: _FakeTabDelegate(),
+        );
+        // DNR Blocker: no "tabs"/"storage" permission, host_permissions <all_urls>.
+        final dnr = await service.installFromCrxBytes(
+          await File('test/fixtures/e2e/valid_dnr_blocker.crx').readAsBytes(),
+          profileId: 'p1',
+        );
+        // Content & Popup: declares "tabs" and "storage".
+        final content = await service.installFromCrxBytes(
+          await File('test/fixtures/e2e/valid_content_popup.crx').readAsBytes(),
+          profileId: 'p1',
+        );
+        final dnrId = dnr.extension!.id;
+        final contentId = content.extension!.id;
 
-      Future<List<dynamic>> query(String extId) async =>
-          await service.handleJsApiCall(
-            extensionId: extId,
+        Future<List<dynamic>> query(String extId) async =>
+            await service.handleJsApiCall(
+              extensionId: extId,
+              profileId: 'p1',
+              namespace: 'tabs',
+              method: 'query',
+              args: const <String, dynamic>{'active': true},
+            ) as List<dynamic>;
+
+        // chrome.storage is unavailable without the "storage" permission.
+        await expectLater(
+          service.handleJsApiCall(
+            extensionId: dnrId,
             profileId: 'p1',
-            namespace: 'tabs',
-            method: 'query',
-            args: const <String, dynamic>{'active': true},
-          ) as List<dynamic>;
+            namespace: 'storage',
+            method: 'local.get',
+            args: const <String, dynamic>{
+              'keys': <String>['k'],
+            },
+          ),
+          throwsA(isA<StateError>()),
+        );
 
-      // chrome.storage is unavailable without the "storage" permission.
-      await expectLater(
-        service.handleJsApiCall(
+        // Host access to the tab URL exposes url without "tabs".
+        expect((await query(dnrId)).single['url'], 'https://example.com');
+
+        // Revoking host access redacts sensitive fields but keeps the tab.
+        await service.setFullAccess(
           extensionId: dnrId,
           profileId: 'p1',
-          namespace: 'storage',
-          method: 'local.get',
-          args: const <String, dynamic>{'keys': <String>['k']},
-        ),
-        throwsA(isA<StateError>()),
-      );
+          fullAccess: false,
+        );
+        final redacted = (await query(dnrId)).single as Map;
+        expect(redacted['id'], 1);
+        expect(redacted['active'], isTrue);
+        expect(redacted.containsKey('url'), isFalse);
+        expect(redacted.containsKey('title'), isFalse);
 
-      // Host access to the tab URL exposes url without "tabs".
-      expect((await query(dnrId)).single['url'], 'https://example.com');
+        final created = await service.handleJsApiCall(
+          extensionId: dnrId,
+          profileId: 'p1',
+          namespace: 'tabs',
+          method: 'create',
+          args: const <String, dynamic>{'url': 'https://example.org'},
+        ) as Map;
+        expect(created['id'], 99);
+        expect(created.containsKey('url'), isFalse);
 
-      // Revoking host access redacts sensitive fields but keeps the tab.
-      await service.setFullAccess(
-        extensionId: dnrId,
-        profileId: 'p1',
-        fullAccess: false,
-      );
-      final redacted = (await query(dnrId)).single as Map;
-      expect(redacted['id'], 1);
-      expect(redacted['active'], isTrue);
-      expect(redacted.containsKey('url'), isFalse);
-      expect(redacted.containsKey('title'), isFalse);
+        // The "tabs" permission exposes url even without host access.
+        await service.setFullAccess(
+          extensionId: contentId,
+          profileId: 'p1',
+          fullAccess: false,
+        );
+        expect((await query(contentId)).single['url'], 'https://example.com');
 
-      final created = await service.handleJsApiCall(
-        extensionId: dnrId,
-        profileId: 'p1',
-        namespace: 'tabs',
-        method: 'create',
-        args: const <String, dynamic>{'url': 'https://example.org'},
-      ) as Map;
-      expect(created['id'], 99);
-      expect(created.containsKey('url'), isFalse);
-
-      // The "tabs" permission exposes url even without host access.
-      await service.setFullAccess(
-        extensionId: contentId,
-        profileId: 'p1',
-        fullAccess: false,
-      );
-      expect((await query(contentId)).single['url'], 'https://example.com');
-
-      await service.dispose();
-    });
+        await service.dispose();
+      },
+    );
 
     test('binds bridge calls to the page that made them', () async {
       final service = ExtensionService(
@@ -905,17 +945,13 @@ void main() {
       final dnrId = (await service.installFromCrxBytes(
         await File('test/fixtures/e2e/valid_dnr_blocker.crx').readAsBytes(),
         profileId: 'p1',
-      ))
-          .extension!
-          .id;
+      )).extension!.id;
       // Content scripts on *.example.com (start/end) and <all_urls> (idle),
       // all excluding admin.example.com.
       final contentId = (await service.installFromCrxBytes(
         await File('test/fixtures/e2e/valid_content_popup.crx').readAsBytes(),
         profileId: 'p1',
-      ))
-          .extension!
-          .id;
+      )).extension!.id;
 
       Future<dynamic> manifestFrom(String extId, String callerUrl) =>
           service.handleJsApiCall(
@@ -974,7 +1010,7 @@ void main() {
       await service.dispose();
     });
 
-    test('withholds host-wide content scripts without full access', () async {
+    test('narrows host-wide content scripts to the allowed sites', () async {
       final service = ExtensionService(
         persistenceStore: store,
         platformPort: platformPort,
@@ -983,9 +1019,7 @@ void main() {
       final contentId = (await service.installFromCrxBytes(
         await File('test/fixtures/e2e/valid_content_popup.crx').readAsBytes(),
         profileId: 'p1',
-      ))
-          .extension!
-          .id;
+      )).extension!.id;
 
       List<Map<String, dynamic>> syncedScripts() {
         final call = recordedCalls.lastWhere(
@@ -1010,8 +1044,10 @@ void main() {
         profileId: 'p1',
         fullAccess: false,
       );
+      // As in Chrome with "On specific sites": the <all_urls> script runs
+      // only on the allowed sites (here the ones the extension named).
       final restricted = syncedScripts();
-      expect(restricted, hasLength(2), reason: '<all_urls> script dropped');
+      expect(restricted, hasLength(3));
       for (final script in restricted) {
         expect(script['matches'], isNot(contains('<all_urls>')));
         expect(script['matches'], contains('https://*.example.com/*'));
@@ -1029,6 +1065,271 @@ void main() {
     });
   });
 
+  group('site access, pinning new extensions, optional permissions', () {
+    Uint8List crx({
+      String name = 'Sites',
+      List<String> hosts = const <String>['https://*.example.com/*'],
+      List<String> optional = const <String>[],
+      List<String> optionalHosts = const <String>[],
+      String seed = 'site_access',
+    }) => fixtures.buildCrx3FromEntries(<String, List<int>>{
+      'manifest.json': utf8.encode(
+        jsonEncode(<String, Object?>{
+          'manifest_version': 3,
+          'name': name,
+          'version': '1.0.0',
+          'background': <String, Object?>{'service_worker': 'bg.js'},
+          'permissions': <String>['storage'],
+          'host_permissions': hosts,
+          'optional_permissions': optional,
+          'optional_host_permissions': optionalHosts,
+        }),
+      ),
+      'bg.js': utf8.encode('// worker'),
+    }, keySeed: seed);
+
+    ExtensionService newService() => ExtensionService(
+      persistenceStore: store,
+      platformPort: platformPort,
+      tabDelegate: _FakeTabDelegate(),
+    );
+
+    Future<String> install(ExtensionService service, Uint8List bytes) async =>
+        (await service.installFromCrxBytes(
+          bytes,
+          profileId: 'p1',
+        )).extension!.id;
+
+    bool runsOn(ExtensionService service, String id, String url) => service
+        .getActiveExtensions(profileId: 'p1', url: url)
+        .any((e) => e.id == id);
+
+    test(
+      'defaults to what the extension asked for; on click grants per site',
+      () async {
+        final service = newService();
+        await service.initialize();
+        final id = await install(service, crx());
+        final ext = service.installedExtensions.single;
+        expect(ext.siteAccessFor('p1'), SiteAccess.onSpecificSites);
+        expect(runsOn(service, id, 'https://a.example.com/x'), isTrue);
+
+        await service.setSiteAccess(
+          extensionId: id,
+          profileId: 'p1',
+          access: SiteAccess.onClick,
+        );
+        expect(
+          service.installedExtensions.single.siteAccessFor('p1'),
+          SiteAccess.onClick,
+        );
+        expect(runsOn(service, id, 'https://a.example.com/x'), isFalse);
+
+        // A click lets it run on that site (origin) only, once.
+        expect(
+          await service.grantOnClick(
+            extensionId: id,
+            profileId: 'p1',
+            url: 'https://a.example.com/page',
+          ),
+          isTrue,
+        );
+        expect(
+          await service.grantOnClick(
+            extensionId: id,
+            profileId: 'p1',
+            url: 'https://a.example.com/other',
+          ),
+          isFalse,
+        );
+        expect(runsOn(service, id, 'https://a.example.com/y'), isTrue);
+        expect(runsOn(service, id, 'https://b.example.com/y'), isFalse);
+        // Never beyond what it asked for.
+        expect(
+          await service.grantOnClick(
+            extensionId: id,
+            profileId: 'p1',
+            url: 'https://elsewhere.org/',
+          ),
+          isFalse,
+        );
+
+        await service.setSiteAccess(
+          extensionId: id,
+          profileId: 'p1',
+          access: SiteAccess.onSpecificSites,
+          allowedSites: const <String>['https://b.example.com/*'],
+        );
+        expect(runsOn(service, id, 'https://b.example.com/y'), isTrue);
+        expect(runsOn(service, id, 'https://c.example.com/y'), isFalse);
+        await service.dispose();
+
+        // Persisted.
+        final restarted = newService();
+        await restarted.initialize();
+        expect(
+          restarted.installedExtensions.single.allowedSitesFor('p1'),
+          <String>['https://b.example.com/*'],
+        );
+        await restarted.dispose();
+      },
+    );
+
+    test(
+      'pins new extensions unless turned off, and announces installs',
+      () async {
+        final service = newService();
+        await service.initialize();
+        expect(service.pinNewExtensionsFor('p1'), isTrue);
+        final announced = <String>[];
+        final sub = service.newInstalls.listen((e) => announced.add(e.name));
+
+        final first = await install(service, crx(name: 'First', seed: 'one'));
+        expect(
+          service.installedExtensions
+              .singleWhere((e) => e.id == first)
+              .isPinnedFor('p1'),
+          isTrue,
+        );
+
+        await service.setPinNewExtensions('p1', false);
+        final second = await install(service, crx(name: 'Second', seed: 'two'));
+        expect(
+          service.installedExtensions
+              .singleWhere((e) => e.id == second)
+              .isPinnedFor('p1'),
+          isFalse,
+        );
+        // Reinstalling is not a new install.
+        await install(service, crx(name: 'Second', seed: 'two'));
+        await Future<void>.delayed(Duration.zero);
+        expect(announced, <String>['First', 'Second']);
+
+        await service.setDeveloperMode('p1', true);
+        await sub.cancel();
+        await service.dispose();
+
+        final restarted = newService();
+        await restarted.initialize();
+        expect(restarted.pinNewExtensionsFor('p1'), isFalse);
+        expect(restarted.developerModeFor('p1'), isTrue);
+        expect(restarted.pinNewExtensionsFor('p2'), isTrue);
+        await restarted.dispose();
+      },
+    );
+
+    test(
+      'permissions.request follows Chrome: declared, prompted, persisted',
+      () async {
+        final service = newService();
+        await service.initialize();
+        final id = await install(
+          service,
+          crx(
+            optional: const <String>['tabs'],
+            optionalHosts: const <String>['https://*.example.org/*'],
+          ),
+        );
+        Future<dynamic> call(
+          String method,
+          Map<String, dynamic> perms, {
+          ExtensionService? on,
+        }) => (on ?? service).handleJsApiCall(
+          extensionId: id,
+          profileId: 'p1',
+          namespace: 'permissions',
+          method: method,
+          args: <String, dynamic>{
+            'args': <Object?>[perms],
+          },
+          callerUrl: 'chrome-extension://$id/popup.html',
+        );
+        const wanted = <String, dynamic>{
+          'permissions': <String>['tabs'],
+          'origins': <String>['https://*.example.org/*'],
+        };
+
+        expect(await call('contains', wanted), isFalse);
+        // Not from the worker: Chrome needs a user gesture.
+        await expectLater(
+          service.handleBackgroundApiCall(
+            extensionId: id,
+            profileId: 'p1',
+            namespace: 'permissions',
+            method: 'request',
+            args: <String, dynamic>{
+              'args': <Object?>[wanted],
+            },
+          ),
+          throwsA(
+            isA<ExtensionApiException>().having(
+              (e) => e.message,
+              'message',
+              contains('user gesture'),
+            ),
+          ),
+        );
+        // Only what the manifest declared.
+        await expectLater(
+          call('request', <String, dynamic>{
+            'permissions': <String>['bookmarks'],
+          }),
+          throwsA(
+            isA<ExtensionApiException>().having(
+              (e) => e.message,
+              'message',
+              'Only permissions specified in the manifest may be requested.',
+            ),
+          ),
+        );
+
+        // No prompt available, then denied.
+        expect(await call('request', wanted), isFalse);
+        List<String>? shown;
+        service.permissionPrompt = (ext, warnings) async {
+          shown = warnings;
+          return false;
+        };
+        expect(await call('request', wanted), isFalse);
+        expect(shown, isNotEmpty);
+        expect(await call('contains', wanted), isFalse);
+
+        service.permissionPrompt = (_, _) async => true;
+        recordedCalls.clear();
+        expect(await call('request', wanted), isTrue);
+        expect(await call('contains', wanted), isTrue);
+        final added = recordedCalls.singleWhere(
+          (c) =>
+              c.method == 'fireBackgroundEvent' &&
+              (c.arguments as Map)['name'] == 'permissions.onAdded',
+        );
+        expect(jsonDecode((added.arguments as Map)['argsJson'] as String), [
+          <String, Object?>{
+            'permissions': <String>['tabs'],
+            'origins': <String>['https://*.example.org/*'],
+          },
+        ]);
+        // Granted already: no second prompt.
+        service.permissionPrompt = (_, _) async => fail('prompted again');
+        expect(await call('request', wanted), isTrue);
+        await service.dispose();
+
+        final restarted = newService();
+        await restarted.initialize();
+        expect(await call('contains', wanted, on: restarted), isTrue);
+        await expectLater(
+          call('remove', <String, dynamic>{
+            'permissions': <String>['storage'],
+          }, on: restarted),
+          throwsA(isA<ExtensionApiException>()),
+        );
+        expect(await call('remove', wanted, on: restarted), isTrue);
+        expect(await call('contains', wanted, on: restarted), isFalse);
+        await restarted.dispose();
+      },
+    );
+  });
+
   group('background service workers', () {
     const channel = MethodChannel(kExtensionsMethodChannel);
     final messenger =
@@ -1039,23 +1340,24 @@ void main() {
       List<String> permissions = const <String>['storage', 'alarms'],
       List<String> hosts = const <String>['https://*.example.com/*'],
       String seed = 'bg_worker',
-    }) =>
-        fixtures.buildCrx3FromEntries(<String, List<int>>{
-          'manifest.json': utf8.encode(jsonEncode(<String, Object?>{
-            'manifest_version': 3,
-            'name': 'Worker',
-            'version': version,
-            'background': <String, Object?>{
-              'service_worker': 'bg.js',
-              'type': 'module',
-            },
-            'options_page': 'options.html',
-            'icons': <String, String>{'128': 'i128.png', '16': 'i16.png'},
-            'permissions': permissions,
-            'host_permissions': hosts,
-          })),
-          'bg.js': utf8.encode('// worker'),
-        }, keySeed: seed);
+    }) => fixtures.buildCrx3FromEntries(<String, List<int>>{
+      'manifest.json': utf8.encode(
+        jsonEncode(<String, Object?>{
+          'manifest_version': 3,
+          'name': 'Worker',
+          'version': version,
+          'background': <String, Object?>{
+            'service_worker': 'bg.js',
+            'type': 'module',
+          },
+          'options_page': 'options.html',
+          'icons': <String, String>{'128': 'i128.png', '16': 'i16.png'},
+          'permissions': permissions,
+          'host_permissions': hosts,
+        }),
+      ),
+      'bg.js': utf8.encode('// worker'),
+    }, keySeed: seed);
 
     Map<String, Object?> lastSyncedExtension(String profileId) {
       final call = recordedCalls.lastWhere(
@@ -1072,83 +1374,92 @@ void main() {
 
     List<Object?> eventsIn(Map<String, Object?> ext) =>
         (ext['backgroundEvents'] as List? ?? const <Object?>[])
-            .map((e) => <Object?>[
-                  (e as Map)['name'],
-                  jsonDecode(e['argsJson'] as String),
-                ])
+            .map(
+              (e) => <Object?>[
+                (e as Map)['name'],
+                jsonDecode(e['argsJson'] as String),
+              ],
+            )
             .toList();
 
-    test('runtime.onInstalled once per profile, then onStartup on restart',
-        () async {
-      final service = ExtensionService(
-        persistenceStore: store,
-        platformPort: platformPort,
-      );
-      await service.initialize();
-      final res = await service.installFromCrxBytes(
-        workerCrx(),
-        profileId: 'default',
-      );
-      expect(res.success, isTrue, reason: res.errorMessage);
-      expect(eventsIn(lastSyncedExtension('default')), <Object?>[
-        <Object?>[
-          'runtime.onInstalled',
-          <Object?>[<String, Object?>{'reason': 'install'}],
-        ],
-      ]);
-      await service.syncNative('default');
-      expect(eventsIn(lastSyncedExtension('default')), isEmpty);
-
-      final update = await service.installFromCrxBytes(
-        workerCrx(version: '1.1.0'),
-        profileId: 'default',
-      );
-      expect(update.success, isTrue, reason: update.errorMessage);
-      expect(eventsIn(lastSyncedExtension('default')), <Object?>[
-        <Object?>[
-          'runtime.onInstalled',
+    test(
+      'runtime.onInstalled once per profile, then onStartup on restart',
+      () async {
+        final service = ExtensionService(
+          persistenceStore: store,
+          platformPort: platformPort,
+        );
+        await service.initialize();
+        final res = await service.installFromCrxBytes(
+          workerCrx(),
+          profileId: 'default',
+        );
+        expect(res.success, isTrue, reason: res.errorMessage);
+        expect(eventsIn(lastSyncedExtension('default')), <Object?>[
           <Object?>[
-            <String, Object?>{'reason': 'update', 'previousVersion': '1.0.0'},
+            'runtime.onInstalled',
+            <Object?>[
+              <String, Object?>{'reason': 'install'},
+            ],
           ],
-        ],
-      ]);
-      await service.dispose();
+        ]);
+        await service.syncNative('default');
+        expect(eventsIn(lastSyncedExtension('default')), isEmpty);
 
-      final restarted = ExtensionService(
-        persistenceStore: store,
-        platformPort: platformPort,
-      );
-      await restarted.initialize();
-      await restarted.syncNative('default');
-      expect(eventsIn(lastSyncedExtension('default')), <Object?>[
-        <Object?>['runtime.onStartup', <Object?>[]],
-      ]);
-      await restarted.syncNative('default');
-      expect(eventsIn(lastSyncedExtension('default')), isEmpty);
-      await restarted.dispose();
-    });
+        final update = await service.installFromCrxBytes(
+          workerCrx(version: '1.1.0'),
+          profileId: 'default',
+        );
+        expect(update.success, isTrue, reason: update.errorMessage);
+        expect(eventsIn(lastSyncedExtension('default')), <Object?>[
+          <Object?>[
+            'runtime.onInstalled',
+            <Object?>[
+              <String, Object?>{'reason': 'update', 'previousVersion': '1.0.0'},
+            ],
+          ],
+        ]);
+        await service.dispose();
 
-    test('a web app engine neither runs workers nor takes their events',
-        () async {
-      final service = ExtensionService(
-        persistenceStore: store,
-        platformPort: platformPort,
-        hostBackgrounds: false,
-      );
-      await service.initialize();
-      await service.installFromCrxBytes(workerCrx(), profileId: 'default');
-      final call = recordedCalls.lastWhere(
-        (c) => c.method == 'syncProfileExtensions',
-      );
-      final args = call.arguments as Map;
-      expect(args['hostBackgrounds'], isFalse);
-      expect(
-        ((args['extensions'] as List).single as Map)
-            .containsKey('backgroundEvents'),
-        isFalse,
-      );
-      await service.dispose();
-    });
+        final restarted = ExtensionService(
+          persistenceStore: store,
+          platformPort: platformPort,
+        );
+        await restarted.initialize();
+        await restarted.syncNative('default');
+        expect(eventsIn(lastSyncedExtension('default')), <Object?>[
+          <Object?>['runtime.onStartup', <Object?>[]],
+        ]);
+        await restarted.syncNative('default');
+        expect(eventsIn(lastSyncedExtension('default')), isEmpty);
+        await restarted.dispose();
+      },
+    );
+
+    test(
+      'a web app engine neither runs workers nor takes their events',
+      () async {
+        final service = ExtensionService(
+          persistenceStore: store,
+          platformPort: platformPort,
+          hostBackgrounds: false,
+        );
+        await service.initialize();
+        await service.installFromCrxBytes(workerCrx(), profileId: 'default');
+        final call = recordedCalls.lastWhere(
+          (c) => c.method == 'syncProfileExtensions',
+        );
+        final args = call.arguments as Map;
+        expect(args['hostBackgrounds'], isFalse);
+        expect(
+          ((args['extensions'] as List).single as Map).containsKey(
+            'backgroundEvents',
+          ),
+          isFalse,
+        );
+        await service.dispose();
+      },
+    );
 
     group('runtime.sendMessage to the worker', () {
       late ExtensionService service;
@@ -1176,9 +1487,7 @@ void main() {
         extId = (await service.installFromCrxBytes(
           workerCrx(),
           profileId: 'p1',
-        ))
-            .extension!
-            .id;
+        )).extension!.id;
       });
 
       tearDown(() => service.dispose());
@@ -1197,86 +1506,101 @@ void main() {
             callerTabId: tabId,
           );
 
-      test('delivers the message with Chrome\'s sender and returns the answer',
-          () async {
-        nativeReply = <String, Object?>{
-          'kind': 'response',
-          'valueJson': '{"ok":true}',
-        };
-        expect(await send(tabId: 'tab-a'), <String, Object?>{'ok': true});
-        final args = dispatched!.arguments as Map;
-        expect(args['profileId'], 'p1');
-        expect(args['extensionId'], extId);
-        expect(jsonDecode(args['messageJson'] as String),
-            <String, Object?>{'type': 'check', 'n': 1});
-        expect(jsonDecode(args['senderJson'] as String), <String, Object?>{
-          'id': extId,
-          'url': 'chrome-extension://$extId/popup.html',
-          'origin': 'chrome-extension://$extId',
-          'tab': <String, Object?>{
-            'id': 7,
-            'appTabId': 'tab-a',
-            'url': 'https://example.com/',
-          },
-          'frameId': 0,
-          'documentLifecycle': 'active',
-        });
-      });
+      test(
+        'delivers the message with Chrome\'s sender and returns the answer',
+        () async {
+          nativeReply = <String, Object?>{
+            'kind': 'response',
+            'valueJson': '{"ok":true}',
+          };
+          expect(await send(tabId: 'tab-a'), <String, Object?>{'ok': true});
+          final args = dispatched!.arguments as Map;
+          expect(args['profileId'], 'p1');
+          expect(args['extensionId'], extId);
+          expect(jsonDecode(args['messageJson'] as String), <String, Object?>{
+            'type': 'check',
+            'n': 1,
+          });
+          expect(jsonDecode(args['senderJson'] as String), <String, Object?>{
+            'id': extId,
+            'url': 'chrome-extension://$extId/popup.html',
+            'origin': 'chrome-extension://$extId',
+            'tab': <String, Object?>{
+              'id': 7,
+              'appTabId': 'tab-a',
+              'url': 'https://example.com/',
+            },
+            'frameId': 0,
+            'documentLifecycle': 'active',
+          });
+        },
+      );
 
       test('reports Chrome\'s errors when nobody answers or listens', () async {
         nativeReply = <String, Object?>{'kind': 'noResponse'};
         await expectLater(
           send(),
-          throwsA(isA<ExtensionApiException>().having(
-            (e) => e.message,
-            'message',
-            'The message port closed before a response was received.',
-          )),
+          throwsA(
+            isA<ExtensionApiException>().having(
+              (e) => e.message,
+              'message',
+              'The message port closed before a response was received.',
+            ),
+          ),
         );
         nativeReply = <String, Object?>{'kind': 'noReceiver'};
         await expectLater(
           send(),
-          throwsA(isA<ExtensionApiException>().having(
-            (e) => e.message,
-            'message',
-            'Could not establish connection. Receiving end does not exist.',
-          )),
+          throwsA(
+            isA<ExtensionApiException>().having(
+              (e) => e.message,
+              'message',
+              'Could not establish connection. Receiving end does not exist.',
+            ),
+          ),
         );
         nativeReply = <String, Object?>{'kind': 'error', 'message': 'boom'};
         await expectLater(
           send(),
-          throwsA(isA<ExtensionApiException>()
-              .having((e) => e.message, 'message', 'boom')),
+          throwsA(
+            isA<ExtensionApiException>().having(
+              (e) => e.message,
+              'message',
+              'boom',
+            ),
+          ),
         );
       });
 
-      test('a worker does not receive its own messages, nor another\'s',
-          () async {
-        await expectLater(
-          service.handleBackgroundApiCall(
-            extensionId: extId,
-            profileId: 'p1',
-            namespace: 'runtime',
-            method: 'sendMessage',
-            args: <String, dynamic>{'message': 1},
-          ),
-          throwsA(isA<ExtensionApiException>()),
-        );
-        await expectLater(
-          service.handleJsApiCall(
-            extensionId: extId,
-            profileId: 'p1',
-            namespace: 'runtime',
-            method: 'sendMessage',
-            args: <String, dynamic>{
-              'targetExtensionId': 'a' * 32,
-              'message': 1,
-            },
-          ),
-          throwsA(isA<ExtensionApiException>()),
-        );
-        expect(dispatched, isNull);
-      });
+      test(
+        'a worker does not receive its own messages, nor another\'s',
+        () async {
+          await expectLater(
+            service.handleBackgroundApiCall(
+              extensionId: extId,
+              profileId: 'p1',
+              namespace: 'runtime',
+              method: 'sendMessage',
+              args: <String, dynamic>{'message': 1},
+            ),
+            throwsA(isA<ExtensionApiException>()),
+          );
+          await expectLater(
+            service.handleJsApiCall(
+              extensionId: extId,
+              profileId: 'p1',
+              namespace: 'runtime',
+              method: 'sendMessage',
+              args: <String, dynamic>{
+                'targetExtensionId': 'a' * 32,
+                'message': 1,
+              },
+            ),
+            throwsA(isA<ExtensionApiException>()),
+          );
+          expect(dispatched, isNull);
+        },
+      );
     });
 
     group('APIs a worker calls', () {
@@ -1295,9 +1619,7 @@ void main() {
         extId = (await service.installFromCrxBytes(
           workerCrx(),
           profileId: 'p1',
-        ))
-            .extension!
-            .id;
+        )).extension!.id;
       });
 
       tearDown(() => service.dispose());
@@ -1329,8 +1651,9 @@ void main() {
             ),
             completer.complete,
           );
-          return const StandardMethodCodec()
-              .decodeEnvelope((await completer.future)!);
+          return const StandardMethodCodec().decodeEnvelope(
+            (await completer.future)!,
+          );
         }
 
         expect(
@@ -1343,11 +1666,13 @@ void main() {
         );
         await expectLater(
           viaChannel('setUninstallURL', '{"args":["ftp://x.test/"]}'),
-          throwsA(isA<PlatformException>().having(
-            (e) => e.message,
-            'message',
-            'Invalid URL: "ftp://x.test/".',
-          )),
+          throwsA(
+            isA<PlatformException>().having(
+              (e) => e.message,
+              'message',
+              'Invalid URL: "ftp://x.test/".',
+            ),
+          ),
         );
       });
 
@@ -1369,8 +1694,13 @@ void main() {
             'x',
             <String, Object?>{'when': 1, 'delayInMinutes': 1},
           ]),
-          throwsA(isA<ExtensionApiException>().having((e) => e.message,
-              'message', 'Cannot set both when and delayInMinutes.')),
+          throwsA(
+            isA<ExtensionApiException>().having(
+              (e) => e.message,
+              'message',
+              'Cannot set both when and delayInMinutes.',
+            ),
+          ),
         );
         await expectLater(
           call('alarms', 'create', <Object?>[<String, Object?>{}]),
@@ -1383,8 +1713,10 @@ void main() {
         final alarm = await call('alarms', 'get') as Map;
         expect(alarm['name'], '');
         expect(alarm['periodInMinutes'], 0.5);
-        expect(alarm['scheduledTime'] as num,
-            greaterThanOrEqualTo(before + 30000));
+        expect(
+          alarm['scheduledTime'] as num,
+          greaterThanOrEqualTo(before + 30000),
+        );
         expect(await call('alarms', 'clear', <Object?>['']), isTrue);
         expect(await call('alarms', 'clear', <Object?>['']), isFalse);
         expect(await call('alarms', 'get', <Object?>['']), isNull);
@@ -1395,8 +1727,10 @@ void main() {
         expect(self['id'], extId);
         expect(self['installType'], 'normal');
         expect(self['optionsUrl'], 'chrome-extension://$extId/options.html');
-        expect((self['icons'] as List).map((i) => (i as Map)['size']),
-            <int>[16, 128]);
+        expect((self['icons'] as List).map((i) => (i as Map)['size']), <int>[
+          16,
+          128,
+        ]);
 
         expect(
           await call('permissions', 'contains', <Object?>[
@@ -1421,8 +1755,13 @@ void main() {
               'permissions': <String>['storage'],
             },
           ]),
-          throwsA(isA<ExtensionApiException>().having((e) => e.message,
-              'message', 'You cannot remove required permissions.')),
+          throwsA(
+            isA<ExtensionApiException>().having(
+              (e) => e.message,
+              'message',
+              'You cannot remove required permissions.',
+            ),
+          ),
         );
 
         Future<Object?> storage(String method, Map<String, Object?> args) =>
@@ -1437,12 +1776,18 @@ void main() {
           'area': 'session',
           'items': <String, Object?>{'k': 1},
         });
-        expect(await storage('get', <String, Object?>{'area': 'session'}),
-            <String, Object?>{'k': 1});
-        expect(await storage('get', <String, Object?>{'area': 'local'}),
-            isEmpty);
-        expect(await storage('get', <String, Object?>{'area': 'managed'}),
-            isEmpty);
+        expect(
+          await storage('get', <String, Object?>{'area': 'session'}),
+          <String, Object?>{'k': 1},
+        );
+        expect(
+          await storage('get', <String, Object?>{'area': 'local'}),
+          isEmpty,
+        );
+        expect(
+          await storage('get', <String, Object?>{'area': 'managed'}),
+          isEmpty,
+        );
         await expectLater(
           storage('set', <String, Object?>{
             'area': 'managed',
@@ -1455,19 +1800,26 @@ void main() {
         expect(tabs.removed, <int>[1]);
         await expectLater(
           call('tabs', 'remove', <Object?>[42]),
-          throwsA(isA<ExtensionApiException>().having(
-              (e) => e.message, 'message', 'No tab with id: 42.')),
+          throwsA(
+            isA<ExtensionApiException>().having(
+              (e) => e.message,
+              'message',
+              'No tab with id: 42.',
+            ),
+          ),
         );
         expect((await call('tabs', 'get', <Object?>[1]) as Map)['id'], 1);
 
         await expectLater(
           call('tabs', 'captureVisibleTab'),
-          throwsA(isA<ExtensionApiException>().having(
-            (e) => e.message,
-            'message',
-            'chrome.tabs.captureVisibleTab is not supported yet in Rogue '
-                'Browser.',
-          )),
+          throwsA(
+            isA<ExtensionApiException>().having(
+              (e) => e.message,
+              'message',
+              'chrome.tabs.captureVisibleTab is not supported yet in Rogue '
+                  'Browser.',
+            ),
+          ),
         );
       });
 

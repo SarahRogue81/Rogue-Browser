@@ -61,6 +61,23 @@ abstract interface class ExtensionServicePort {
     required String profileId,
     required bool fullAccess,
   });
+  /// Chrome's site access setting ("On click", "On specific sites" with
+  /// [allowedSites], "On all sites").
+  Future<void> setSiteAccess({
+    required String extensionId,
+    required String profileId,
+    required SiteAccess access,
+    List<String>? allowedSites,
+  });
+
+  /// "Pin new extensions to toolbar" on the Extensions page (default on).
+  bool pinNewExtensionsFor(String profileId);
+  Future<void> setPinNewExtensions(String profileId, bool value);
+
+  /// "Developer mode" on the Extensions page (default off).
+  bool developerModeFor(String profileId);
+  Future<void> setDeveloperMode(String profileId, bool value);
+
   List<ExtensionRecord> getActiveExtensions({
     required String profileId,
     String? url,

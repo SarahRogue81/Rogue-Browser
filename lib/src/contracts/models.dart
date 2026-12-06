@@ -943,6 +943,19 @@ class ExtensionContentScript {
       );
 }
 
+/// Chrome's per-extension site access: when it may read and change sites
+/// it asked for.
+enum SiteAccess {
+  /// Only on a site after the user clicks the extension there.
+  onClick,
+
+  /// On the sites in the allowed list.
+  onSpecificSites,
+
+  /// On every site it asked for.
+  onAllSites,
+}
+
 @immutable
 class ExtensionRecord {
   const ExtensionRecord({
@@ -992,6 +1005,61 @@ class ExtensionRecord {
       enabledByProfile[profileId] ?? enabledByProfile.isEmpty;
 
   bool isPinnedFor(String profileId) => pinnedByProfile[profileId] ?? false;
+
+  static const Set<String> _allSitesPatterns = <String>{
+    '<all_urls>',
+    '*://*/*',
+    'http://*/*',
+    'https://*/*',
+  };
+
+  /// The sites the extension asks for: host permissions and the pages its
+  /// content scripts match, as Chrome counts them.
+  List<String> get requestedHostPatterns {
+    final out = <String>[];
+    for (final p in <String>[
+      ...hostPermissions,
+      for (final cs in contentScripts) ...cs.matches,
+    ]) {
+      if (!out.contains(p)) out.add(p);
+    }
+    return out;
+  }
+
+  /// Whether it asks for every site (so "On all sites" is offered).
+  bool get requestsAllSites =>
+      requestedHostPatterns.any(_allSitesPatterns.contains);
+
+  /// Chrome's site access setting for [profileId]. Unless the user changed
+  /// it, it is what the extension asked for: all sites, or the specific
+  /// sites it named.
+  SiteAccess siteAccessFor(String profileId) {
+    final full = fullAccessByProfile[profileId];
+    if (full == true) return SiteAccess.onAllSites;
+    if (full == null) {
+      if (requestsAllSites) return SiteAccess.onAllSites;
+      return requestedHostPatterns.isEmpty
+          ? SiteAccess.onClick
+          : SiteAccess.onSpecificSites;
+    }
+    final granted = grantedHostsByProfile[profileId];
+    return granted != null && granted.isNotEmpty
+        ? SiteAccess.onSpecificSites
+        : SiteAccess.onClick;
+  }
+
+  /// [patterns] without the ones that mean every site.
+  static List<String> withoutAllSites(Iterable<String> patterns) => patterns
+      .where((p) => !_allSitesPatterns.contains(p))
+      .toList(growable: false);
+
+  /// The sites allowed when [siteAccessFor] is "on specific sites".
+  List<String> allowedSitesFor(String profileId) {
+    if (fullAccessByProfile[profileId] == null) {
+      return withoutAllSites(requestedHostPatterns);
+    }
+    return grantedHostsByProfile[profileId] ?? const <String>[];
+  }
 
   bool hasFullAccessFor(String profileId) {
     final explicit = fullAccessByProfile[profileId];

@@ -1646,4 +1646,24 @@ class FakeExtensionServicePort implements ExtensionServicePort {
   Future<void> dispose() async {
     await _extensionsController.close();
   }
+
+  @override
+  Future<void> setSiteAccess({
+    required String extensionId,
+    required String profileId,
+    required SiteAccess access,
+    List<String>? allowedSites,
+  }) async {}
+
+  @override
+  bool pinNewExtensionsFor(String profileId) => true;
+
+  @override
+  Future<void> setPinNewExtensions(String profileId, bool value) async {}
+
+  @override
+  bool developerModeFor(String profileId) => false;
+
+  @override
+  Future<void> setDeveloperMode(String profileId, bool value) async {}
 }

@@ -295,13 +295,24 @@ class CwsStoreApi {
       RegExp(r'^(\*|https?):\/\/\*\/').hasMatch(pattern);
 
   /// Chrome's install-prompt warnings for [manifest], most significant first.
-  static List<String> permissionWarnings(Mv3Manifest manifest) {
+  static List<String> permissionWarnings(Mv3Manifest manifest) =>
+      warningsFor(
+        permissions: manifest.permissions,
+        hostPatterns: <String>[
+          ...manifest.hostPermissions,
+          for (final cs in manifest.contentScripts) ...cs.matches,
+        ],
+      );
+
+  /// Chrome's warnings for these API permissions and host patterns.
+  static List<String> warningsFor({
+    required Iterable<String> permissions,
+    required Iterable<String> hostPatterns,
+  }) {
     final warnings = <String>[];
-    final hostPatterns = <String>[
-      ...manifest.hostPermissions,
-      for (final cs in manifest.contentScripts) ...cs.matches,
-    ];
-    if (hostPatterns.any(_isAllSites)) {
+    if (hostPatterns.isEmpty) {
+      // No site access.
+    } else if (hostPatterns.any(_isAllSites)) {
       warnings.add('Read and change all your data on all websites');
     } else {
       final hosts = <String>{};
@@ -328,7 +339,7 @@ class CwsStoreApi {
         );
       }
     }
-    for (final permission in manifest.permissions) {
+    for (final permission in permissions) {
       final message = _permissionMessages[permission];
       if (message != null && !warnings.contains(message)) {
         warnings.add(message);
