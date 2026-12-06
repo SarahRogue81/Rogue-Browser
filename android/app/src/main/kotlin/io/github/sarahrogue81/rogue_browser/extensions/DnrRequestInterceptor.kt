@@ -187,12 +187,9 @@ class DnrRequestInterceptor(
 
         val url = uri.toString()
         val method = (request.method ?: "GET").uppercase(Locale.ROOT)
-        val resourceType = inferResourceType(request)
         val headers = request.requestHeaders
-        val initiatorUrl = headers?.get("Origin")
-            ?: headers?.get("origin")
-            ?: headers?.get("Referer")
-            ?: headers?.get("referer")
+        val resourceType = inferResourceType(request.isForMainFrame, headers, uri.path)
+        val initiatorUrl = initiatorFromHeaders(headers)
 
         val match = evaluate(
             url = url,
@@ -214,29 +211,50 @@ class DnrRequestInterceptor(
 
             "redirect", "upgradeScheme" -> {
                 val targetUrl = match.resolvedRedirectUrl ?: return null
-                if (targetUrl.startsWith("chrome-extension://")) {
-                    assetServer?.serveExtensionUrl(
+                when (redirectTargetKind(targetUrl, match.rule.extensionId)) {
+                    RedirectTarget.OWN_EXTENSION -> assetServer?.serveExtensionUrl(
                         url = targetUrl,
                         isInternalRedirect = true,
                         initiatorUrl = initiatorUrl,
                         isMainFrame = request.isForMainFrame,
+                        viewKey = webView,
                     )
-                } else if (request.isForMainFrame) {
-                    webView.post { webView.loadUrl(targetUrl) }
-                    WebResourceResponse(
-                        "text/html",
-                        "utf-8",
-                        200,
-                        "OK",
-                        mapOf("X-Rogue-Dnr" to match.actionType),
-                        ByteArrayInputStream(ByteArray(0)),
+                    // Another extension's files: only what it makes web accessible.
+                    RedirectTarget.OTHER_EXTENSION -> assetServer?.serveExtensionUrl(
+                        url = targetUrl,
+                        isInternalRedirect = false,
+                        initiatorUrl = initiatorUrl,
+                        isMainFrame = request.isForMainFrame,
+                        viewKey = webView,
                     )
-                } else {
-                    proxyExternalRedirect(targetUrl)
+                    RedirectTarget.WEB -> redirectToWeb(webView, request, targetUrl, match.actionType)
+                    // javascript:, data:, file:, intent: ... must never be loaded.
+                    RedirectTarget.REJECTED -> null
                 }
             }
 
             else -> null
+        }
+    }
+
+    private fun redirectToWeb(
+        webView: WebView,
+        request: WebResourceRequest,
+        targetUrl: String,
+        actionType: String,
+    ): WebResourceResponse {
+        return if (request.isForMainFrame) {
+            webView.post { webView.loadUrl(targetUrl) }
+            WebResourceResponse(
+                "text/html",
+                "utf-8",
+                200,
+                "OK",
+                mapOf("X-Rogue-Dnr" to actionType),
+                ByteArrayInputStream(ByteArray(0)),
+            )
+        } else {
+            proxyExternalRedirect(targetUrl)
         }
     }
 
@@ -457,46 +475,6 @@ class DnrRequestInterceptor(
         }
     }
 
-    private fun inferResourceType(request: WebResourceRequest): String {
-        if (request.isForMainFrame) return "main_frame"
-
-        val headers = request.requestHeaders
-        val secFetchDest = (headers?.get("Sec-Fetch-Dest") ?: headers?.get("sec-fetch-dest"))
-            ?.lowercase(Locale.ROOT)
-        when (secFetchDest) {
-            "iframe", "frame", "document" -> return "sub_frame"
-            "script" -> return "script"
-            "style" -> return "stylesheet"
-            "image" -> return "image"
-            "font" -> return "font"
-            "audio", "video" -> return "media"
-            "empty" -> return "xmlhttprequest"
-        }
-
-        val accept = (headers?.get("Accept") ?: headers?.get("accept"))
-            ?.lowercase(Locale.ROOT) ?: ""
-        if (accept.contains("text/css")) return "stylesheet"
-        if (accept.contains("javascript")) return "script"
-        if (accept.contains("image/")) return "image"
-        if (accept.contains("font/")) return "font"
-        if (accept.contains("video/") || accept.contains("audio/")) return "media"
-        if (accept.contains("application/json")) return "xmlhttprequest"
-
-        val path = request.url?.path?.lowercase(Locale.ROOT) ?: ""
-        return when {
-            path.endsWith(".js") || path.endsWith(".mjs") -> "script"
-            path.endsWith(".css") -> "stylesheet"
-            path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".jpeg") ||
-                path.endsWith(".gif") || path.endsWith(".webp") || path.endsWith(".svg") ||
-                path.endsWith(".ico") -> "image"
-            path.endsWith(".woff") || path.endsWith(".woff2") ||
-                path.endsWith(".ttf") || path.endsWith(".otf") -> "font"
-            path.endsWith(".mp4") || path.endsWith(".webm") ||
-                path.endsWith(".mp3") || path.endsWith(".ogg") -> "media"
-            else -> "other"
-        }
-    }
-
     internal fun extractHost(url: String?): String? {
         if (url.isNullOrBlank()) return null
         val trimmed = url.trim()
@@ -595,7 +573,87 @@ class DnrRequestInterceptor(
         }
     }
 
+    internal enum class RedirectTarget { OWN_EXTENSION, OTHER_EXTENSION, WEB, REJECTED }
+
     companion object {
+        /**
+         * Where a redirect may go. Like Chrome, only http(s)/ws(s) and
+         * extension URLs are valid targets; a `regexSubstitution` built from
+         * the request URL must not turn into `javascript:` or `file:`.
+         */
+        internal fun redirectTargetKind(targetUrl: String, ruleExtensionId: String): RedirectTarget {
+            val parts = ExtensionPatternMatcher.splitUrl(targetUrl.trim())
+                ?: return RedirectTarget.REJECTED
+            val host = parts.host?.lowercase(Locale.ROOT)
+            if (host.isNullOrEmpty()) return RedirectTarget.REJECTED
+            return when (parts.scheme) {
+                "chrome-extension" ->
+                    if (host == ruleExtensionId.lowercase(Locale.ROOT)) {
+                        RedirectTarget.OWN_EXTENSION
+                    } else {
+                        RedirectTarget.OTHER_EXTENSION
+                    }
+                "http", "https", "ws", "wss" -> RedirectTarget.WEB
+                else -> RedirectTarget.REJECTED
+            }
+        }
+
+        /** The request's initiator: its Origin, else its Referer. */
+        internal fun initiatorFromHeaders(headers: Map<String, String>?): String? {
+            if (headers == null) return null
+            return headerValue(headers, "Origin")?.takeIf { it != "null" }
+                ?: headerValue(headers, "Referer")
+        }
+
+        private fun headerValue(headers: Map<String, String>, name: String): String? =
+            headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }
+                ?.value?.takeIf { it.isNotBlank() }
+
+        /** Chrome's DNR resource type, guessed from what WebView exposes. */
+        internal fun inferResourceType(
+            isForMainFrame: Boolean,
+            headers: Map<String, String>?,
+            path: String?,
+        ): String {
+            if (isForMainFrame) return "main_frame"
+
+            val secFetchDest = headers?.let { headerValue(it, "Sec-Fetch-Dest") }
+                ?.lowercase(Locale.ROOT)
+            when (secFetchDest) {
+                "iframe", "frame", "document" -> return "sub_frame"
+                "script", "worker", "sharedworker", "serviceworker" -> return "script"
+                "style" -> return "stylesheet"
+                "image" -> return "image"
+                "font" -> return "font"
+                "audio", "video", "track" -> return "media"
+                "object", "embed" -> return "object"
+                "empty" -> return "xmlhttprequest"
+            }
+
+            val accept = headers?.let { headerValue(it, "Accept") }
+                ?.lowercase(Locale.ROOT) ?: ""
+            if (accept.contains("text/css")) return "stylesheet"
+            if (accept.contains("javascript")) return "script"
+            if (accept.contains("image/")) return "image"
+            if (accept.contains("font/")) return "font"
+            if (accept.contains("video/") || accept.contains("audio/")) return "media"
+            if (accept.contains("application/json")) return "xmlhttprequest"
+
+            val p = path?.lowercase(Locale.ROOT) ?: ""
+            return when {
+                p.endsWith(".js") || p.endsWith(".mjs") -> "script"
+                p.endsWith(".css") -> "stylesheet"
+                p.endsWith(".png") || p.endsWith(".jpg") || p.endsWith(".jpeg") ||
+                    p.endsWith(".gif") || p.endsWith(".webp") || p.endsWith(".svg") ||
+                    p.endsWith(".ico") -> "image"
+                p.endsWith(".woff") || p.endsWith(".woff2") ||
+                    p.endsWith(".ttf") || p.endsWith(".otf") -> "font"
+                p.endsWith(".mp4") || p.endsWith(".webm") ||
+                    p.endsWith(".mp3") || p.endsWith(".ogg") -> "media"
+                else -> "other"
+            }
+        }
+
         fun compileUrlFilterToRegex(urlFilter: String): String {
             if (urlFilter.isEmpty()) return ".*"
 

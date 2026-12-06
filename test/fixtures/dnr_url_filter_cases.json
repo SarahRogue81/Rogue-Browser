@@ -1,0 +1,15 @@
+{
+  "_comment": "Chrome declarativeNetRequest urlFilter cases. Both the Dart compiler (test/unit/extensions/dnr_url_filter_parity_test.dart) and the Kotlin interceptor (DnrRequestInterceptorTest) must agree. Matching is case-insensitive unless caseSensitive is true.",
+  "cases": [
+    {"filter": "||ads.example.com^", "match": ["https://ads.example.com/", "http://ads.example.com:8080/x", "https://cdn.ads.example.com/a.js", "https://user@ads.example.com/"], "noMatch": ["https://notads.example.com/", "https://ads.example.community/", "https://example.com/?u=ads.example.com.evil"]},
+    {"filter": "||example.com", "match": ["https://example.com/", "https://www.example.com/x", "https://example.com.evil.net/"], "noMatch": ["https://notexample.com/", "https://evil.net/?example.com"]},
+    {"filter": "|https://exact.test/", "match": ["https://exact.test/", "https://exact.test/page"], "noMatch": ["http://exact.test/", "https://other.test/?https://exact.test/"]},
+    {"filter": "/banner.png|", "match": ["https://x.test/img/banner.png"], "noMatch": ["https://x.test/banner.png?v=1", "https://x.test/banner.png.html"]},
+    {"filter": "/ads/*/track", "match": ["https://x.test/ads/123/track", "https://x.test/ads//track?x"], "noMatch": ["https://x.test/ads/track"]},
+    {"filter": "pixel^", "match": ["https://x.test/pixel?id=1", "https://x.test/pixel", "https://x.test/pixel/1"], "noMatch": ["https://x.test/pixels", "https://x.test/pixel_1", "https://x.test/pixel-2", "https://x.test/pixel.gif"]},
+    {"filter": "a.b(c)[d]+?{e}$", "match": ["https://x.test/a.b(c)[d]+?{e}$"], "noMatch": ["https://x.test/aXb(c)[d]+?{e}$"]},
+    {"filter": "TRACKER", "match": ["https://x.test/tracker.js", "https://x.test/TRACKER.js"], "noMatch": ["https://x.test/track.js"]},
+    {"filter": "TRACKER", "caseSensitive": true, "match": ["https://x.test/TRACKER.js"], "noMatch": ["https://x.test/tracker.js"]},
+    {"filter": "", "match": ["https://anything.test/"], "noMatch": []}
+  ]
+}
