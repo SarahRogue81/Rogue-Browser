@@ -78,6 +78,7 @@ class RogueBrowserPlugin :
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         val messenger = binding.binaryMessenger
         val appContext = binding.applicationContext
+        io.github.sarahrogue81.rogue_browser.webview.BrowserIdentity.applyToServiceWorkers()
 
         val factory = RogueWebViewFactory(
             messenger = messenger,

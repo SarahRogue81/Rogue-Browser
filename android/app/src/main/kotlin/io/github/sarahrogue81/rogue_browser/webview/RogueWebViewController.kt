@@ -133,8 +133,8 @@ class RogueWebViewController(
             setSupportMultipleWindows(true)
             allowContentAccess = true
             allowFileAccess = false
-            userAgentString = initialUserAgent
         }
+        BrowserIdentity.apply(webView.settings, initialUserAgent, context)
 
         CookieManager.getInstance().apply {
             setAcceptCookie(true)
@@ -265,7 +265,7 @@ class RogueWebViewController(
             }
             "setUserAgent" -> {
                 val userAgent = call.argument<String>("userAgent") ?: DEFAULT_DESKTOP_USER_AGENT
-                webView.settings.userAgentString = userAgent
+                BrowserIdentity.apply(webView.settings, userAgent, context)
                 result.success(null)
             }
             "setProfileContext" -> {
@@ -595,12 +595,7 @@ class RogueWebViewController(
     }
 
     /** The version of Chrome this WebView is, as Chrome reports itself. */
-    private fun chromeVersion(): String =
-        try {
-            WebViewCompat.getCurrentWebViewPackage(context)?.versionName
-        } catch (_: Exception) {
-            null
-        }?.takeIf { Regex("""\d+(\.\d+){1,3}""").matches(it) } ?: DEFAULT_CHROME_VERSION
+    private fun chromeVersion(): String = BrowserIdentity.chromeVersion(context)
 
     private fun onCwsMessage(
         data: String?,
@@ -791,9 +786,6 @@ class RogueWebViewController(
     }
 
     companion object {
-        /** Reported to the Chrome Web Store if the WebView's version is unknown. */
-        private const val DEFAULT_CHROME_VERSION = "136.0.7103.0"
-
         const val DEFAULT_DESKTOP_USER_AGENT =
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"

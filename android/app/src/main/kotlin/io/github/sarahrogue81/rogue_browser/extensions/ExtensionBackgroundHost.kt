@@ -173,8 +173,11 @@ internal class ExtensionBackgroundHost(
             ExtensionBackgroundSupport.registerHostView(webView)
             webView.settings.javaScriptEnabled = true
             webView.settings.domStorageEnabled = true
-            webView.settings.userAgentString =
-                io.github.sarahrogue81.rogue_browser.webview.RogueWebViewController.DEFAULT_DESKTOP_USER_AGENT
+            io.github.sarahrogue81.rogue_browser.webview.BrowserIdentity.apply(
+                webView.settings,
+                io.github.sarahrogue81.rogue_browser.webview.RogueWebViewController.DEFAULT_DESKTOP_USER_AGENT,
+                context,
+            )
             webView.addJavascriptInterface(Bridge(), "__rogueNative")
             webView.webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
