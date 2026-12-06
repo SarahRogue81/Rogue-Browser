@@ -1415,6 +1415,7 @@ class FakeExtensionServicePort implements ExtensionServicePort {
     required String method,
     Map<String, dynamic> args = const <String, dynamic>{},
     String? callerUrl,
+    String? callerTabId,
   }) async {
     calls.add(
       RecordedPortCall('handleJsApiCall', <String, dynamic>{

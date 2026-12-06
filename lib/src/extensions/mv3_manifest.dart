@@ -294,6 +294,38 @@ class MatchPattern {
     return _pathRegex!.hasMatch(pathAndQuery);
   }
 
+  Set<String> get _schemes => isAllUrls
+      ? _allUrlsSchemes
+      : scheme == '*'
+          ? const <String>{'http', 'https'}
+          : <String>{scheme!};
+
+  /// Whether every URL [other] matches is matched by this pattern, as
+  /// Chromium's `URLPattern::Contains` (used by `permissions.contains`).
+  bool contains(MatchPattern other) {
+    if (isAllUrls) return other._schemes.every(_allUrlsSchemes.contains);
+    if (other.isAllUrls) return false;
+    if (!other._schemes.every(_schemes.contains)) return false;
+    if (scheme != 'file') {
+      final mine = _normalizeHost(host!);
+      final theirs = _normalizeHost(other.host!);
+      if (mine != '*') {
+        if (theirs == '*') return false;
+        if (mine.startsWith('*.')) {
+          final base = mine.substring(2);
+          final t = theirs.startsWith('*.') ? theirs.substring(2) : theirs;
+          if (t != base && !t.endsWith('.$base')) return false;
+        } else if (mine != theirs) {
+          return false;
+        }
+      }
+      if (port != null && other.port != port) return false;
+    }
+    var path = other.pathPattern!;
+    if (path.endsWith('*')) path = path.substring(0, path.length - 1);
+    return _pathRegex!.hasMatch(path);
+  }
+
   @override
   bool operator ==(Object other) {
     if (identical(this, other)) return true;

@@ -306,12 +306,21 @@ internal object ContentScriptBootstrap {
         message = arguments[0];
         if (n >= 2 && arguments[1] !== null && typeof arguments[1] === 'object') options = arguments[1];
       }
-      return settle(call('runtime', 'sendMessage', {
+      var sent = call('runtime', 'sendMessage', {
         __proto__: null,
         targetExtensionId: target,
         message: message === undefined ? null : message,
         options: options === null ? { __proto__: null } : options
-      }), callback);
+      });
+      // Chrome: with no answer, a callback sees lastError; a promise
+      // resolves to undefined.
+      if (typeof callback !== 'function') {
+        sent = apply(promiseThen, sent, [undefined, function (e) {
+          if (e && e.message === 'The message port closed before a response was received.') return undefined;
+          throw e;
+        }]);
+      }
+      return settle(sent, callback);
     }));
     put(runtime, 'onMessage', onMessage.target);
 

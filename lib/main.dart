@@ -549,6 +549,8 @@ class _RoguePwaAppState extends State<RoguePwaApp> {
             currentUrlLookup: () => _currentUrl,
             currentTitleLookup: () => _currentTitle,
           ),
+          // Workers run in the browser's engine only.
+          hostBackgrounds: false,
         );
 
     try {
@@ -924,6 +926,27 @@ class TabManagerExtensionDelegate implements ExtensionTabDelegate {
 
     return _dispatchRuntimeMessage(controller, extensionId, message);
   }
+
+  @override
+  Future<Map<String, dynamic>?> describeTab(
+    String profileId,
+    String appTabId,
+  ) async {
+    final tabs = tabManager.tabsFor(profileId);
+    final index = tabs.indexWhere((t) => t.id == appTabId);
+    if (index < 0) return null;
+    return _serializeTab(tabs[index], _activeTabIdFor(profileId), index);
+  }
+
+  @override
+  Future<bool> removeTab(String profileId, int tabId) async {
+    final mappedId = _intToTabId[tabId];
+    if (mappedId == null ||
+        !tabManager.tabsFor(profileId).any((t) => t.id == mappedId)) {
+      return false;
+    }
+    return tabManager.closeTab(mappedId) != null;
+  }
 }
 
 class _PwaExtensionTabDelegate implements ExtensionTabDelegate {
@@ -1042,6 +1065,17 @@ class _PwaExtensionTabDelegate implements ExtensionTabDelegate {
     if (controller == null) return null;
     return _dispatchRuntimeMessage(controller, extensionId, message);
   }
+
+  @override
+  Future<Map<String, dynamic>?> describeTab(
+    String profileId,
+    String appTabId,
+  ) async =>
+      profileId == this.profileId ? _serializePwaTab() : null;
+
+  /// A web app's one tab is the app itself; extensions cannot close it.
+  @override
+  Future<bool> removeTab(String profileId, int tabId) async => false;
 }
 
 /// Resilient wrapper around [DownloadPlatformPort] so host-Linux widget tests

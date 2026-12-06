@@ -521,6 +521,102 @@ internal object ChromeShimSupport {
     return responseValue;
   };
 
+  // Events fired by native (ExtensionBackgroundHost): runtime.onInstalled,
+  // alarms.onAlarm, ... keyed by "namespace.event".
+  var namedEvents = window.__rogueNamedEvents || {};
+  window.__rogueNamedEvents = namedEvents;
+  var ownExtId = null;
+  function namedEvent(name) {
+    var target = makeEventTarget(namedEvents, name);
+    target.hasListeners = function () { return namedEvents[name].length > 0; };
+    return target;
+  }
+  window.__rogueFireExtensionEvent = function (name, args) {
+    var set = namedEvents[name];
+    if (!set) return;
+    var list = set.slice();
+    for (var i = 0; i < list.length; i++) {
+      try { list[i].apply(null, args || []); } catch (e) { console.error(e); }
+    }
+  };
+
+  // A runtime message for this page's runtime.onMessage listeners, answered
+  // as in Chrome: sendResponse, or a listener returning true (answer later)
+  // or a Promise (its value is the answer); no listeners, no receiver.
+  window.__rogueDeliverRuntimeMessage = function (replyId, message, sender) {
+    var bridge = window.__rogueNative;
+    function post(kind, payload) {
+      try { bridge.postRuntimeReply(replyId, kind, payload); } catch (e) {}
+    }
+    var set = (runtimeListeners[ownExtId] || []).slice();
+    if (set.length === 0) { post('noReceiver', null); return; }
+    var done = false;
+    var willReply = false;
+    function respond(value) {
+      if (done) return;
+      done = true;
+      var json;
+      try { json = JSON.stringify(value === undefined ? null : value); } catch (e) { json = 'null'; }
+      post('response', json === undefined ? 'null' : json);
+    }
+    function fail(err) {
+      if (done) return;
+      done = true;
+      post('error', err instanceof Error ? String(err.message)
+        : "A runtime.onMessage listener's promise rejected without an Error");
+    }
+    for (var i = 0; i < set.length; i++) {
+      var result;
+      try { result = set[i](message, sender, respond); } catch (e) { console.error(e); continue; }
+      if (result === true) willReply = true;
+      if (result instanceof Promise) { willReply = true; result.then(respond, fail); }
+    }
+    if (!done && !willReply) { done = true; post('noResponse', null); }
+  };
+
+  // Namespaces beyond runtime/storage/tabs/i18n, exposed only where Chrome
+  // exposes them ("perm": a permission; "key": a manifest key; neither:
+  // always). Methods go to native; ones the app does not implement yet
+  // reject with a "not supported" error instead of being missing, so a
+  // background script's top-level listener registration still works.
+  var API_TABLE = {
+    action: { key: 'action', methods: ['setIcon', 'setTitle', 'getTitle', 'setBadgeText', 'getBadgeText',
+      'setBadgeBackgroundColor', 'getBadgeBackgroundColor', 'setBadgeTextColor', 'getBadgeTextColor',
+      'setPopup', 'getPopup', 'enable', 'disable', 'isEnabled', 'getUserSettings', 'openPopup'],
+      events: ['onClicked', 'onUserSettingsChanged'] },
+    alarms: { perm: 'alarms', methods: ['create', 'get', 'getAll', 'clear', 'clearAll'], events: ['onAlarm'] },
+    commands: { key: 'commands', methods: ['getAll'], events: ['onCommand'] },
+    contextMenus: { perm: 'contextMenus', methods: ['create', 'update', 'remove', 'removeAll'], events: ['onClicked'] },
+    cookies: { perm: 'cookies', methods: ['get', 'getAll', 'set', 'remove', 'getAllCookieStores'], events: ['onChanged'] },
+    declarativeNetRequest: { perm: ['declarativeNetRequest', 'declarativeNetRequestWithHostAccess'],
+      methods: ['updateDynamicRules', 'getDynamicRules', 'updateSessionRules', 'getSessionRules',
+        'getEnabledRulesets', 'updateEnabledRulesets', 'getMatchedRules', 'isRegexSupported',
+        'setExtensionActionOptions', 'getAvailableStaticRuleCount'], events: ['onRuleMatchedDebug'] },
+    extension: { methods: ['isAllowedIncognitoAccess', 'isAllowedFileSchemeAccess'], events: [] },
+    identity: { perm: 'identity', methods: ['getAuthToken', 'launchWebAuthFlow', 'getProfileUserInfo',
+      'removeCachedAuthToken', 'clearAllCachedAuthTokens'], events: ['onSignInChanged'] },
+    idle: { perm: 'idle', methods: ['queryState', 'setDetectionInterval', 'getAutoLockDelay'], events: ['onStateChanged'] },
+    management: { methods: ['getSelf', 'uninstallSelf', 'getPermissionWarningsByManifest'], events: [] },
+    notifications: { perm: 'notifications', methods: ['create', 'update', 'clear', 'getAll', 'getPermissionLevel'],
+      events: ['onClosed', 'onClicked', 'onButtonClicked', 'onPermissionLevelChanged'] },
+    offscreen: { perm: 'offscreen', methods: ['createDocument', 'closeDocument', 'hasDocument'], events: [] },
+    permissions: { methods: ['contains', 'getAll', 'request', 'remove'], events: ['onAdded', 'onRemoved'] },
+    scripting: { perm: 'scripting', methods: ['executeScript', 'insertCSS', 'removeCSS', 'registerContentScripts',
+      'getRegisteredContentScripts', 'unregisterContentScripts', 'updateContentScripts'], events: [] },
+    sidePanel: { perm: 'sidePanel', methods: ['setOptions', 'getOptions', 'setPanelBehavior', 'getPanelBehavior', 'open'], events: [] },
+    webNavigation: { perm: 'webNavigation', methods: ['getFrame', 'getAllFrames'],
+      events: ['onBeforeNavigate', 'onCommitted', 'onDOMContentLoaded', 'onCompleted', 'onErrorOccurred',
+        'onCreatedNavigationTarget', 'onReferenceFragmentUpdated', 'onTabReplaced', 'onHistoryStateUpdated'] },
+    windows: { methods: ['get', 'getCurrent', 'getLastFocused', 'getAll', 'create', 'update', 'remove'],
+      events: ['onCreated', 'onRemoved', 'onFocusChanged', 'onBoundsChanged'] }
+  };
+  function hasAny(list, wanted) {
+    if (!Array.isArray(list)) return false;
+    var w = Array.isArray(wanted) ? wanted : [wanted];
+    for (var i = 0; i < w.length; i++) if (list.indexOf(w[i]) !== -1) return true;
+    return false;
+  }
+
   function emitStorageChanged(extId, areaName, changes) {
     var set = storageChangeListeners[extId];
     if (!set || set.length === 0) return;
@@ -564,6 +660,7 @@ internal object ChromeShimSupport {
   var i18nFactory = ${ExtensionI18nSupport.FACTORY_JS};
   window.__rogueCreateChromeApi = function (extId, manifestObj, token, i18nData) {
     var cleanExtId = String(extId);
+    ownExtId = cleanExtId;
     function callApi(namespace, method, args) {
       return window.__rogueCallExtensionApi(token, cleanExtId, namespace, method, args);
     }
@@ -591,15 +688,43 @@ internal object ChromeShimSupport {
           if (argList.length >= 2 && typeof argList[1] === 'object' && argList[1] !== null) options = argList[1];
         }
         return invokeWithCallbackOrPromise(function () {
-          return callApi('runtime', 'sendMessage', {
+          var p = callApi('runtime', 'sendMessage', {
             targetExtensionId: targetExtensionId,
             message: message === undefined ? null : message,
             options: options
+          });
+          // Chrome: with no answer, a callback sees lastError; a promise
+          // resolves to undefined.
+          if (typeof callback === 'function') return p;
+          return p.catch(function (e) {
+            if (e && e.message === 'The message port closed before a response was received.') return undefined;
+            throw e;
           });
         }, callback, runtimeApi);
       },
       onMessage: makeEventTarget(runtimeListeners, cleanExtId)
     };
+    function generic(ns, method) {
+      return function () {
+        var args = Array.prototype.slice.call(arguments);
+        var cb;
+        if (args.length > 0 && typeof args[args.length - 1] === 'function') cb = args.pop();
+        // Omitted optional arguments, as Chrome's bindings drop them.
+        while (args.length > 0 && args[args.length - 1] === undefined) args.pop();
+        return invokeWithCallbackOrPromise(function () {
+          return callApi(ns, method, { args: args });
+        }, cb, runtimeApi);
+      };
+    }
+    ['setUninstallURL', 'reload', 'getPlatformInfo', 'openOptionsPage', 'requestUpdateCheck',
+      'getContexts', 'sendNativeMessage'].forEach(function (m) {
+      runtimeApi[m] = generic('runtime', m);
+    });
+    ['onInstalled', 'onStartup', 'onSuspend', 'onSuspendCanceled', 'onUpdateAvailable', 'onConnect',
+      'onMessageExternal', 'onConnectExternal', 'onRestartRequired', 'onUserScriptMessage'].forEach(function (e) {
+      runtimeApi[e] = namedEvent('runtime.' + e);
+    });
+    runtimeApi.reload = function () { callApi('runtime', 'reload', { args: [] }); };
 
     function createStorageArea(areaName) {
       return {
@@ -647,7 +772,7 @@ internal object ChromeShimSupport {
       };
     }
 
-    var tabsApi = {
+    var tabsApi0 = {
       query: function (queryInfo, callback) {
         var qi = queryInfo;
         var cb = callback;
@@ -722,16 +847,60 @@ internal object ChromeShimSupport {
       }
     };
 
-    return {
+    var tabsApi = tabsApi0;
+    ['get', 'remove', 'reload', 'duplicate', 'highlight', 'move', 'discard', 'goBack', 'goForward',
+      'captureVisibleTab', 'detectLanguage', 'getZoom', 'setZoom', 'group', 'ungroup', 'connect'].forEach(function (m) {
+      tabsApi[m] = generic('tabs', m);
+    });
+    ['onCreated', 'onUpdated', 'onMoved', 'onActivated', 'onHighlighted', 'onDetached', 'onAttached',
+      'onRemoved', 'onReplaced', 'onZoomChange'].forEach(function (e) {
+      tabsApi[e] = namedEvent('tabs.' + e);
+    });
+    tabsApi.TAB_ID_NONE = -1;
+
+    var api = {
       i18n: i18nApi,
       runtime: runtimeApi,
       storage: {
         local: createStorageArea('local'),
         sync: createStorageArea('sync'),
+        session: createStorageArea('session'),
+        managed: createStorageArea('managed'),
         onChanged: makeEventTarget(storageChangeListeners, cleanExtId)
       },
       tabs: tabsApi
     };
+    var perms = manifestCopy && manifestCopy.permissions;
+    Object.keys(API_TABLE).forEach(function (ns) {
+      var spec = API_TABLE[ns];
+      if (spec.perm && !hasAny(perms, spec.perm)) return;
+      if (spec.key && !(manifestCopy && manifestCopy[spec.key])) return;
+      var obj = {};
+      spec.methods.forEach(function (m) { obj[m] = generic(ns, m); });
+      spec.events.forEach(function (e) { obj[e] = namedEvent(ns + '.' + e); });
+      api[ns] = obj;
+    });
+    if (api.extension) {
+      api.extension.getURL = runtimeApi.getURL;
+      api.extension.inIncognitoContext = false;
+      api.extension.getViews = function () { return []; };
+    }
+    if (api.contextMenus) {
+      // Chrome returns the item's ID synchronously.
+      var menuSeq = 0;
+      var createMenu = api.contextMenus.create;
+      api.contextMenus.create = function (props, callback) {
+        var p = props || {};
+        var id = p.id !== undefined ? p.id : ++menuSeq;
+        var copy = {};
+        for (var k in p) if (Object.prototype.hasOwnProperty.call(p, k) && typeof p[k] !== 'function') copy[k] = p[k];
+        copy.id = id;
+        var r = createMenu(copy, typeof callback === 'function' ? callback : undefined);
+        if (r && typeof r.catch === 'function') r.catch(function () {});
+        return id;
+      };
+    }
+    return api;
   };
   window.__rogueChromeFactoryReady = true;
 })();

@@ -709,6 +709,7 @@ class _BrowserShellState extends State<BrowserShell> {
         method: event.method,
         args: event.args,
         callerUrl: event.pageUrl ?? tab.url,
+        callerTabId: tab.id,
       );
     } catch (e) {
       apiError = e;
@@ -1785,5 +1786,23 @@ class _BrowserExtensionTabDelegate implements ExtensionTabDelegate {
       }
     }
     return null;
+  }
+
+  @override
+  Future<Map<String, dynamic>?> describeTab(
+    String profileId,
+    String appTabId,
+  ) async {
+    final tab = tabManager.tabById(appTabId);
+    if (tab == null || tab.profileId != profileId) return null;
+    return _serializeTab(tab, tabManager.activeTabId);
+  }
+
+  @override
+  Future<bool> removeTab(String profileId, int tabId) async {
+    for (final t in tabManager.tabsFor(profileId)) {
+      if (_numericId(t.id) == tabId) return tabManager.closeTab(t.id) != null;
+    }
+    return false;
   }
 }

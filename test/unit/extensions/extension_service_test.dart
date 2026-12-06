@@ -65,6 +65,22 @@ class _FakePlatformPort implements PlatformIntegrationPort {
 }
 
 class _FakeTabDelegate implements ExtensionTabDelegate {
+  final List<int> removed = <int>[];
+
+  @override
+  Future<Map<String, dynamic>?> describeTab(
+    String profileId,
+    String appTabId,
+  ) async =>
+      <String, dynamic>{'id': 7, 'appTabId': appTabId, 'url': 'https://example.com/'};
+
+  @override
+  Future<bool> removeTab(String profileId, int tabId) async {
+    if (tabId != 1) return false;
+    removed.add(tabId);
+    return true;
+  }
+
   @override
   Future<Map<String, dynamic>> createTab(
     String profileId,
@@ -1012,4 +1028,483 @@ void main() {
       await service.dispose();
     });
   });
+
+  group('background service workers', () {
+    const channel = MethodChannel(kExtensionsMethodChannel);
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+
+    Uint8List workerCrx({
+      String version = '1.0.0',
+      List<String> permissions = const <String>['storage', 'alarms'],
+      List<String> hosts = const <String>['https://*.example.com/*'],
+      String seed = 'bg_worker',
+    }) =>
+        fixtures.buildCrx3FromEntries(<String, List<int>>{
+          'manifest.json': utf8.encode(jsonEncode(<String, Object?>{
+            'manifest_version': 3,
+            'name': 'Worker',
+            'version': version,
+            'background': <String, Object?>{
+              'service_worker': 'bg.js',
+              'type': 'module',
+            },
+            'options_page': 'options.html',
+            'icons': <String, String>{'128': 'i128.png', '16': 'i16.png'},
+            'permissions': permissions,
+            'host_permissions': hosts,
+          })),
+          'bg.js': utf8.encode('// worker'),
+        }, keySeed: seed);
+
+    Map<String, Object?> lastSyncedExtension(String profileId) {
+      final call = recordedCalls.lastWhere(
+        (c) =>
+            c.method == 'syncProfileExtensions' &&
+            (c.arguments as Map)['profileId'] == profileId,
+      );
+      final args = call.arguments as Map;
+      expect(args['hostBackgrounds'], isTrue);
+      return Map<String, Object?>.from(
+        (args['extensions'] as List).single as Map,
+      );
+    }
+
+    List<Object?> eventsIn(Map<String, Object?> ext) =>
+        (ext['backgroundEvents'] as List? ?? const <Object?>[])
+            .map((e) => <Object?>[
+                  (e as Map)['name'],
+                  jsonDecode(e['argsJson'] as String),
+                ])
+            .toList();
+
+    test('runtime.onInstalled once per profile, then onStartup on restart',
+        () async {
+      final service = ExtensionService(
+        persistenceStore: store,
+        platformPort: platformPort,
+      );
+      await service.initialize();
+      final res = await service.installFromCrxBytes(
+        workerCrx(),
+        profileId: 'default',
+      );
+      expect(res.success, isTrue, reason: res.errorMessage);
+      expect(eventsIn(lastSyncedExtension('default')), <Object?>[
+        <Object?>[
+          'runtime.onInstalled',
+          <Object?>[<String, Object?>{'reason': 'install'}],
+        ],
+      ]);
+      await service.syncNative('default');
+      expect(eventsIn(lastSyncedExtension('default')), isEmpty);
+
+      final update = await service.installFromCrxBytes(
+        workerCrx(version: '1.1.0'),
+        profileId: 'default',
+      );
+      expect(update.success, isTrue, reason: update.errorMessage);
+      expect(eventsIn(lastSyncedExtension('default')), <Object?>[
+        <Object?>[
+          'runtime.onInstalled',
+          <Object?>[
+            <String, Object?>{'reason': 'update', 'previousVersion': '1.0.0'},
+          ],
+        ],
+      ]);
+      await service.dispose();
+
+      final restarted = ExtensionService(
+        persistenceStore: store,
+        platformPort: platformPort,
+      );
+      await restarted.initialize();
+      await restarted.syncNative('default');
+      expect(eventsIn(lastSyncedExtension('default')), <Object?>[
+        <Object?>['runtime.onStartup', <Object?>[]],
+      ]);
+      await restarted.syncNative('default');
+      expect(eventsIn(lastSyncedExtension('default')), isEmpty);
+      await restarted.dispose();
+    });
+
+    test('a web app engine neither runs workers nor takes their events',
+        () async {
+      final service = ExtensionService(
+        persistenceStore: store,
+        platformPort: platformPort,
+        hostBackgrounds: false,
+      );
+      await service.initialize();
+      await service.installFromCrxBytes(workerCrx(), profileId: 'default');
+      final call = recordedCalls.lastWhere(
+        (c) => c.method == 'syncProfileExtensions',
+      );
+      final args = call.arguments as Map;
+      expect(args['hostBackgrounds'], isFalse);
+      expect(
+        ((args['extensions'] as List).single as Map)
+            .containsKey('backgroundEvents'),
+        isFalse,
+      );
+      await service.dispose();
+    });
+
+    group('runtime.sendMessage to the worker', () {
+      late ExtensionService service;
+      late String extId;
+      Map<String, Object?>? nativeReply;
+      MethodCall? dispatched;
+
+      setUp(() async {
+        nativeReply = null;
+        dispatched = null;
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          recordedCalls.add(call);
+          if (call.method == 'dispatchBackgroundMessage') {
+            dispatched = call;
+            return nativeReply;
+          }
+          return true;
+        });
+        service = ExtensionService(
+          persistenceStore: store,
+          platformPort: platformPort,
+          tabDelegate: _FakeTabDelegate(),
+        );
+        await service.initialize();
+        extId = (await service.installFromCrxBytes(
+          workerCrx(),
+          profileId: 'p1',
+        ))
+            .extension!
+            .id;
+      });
+
+      tearDown(() => service.dispose());
+
+      Future<Object?> send({String? tabId, String? url}) =>
+          service.handleJsApiCall(
+            extensionId: extId,
+            profileId: 'p1',
+            namespace: 'runtime',
+            method: 'sendMessage',
+            args: <String, dynamic>{
+              'targetExtensionId': extId,
+              'message': <String, Object?>{'type': 'check', 'n': 1},
+            },
+            callerUrl: url ?? 'chrome-extension://$extId/popup.html',
+            callerTabId: tabId,
+          );
+
+      test('delivers the message with Chrome\'s sender and returns the answer',
+          () async {
+        nativeReply = <String, Object?>{
+          'kind': 'response',
+          'valueJson': '{"ok":true}',
+        };
+        expect(await send(tabId: 'tab-a'), <String, Object?>{'ok': true});
+        final args = dispatched!.arguments as Map;
+        expect(args['profileId'], 'p1');
+        expect(args['extensionId'], extId);
+        expect(jsonDecode(args['messageJson'] as String),
+            <String, Object?>{'type': 'check', 'n': 1});
+        expect(jsonDecode(args['senderJson'] as String), <String, Object?>{
+          'id': extId,
+          'url': 'chrome-extension://$extId/popup.html',
+          'origin': 'chrome-extension://$extId',
+          'tab': <String, Object?>{
+            'id': 7,
+            'appTabId': 'tab-a',
+            'url': 'https://example.com/',
+          },
+          'frameId': 0,
+          'documentLifecycle': 'active',
+        });
+      });
+
+      test('reports Chrome\'s errors when nobody answers or listens', () async {
+        nativeReply = <String, Object?>{'kind': 'noResponse'};
+        await expectLater(
+          send(),
+          throwsA(isA<ExtensionApiException>().having(
+            (e) => e.message,
+            'message',
+            'The message port closed before a response was received.',
+          )),
+        );
+        nativeReply = <String, Object?>{'kind': 'noReceiver'};
+        await expectLater(
+          send(),
+          throwsA(isA<ExtensionApiException>().having(
+            (e) => e.message,
+            'message',
+            'Could not establish connection. Receiving end does not exist.',
+          )),
+        );
+        nativeReply = <String, Object?>{'kind': 'error', 'message': 'boom'};
+        await expectLater(
+          send(),
+          throwsA(isA<ExtensionApiException>()
+              .having((e) => e.message, 'message', 'boom')),
+        );
+      });
+
+      test('a worker does not receive its own messages, nor another\'s',
+          () async {
+        await expectLater(
+          service.handleBackgroundApiCall(
+            extensionId: extId,
+            profileId: 'p1',
+            namespace: 'runtime',
+            method: 'sendMessage',
+            args: <String, dynamic>{'message': 1},
+          ),
+          throwsA(isA<ExtensionApiException>()),
+        );
+        await expectLater(
+          service.handleJsApiCall(
+            extensionId: extId,
+            profileId: 'p1',
+            namespace: 'runtime',
+            method: 'sendMessage',
+            args: <String, dynamic>{
+              'targetExtensionId': 'a' * 32,
+              'message': 1,
+            },
+          ),
+          throwsA(isA<ExtensionApiException>()),
+        );
+        expect(dispatched, isNull);
+      });
+    });
+
+    group('APIs a worker calls', () {
+      late ExtensionService service;
+      late _FakeTabDelegate tabs;
+      late String extId;
+
+      setUp(() async {
+        tabs = _FakeTabDelegate();
+        service = ExtensionService(
+          persistenceStore: store,
+          platformPort: platformPort,
+          tabDelegate: tabs,
+        );
+        await service.initialize();
+        extId = (await service.installFromCrxBytes(
+          workerCrx(),
+          profileId: 'p1',
+        ))
+            .extension!
+            .id;
+      });
+
+      tearDown(() => service.dispose());
+
+      Future<Object?> call(String ns, String method, [List<Object?>? args]) =>
+          service.handleBackgroundApiCall(
+            extensionId: extId,
+            profileId: 'p1',
+            namespace: ns,
+            method: method,
+            args: <String, dynamic>{'args': args ?? <Object?>[]},
+          );
+
+      test('come through the native channel, errors and all', () async {
+        Future<Object?> viaChannel(String method, String argsJson) async {
+          final completer = Completer<ByteData?>();
+          await messenger.handlePlatformMessage(
+            kExtensionsMethodChannel,
+            const StandardMethodCodec().encodeMethodCall(
+              MethodCall('onBackgroundApiCall', <String, Object?>{
+                'profileId': 'p1',
+                'extensionId': extId,
+                'pageUrl':
+                    'chrome-extension://$extId/_generated_background_page.html',
+                'namespace': 'runtime',
+                'method': method,
+                'argsJson': argsJson,
+              }),
+            ),
+            completer.complete,
+          );
+          return const StandardMethodCodec()
+              .decodeEnvelope((await completer.future)!);
+        }
+
+        expect(
+          await viaChannel('getPlatformInfo', '{"args":[]}'),
+          <String, Object?>{
+            'os': 'linux',
+            'arch': 'x86-64',
+            'nacl_arch': 'x86-64',
+          },
+        );
+        await expectLater(
+          viaChannel('setUninstallURL', '{"args":["ftp://x.test/"]}'),
+          throwsA(isA<PlatformException>().having(
+            (e) => e.message,
+            'message',
+            'Invalid URL: "ftp://x.test/".',
+          )),
+        );
+      });
+
+      test('exist only with the permission Chrome requires', () async {
+        await expectLater(
+          call('contextMenus', 'removeAll'),
+          throwsA(isA<ExtensionApiException>()),
+        );
+        await expectLater(
+          call('cookies', 'getAll', <Object?>[<String, Object?>{}]),
+          throwsA(isA<ExtensionApiException>()),
+        );
+        expect(await call('alarms', 'getAll'), isEmpty);
+      });
+
+      test('alarms follow Chrome\'s rules', () async {
+        await expectLater(
+          call('alarms', 'create', <Object?>[
+            'x',
+            <String, Object?>{'when': 1, 'delayInMinutes': 1},
+          ]),
+          throwsA(isA<ExtensionApiException>().having((e) => e.message,
+              'message', 'Cannot set both when and delayInMinutes.')),
+        );
+        await expectLater(
+          call('alarms', 'create', <Object?>[<String, Object?>{}]),
+          throwsA(isA<ExtensionApiException>()),
+        );
+        final before = DateTime.now().millisecondsSinceEpoch;
+        await call('alarms', 'create', <Object?>[
+          <String, Object?>{'periodInMinutes': 0.1},
+        ]);
+        final alarm = await call('alarms', 'get') as Map;
+        expect(alarm['name'], '');
+        expect(alarm['periodInMinutes'], 0.5);
+        expect(alarm['scheduledTime'] as num,
+            greaterThanOrEqualTo(before + 30000));
+        expect(await call('alarms', 'clear', <Object?>['']), isTrue);
+        expect(await call('alarms', 'clear', <Object?>['']), isFalse);
+        expect(await call('alarms', 'get', <Object?>['']), isNull);
+      });
+
+      test('management, permissions, storage areas and tabs', () async {
+        final self = await call('management', 'getSelf') as Map;
+        expect(self['id'], extId);
+        expect(self['installType'], 'normal');
+        expect(self['optionsUrl'], 'chrome-extension://$extId/options.html');
+        expect((self['icons'] as List).map((i) => (i as Map)['size']),
+            <int>[16, 128]);
+
+        expect(
+          await call('permissions', 'contains', <Object?>[
+            <String, Object?>{
+              'permissions': <String>['storage'],
+              'origins': <String>['https://docs.example.com/*'],
+            },
+          ]),
+          isTrue,
+        );
+        expect(
+          await call('permissions', 'contains', <Object?>[
+            <String, Object?>{
+              'origins': <String>['https://example.org/*'],
+            },
+          ]),
+          isFalse,
+        );
+        await expectLater(
+          call('permissions', 'remove', <Object?>[
+            <String, Object?>{
+              'permissions': <String>['storage'],
+            },
+          ]),
+          throwsA(isA<ExtensionApiException>().having((e) => e.message,
+              'message', 'You cannot remove required permissions.')),
+        );
+
+        Future<Object?> storage(String method, Map<String, Object?> args) =>
+            service.handleBackgroundApiCall(
+              extensionId: extId,
+              profileId: 'p1',
+              namespace: 'storage',
+              method: method,
+              args: args,
+            );
+        await storage('set', <String, Object?>{
+          'area': 'session',
+          'items': <String, Object?>{'k': 1},
+        });
+        expect(await storage('get', <String, Object?>{'area': 'session'}),
+            <String, Object?>{'k': 1});
+        expect(await storage('get', <String, Object?>{'area': 'local'}),
+            isEmpty);
+        expect(await storage('get', <String, Object?>{'area': 'managed'}),
+            isEmpty);
+        await expectLater(
+          storage('set', <String, Object?>{
+            'area': 'managed',
+            'items': <String, Object?>{'k': 1},
+          }),
+          throwsA(isA<ExtensionApiException>()),
+        );
+
+        expect(await call('tabs', 'remove', <Object?>[1]), isNull);
+        expect(tabs.removed, <int>[1]);
+        await expectLater(
+          call('tabs', 'remove', <Object?>[42]),
+          throwsA(isA<ExtensionApiException>().having(
+              (e) => e.message, 'message', 'No tab with id: 42.')),
+        );
+        expect((await call('tabs', 'get', <Object?>[1]) as Map)['id'], 1);
+
+        await expectLater(
+          call('tabs', 'captureVisibleTab'),
+          throwsA(isA<ExtensionApiException>().having(
+            (e) => e.message,
+            'message',
+            'chrome.tabs.captureVisibleTab is not supported yet in Rogue '
+                'Browser.',
+          )),
+        );
+      });
+
+      test('the uninstall URL opens once the extension is gone', () async {
+        await call('runtime', 'setUninstallURL', <Object?>[
+          'https://example.com/bye',
+        ]);
+        final opened = <Map<String, dynamic>>[];
+        final service2 = ExtensionService(
+          persistenceStore: store,
+          platformPort: platformPort,
+          tabDelegate: _RecordingTabDelegate(opened),
+        );
+        await service2.initialize();
+        await service2.uninstall(extId);
+        expect(opened.single['url'], 'https://example.com/bye');
+        expect(
+          await store.listKeys(prefix: 'ext_uninstall_url_$extId'),
+          isEmpty,
+        );
+        await service2.dispose();
+      });
+    });
+  });
+}
+
+class _RecordingTabDelegate extends _FakeTabDelegate {
+  _RecordingTabDelegate(this.opened);
+
+  final List<Map<String, dynamic>> opened;
+
+  @override
+  Future<Map<String, dynamic>> createTab(
+    String profileId,
+    Map<String, dynamic> createProperties,
+  ) async {
+    opened.add(createProperties);
+    return super.createTab(profileId, createProperties);
+  }
 }

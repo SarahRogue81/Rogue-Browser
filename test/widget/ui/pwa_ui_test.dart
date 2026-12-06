@@ -451,6 +451,7 @@ class _FakeExtensionService implements ExtensionServicePort {
     required String method,
     Map<String, dynamic> args = const <String, dynamic>{},
     String? callerUrl,
+    String? callerTabId,
   }) async {
     apiCalls.add((
       extensionId: extensionId,

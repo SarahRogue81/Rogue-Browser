@@ -156,6 +156,8 @@ class _PwaShellState extends State<PwaShell> {
         ExtensionService(
           persistenceStore: store,
           platformPort: _platformPort,
+          // Workers run in the browser's engine only.
+          hostBackgrounds: false,
         );
     final ownsExt = widget.extensionService == null;
     try {

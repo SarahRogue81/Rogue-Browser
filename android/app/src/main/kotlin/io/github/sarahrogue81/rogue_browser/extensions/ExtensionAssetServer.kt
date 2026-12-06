@@ -162,7 +162,17 @@ class ExtensionAssetServer internal constructor(
             navigationGuard.recordMainFrame(viewKey, url, entry.extensionId)
         }
 
-        if (!target.exists() || !target.isFile) {
+        // The page a background service worker runs in (see
+        // ExtensionBackgroundHost); generated, and only as a top-level page.
+        val generatedHtml = if (relativePath == ExtensionBackgroundSupport.PAGE_PATH) {
+            // As in Chrome, MV3 has no background page a tab could open.
+            if (!isMainFrame || !ExtensionBackgroundSupport.isHostView(viewKey)) return notFoundResponse()
+            ExtensionBackgroundSupport.pageHtml(entry.manifestJson) ?: return notFoundResponse()
+        } else {
+            null
+        }
+
+        if (generatedHtml == null && (!target.exists() || !target.isFile)) {
             return notFoundResponse()
         }
 
@@ -173,7 +183,7 @@ class ExtensionAssetServer internal constructor(
         )
 
         if (mimeType == "text/html" && entry.manifestJson != null) {
-            val html = target.readText(Charsets.UTF_8)
+            val html = generatedHtml ?: target.readText(Charsets.UTF_8)
             // Only a document gets a token: a web page that fetch()es a
             // web-accessible HTML file must not read one out of it.
             val token = if (viewKey != null &&

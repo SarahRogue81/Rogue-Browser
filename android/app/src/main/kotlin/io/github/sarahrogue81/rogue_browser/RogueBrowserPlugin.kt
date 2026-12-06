@@ -9,6 +9,7 @@ import io.github.sarahrogue81.rogue_browser.contracts.WebRequestHook
 import io.github.sarahrogue81.rogue_browser.downloads.SafDownloadManager
 import io.github.sarahrogue81.rogue_browser.extensions.DnrRequestInterceptor
 import io.github.sarahrogue81.rogue_browser.extensions.ExtensionAssetServer
+import io.github.sarahrogue81.rogue_browser.extensions.ExtensionBackgroundHost
 import io.github.sarahrogue81.rogue_browser.extensions.ExtensionBridgeChannel
 import io.github.sarahrogue81.rogue_browser.extensions.ExtensionScriptBridge
 import io.github.sarahrogue81.rogue_browser.platform.PlatformBridgeHandler
@@ -23,6 +24,7 @@ private object SharedExtensionRuntime {
     val assetServer = ExtensionAssetServer()
     val dnrInterceptor = DnrRequestInterceptor(assetServer = assetServer)
     val scriptBridge = ExtensionScriptBridge()
+    val backgroundHost = ExtensionBackgroundHost(assetServer)
 }
 
 class RogueBrowserPlugin :
@@ -102,6 +104,8 @@ class RogueBrowserPlugin :
             dnrInterceptor = SharedExtensionRuntime.dnrInterceptor,
             assetServer = SharedExtensionRuntime.assetServer,
             scriptBridge = SharedExtensionRuntime.scriptBridge,
+            backgroundHost = SharedExtensionRuntime.backgroundHost,
+            context = appContext,
         )
         bridgeChannel.attach(messenger)
         extensionBridgeChannel = bridgeChannel

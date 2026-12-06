@@ -9,10 +9,12 @@ import io.flutter.plugin.common.MethodChannel
  * Dart-side MV3 extension state (DNR rules, local assets, content scripts, and
  * manifests) into Kotlin runtime hooks.
  */
-class ExtensionBridgeChannel(
+class ExtensionBridgeChannel internal constructor(
     private val dnrInterceptor: DnrRequestInterceptor,
     private val assetServer: ExtensionAssetServer,
     private val scriptBridge: ExtensionScriptBridge,
+    private val backgroundHost: ExtensionBackgroundHost? = null,
+    private val context: android.content.Context? = null,
 ) : MethodChannel.MethodCallHandler {
     private var channel: MethodChannel? = null
 
@@ -20,10 +22,12 @@ class ExtensionBridgeChannel(
         detach()
         channel = MethodChannel(messenger, CHANNEL_NAME).also {
             it.setMethodCallHandler(this)
+            if (context != null) backgroundHost?.attach(context)
         }
     }
 
     fun detach() {
+        channel?.let { backgroundHost?.detach(it) }
         channel?.setMethodCallHandler(null)
         channel = null
     }
@@ -40,6 +44,44 @@ class ExtensionBridgeChannel(
 
             "unregisterExtension" -> {
                 handleUnregisterExtension(call, result)
+            }
+
+            "fireBackgroundEvent" -> {
+                val a = call.arguments as? Map<*, *>
+                val profileId = a?.get("profileId") as? String
+                val extensionId = a?.get("extensionId") as? String
+                val name = a?.get("name") as? String
+                if (profileId == null || extensionId == null || name == null) {
+                    result.error("INVALID_ARGS", "fireBackgroundEvent requires profileId, extensionId, name", null)
+                } else {
+                    backgroundHost?.fireEvent(profileId, extensionId, name, (a["argsJson"] as? String) ?: "[]")
+                    result.success(backgroundHost != null)
+                }
+            }
+
+            "dispatchBackgroundMessage" -> {
+                val a = call.arguments as? Map<*, *>
+                val profileId = a?.get("profileId") as? String
+                val extensionId = a?.get("extensionId") as? String
+                val host = backgroundHost
+                if (profileId == null || extensionId == null || host == null) {
+                    result.success(mapOf("kind" to "noReceiver"))
+                } else {
+                    host.dispatchMessage(
+                        profileId,
+                        extensionId,
+                        (a["messageJson"] as? String) ?: "null",
+                        (a["senderJson"] as? String) ?: "{}",
+                    ) { reply -> result.success(reply) }
+                }
+            }
+
+            "reloadBackground" -> {
+                val a = call.arguments as? Map<*, *>
+                val profileId = a?.get("profileId") as? String
+                val extensionId = a?.get("extensionId") as? String
+                if (profileId != null && extensionId != null) backgroundHost?.reload(profileId, extensionId)
+                result.success(null)
             }
 
             else -> result.notImplemented()
@@ -60,6 +102,7 @@ class ExtensionBridgeChannel(
         val rawExtensions = args["extensions"] as? List<*> ?: emptyList<Any?>()
         val allDnrRules = mutableListOf<CompiledDnrRule>()
         val scriptConfigs = mutableListOf<ProfileExtensionConfig>()
+        val backgrounds = mutableListOf<BackgroundConfig>()
 
         for (rawExt in rawExtensions) {
             val extMap = rawExt as? Map<*, *> ?: continue
@@ -78,6 +121,15 @@ class ExtensionBridgeChannel(
                 manifestJson = manifestJson,
                 i18nJson = i18nJson,
             )
+
+            ExtensionBackgroundSupport.workerOf(manifestJson)?.let { (worker, isModule) ->
+                val events = (extMap["backgroundEvents"] as? List<*>).orEmpty().mapNotNull { e ->
+                    val m = e as? Map<*, *> ?: return@mapNotNull null
+                    val name = m["name"] as? String ?: return@mapNotNull null
+                    name to ((m["argsJson"] as? String) ?: "[]")
+                }
+                backgrounds.add(BackgroundConfig(extId, version, installPath, worker, isModule, events))
+            }
 
             val contentScripts = parseContentScripts(extMap["contentScripts"])
             scriptConfigs.add(
@@ -99,6 +151,12 @@ class ExtensionBridgeChannel(
             }
         }
 
+        // Only the browser's engine runs workers (an installed web app's
+        // engine shares the extensions but not their background).
+        val hostChannel = channel
+        if (args["hostBackgrounds"] == true && hostChannel != null) {
+            backgroundHost?.sync(profileId, backgrounds, hostChannel)
+        }
         dnrInterceptor.syncProfileRules(profileId, allDnrRules)
         scriptBridge.replaceProfileExtensions(profileId, scriptConfigs)
         result.success(true)
@@ -148,6 +206,7 @@ class ExtensionBridgeChannel(
         }
         dnrInterceptor.removeRulesForExtension(extensionId, profileId)
         scriptBridge.unregisterExtension(extensionId, profileId)
+        if (profileId == null) backgroundHost?.stopExtension(extensionId)
         result.success(true)
     }
 
