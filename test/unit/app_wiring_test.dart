@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:async';
 
 import 'package:flutter/services.dart';
@@ -78,6 +79,17 @@ class _FakeTabWebViewController implements WebViewControllerPort {
 
   @override
   Future<bool> enterPip() async => false;
+
+  @override
+  Future<String?> dispatchExtensionMessage(
+    String extensionId,
+    String messageJson,
+  ) async {
+    evaluatedScripts.add(
+      'dispatchExtensionMessage(${jsonEncode(extensionId)}, $messageJson)',
+    );
+    return nextEvalResult;
+  }
 
   @override
   Future<void> respondExtensionMessage(
@@ -348,7 +360,7 @@ void main() {
     );
 
     test(
-      'getCurrentTab and sendTabMessage dispatch window.__rogueDispatchRuntimeMessage with JSON payloads',
+      'getCurrentTab and sendTabMessage dispatch through dispatchExtensionMessage with JSON payloads',
       () async {
         expect(await delegate.getCurrentTab('default'), isNull);
 
@@ -375,7 +387,7 @@ void main() {
         expect(controller.evaluatedScripts, hasLength(1));
         expect(
           controller.evaluatedScripts.single,
-          contains('window.__rogueDispatchRuntimeMessage('),
+          startsWith('dispatchExtensionMessage('),
         );
         expect(
           controller.evaluatedScripts.single,

@@ -218,6 +218,7 @@ class DnrRequestInterceptor(
                         initiatorUrl = initiatorUrl,
                         isMainFrame = request.isForMainFrame,
                         viewKey = webView,
+                        fetchDest = fetchDestFromHeaders(headers),
                     )
                     // Another extension's files: only what it makes web accessible.
                     RedirectTarget.OTHER_EXTENSION -> assetServer?.serveExtensionUrl(
@@ -226,6 +227,7 @@ class DnrRequestInterceptor(
                         initiatorUrl = initiatorUrl,
                         isMainFrame = request.isForMainFrame,
                         viewKey = webView,
+                        fetchDest = fetchDestFromHeaders(headers),
                     )
                     RedirectTarget.WEB -> redirectToWeb(webView, request, targetUrl, match.actionType)
                     // javascript:, data:, file:, intent: ... must never be loaded.
@@ -608,6 +610,10 @@ class DnrRequestInterceptor(
         private fun headerValue(headers: Map<String, String>, name: String): String? =
             headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }
                 ?.value?.takeIf { it.isNotBlank() }
+
+        /** The request's `Sec-Fetch-Dest`, set by the browser and not forgeable by pages. */
+        internal fun fetchDestFromHeaders(headers: Map<String, String>?): String? =
+            headers?.let { headerValue(it, "Sec-Fetch-Dest") }
 
         /** Chrome's DNR resource type, guessed from what WebView exposes. */
         internal fun inferResourceType(

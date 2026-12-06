@@ -1327,11 +1327,9 @@ Future<dynamic> _dispatchRuntimeMessage(
   String extensionId,
   dynamic message,
 ) async {
-  final extJson = jsonEncode(extensionId);
-  final msgJson = jsonEncode(message);
-  final raw = await controller.evaluateJavascript(
-    'window.__rogueDispatchRuntimeMessage && '
-    'window.__rogueDispatchRuntimeMessage($extJson, $msgJson, {id: $extJson})',
+  final raw = await controller.dispatchExtensionMessage(
+    extensionId,
+    jsonEncode(message),
   );
   if (raw == null || raw.isEmpty || raw == 'null' || raw == 'undefined') {
     return null;

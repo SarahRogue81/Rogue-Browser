@@ -266,6 +266,16 @@ abstract interface class WebViewControllerPort {
     dynamic result,
     String? error,
   });
+
+  /// Delivers a runtime message to [extensionId]'s receivers in this WebView:
+  /// its own page if one is showing, else its content scripts (through the
+  /// native bootstrap, never through a global the web page could define).
+  /// [messageJson] is the JSON-encoded message. Returns the JSON of the
+  /// synchronous response, or null.
+  Future<String?> dispatchExtensionMessage(
+    String extensionId,
+    String messageJson,
+  );
   Future<void> dispose();
 }
 

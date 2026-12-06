@@ -54,11 +54,8 @@ class ExtensionBridgeChannel(
             return
         }
 
-        val chromeFactoryJs = args["chromeApiFactoryJs"] as? String
-        if (!chromeFactoryJs.isNullOrEmpty()) {
-            assetServer.customChromeApiFactoryJs = chromeFactoryJs
-            scriptBridge.customChromeApiFactoryJs = chromeFactoryJs
-        }
+        // The chrome API factory is native-only (ChromeShimSupport); Dart no
+        // longer supplies one, so the token protocol has a single source.
         val cwsJs = args["cwsInterceptorJs"] as? String
         if (!cwsJs.isNullOrEmpty()) {
             scriptBridge.customCwsInterceptorJs = cwsJs

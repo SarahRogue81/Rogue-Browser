@@ -31,11 +31,12 @@ data class ExtensionAssetEntry(
  * directories, enforcing canonical path traversal checks, `web_accessible_resources`,
  * and synchronous `<head>` `chrome.*` shim injection on HTML pages.
  */
-class ExtensionAssetServer : WebRequestHook {
-    private val extensions = ConcurrentHashMap<String, ExtensionAssetEntry>()
+class ExtensionAssetServer internal constructor(
+    private val callers: ExtensionCallerRegistry,
+) : WebRequestHook {
+    constructor() : this(ExtensionCallerRegistry.shared)
 
-    @Volatile
-    var customChromeApiFactoryJs: String? = null
+    private val extensions = ConcurrentHashMap<String, ExtensionAssetEntry>()
 
     internal val navigationGuard = ExtensionNavigationGuard()
 
@@ -87,10 +88,7 @@ class ExtensionAssetServer : WebRequestHook {
         }
 
         val headers = request.requestHeaders
-        val initiatorUrl = headers?.get("Origin")
-            ?: headers?.get("origin")
-            ?: headers?.get("Referer")
-            ?: headers?.get("referer")
+        val initiatorUrl = DnrRequestInterceptor.initiatorFromHeaders(headers)
 
         return serveExtensionUrl(
             url = uri.toString(),
@@ -98,15 +96,22 @@ class ExtensionAssetServer : WebRequestHook {
             initiatorUrl = initiatorUrl,
             isMainFrame = request.isForMainFrame,
             viewKey = webView,
+            fetchDest = DnrRequestInterceptor.fetchDestFromHeaders(headers),
         )
     }
 
+    /**
+     * @param fetchDest the request's `Sec-Fetch-Dest` (which pages cannot
+     *   forge), used to decide whether an HTML page is being loaded as a
+     *   document and so gets an API token.
+     */
     fun serveExtensionUrl(
         url: String,
         isInternalRedirect: Boolean = false,
         initiatorUrl: String? = null,
         isMainFrame: Boolean = true,
         viewKey: Any? = null,
+        fetchDest: String? = null,
     ): WebResourceResponse? {
         val uri = try {
             Uri.parse(url)
@@ -165,10 +170,19 @@ class ExtensionAssetServer : WebRequestHook {
 
         if (mimeType == "text/html" && entry.manifestJson != null) {
             val html = target.readText(Charsets.UTF_8)
+            // Only a document gets a token: a web page that fetch()es a
+            // web-accessible HTML file must not read one out of it.
+            val token = if (viewKey != null &&
+                isDocumentLoad(isMainFrame, fetchDest, initiatorUrl, entry.extensionId)
+            ) {
+                callers.issuePageToken(viewKey, entry.extensionId, url)
+            } else {
+                null
+            }
             val shimJs = ChromeShimSupport.buildExtensionShimJs(
                 extensionId = entry.extensionId,
                 manifestJson = entry.manifestJson,
-                factoryOverride = customChromeApiFactoryJs,
+                token = token,
             )
             val injectedHtml = injectHeadShim(html, shimJs)
             val bytes = injectedHtml.toByteArray(Charsets.UTF_8)
@@ -342,11 +356,6 @@ class ExtensionAssetServer : WebRequestHook {
         )
     }
 
-    private companion object {
-        /** web_accessible_resources match patterns that cover every site. */
-        val ALL_SITES_PATTERNS = setOf("<all_urls>", "*://*/*")
-    }
-
     private fun forbiddenResponse(): WebResourceResponse {
         return WebResourceResponse(
             "text/plain",
@@ -356,5 +365,32 @@ class ExtensionAssetServer : WebRequestHook {
             mapOf("Cache-Control" to "no-store"),
             ByteArrayInputStream(ByteArray(0)),
         )
+    }
+
+    internal companion object {
+        /** web_accessible_resources match patterns that cover every site. */
+        private val ALL_SITES_PATTERNS = setOf("<all_urls>", "*://*/*")
+
+        /**
+         * Whether a request for an extension HTML page loads it as a document
+         * (top-level or frame), as opposed to `fetch()`/XHR reading its text.
+         * Without `Sec-Fetch-Dest`, only the extension's own pages qualify.
+         */
+        fun isDocumentLoad(
+            isMainFrame: Boolean,
+            fetchDest: String?,
+            initiatorUrl: String?,
+            extensionId: String,
+        ): Boolean {
+            if (isMainFrame) return true
+            when (fetchDest?.trim()?.lowercase(Locale.ROOT)) {
+                "iframe", "frame", "document" -> return true
+                null, "" -> Unit
+                else -> return false
+            }
+            val initiator = initiatorUrl?.let { ExtensionPatternMatcher.splitUrl(it) } ?: return false
+            return initiator.scheme == "chrome-extension" &&
+                initiator.host?.lowercase(Locale.ROOT) == extensionId.lowercase(Locale.ROOT)
+        }
     }
 }

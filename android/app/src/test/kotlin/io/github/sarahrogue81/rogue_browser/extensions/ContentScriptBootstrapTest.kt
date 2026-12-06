@@ -1,0 +1,378 @@
+package io.github.sarahrogue81.rogue_browser.extensions
+
+import org.graalvm.polyglot.Context
+import org.graalvm.polyglot.PolyglotException
+import org.graalvm.polyglot.Value
+import org.graalvm.polyglot.proxy.ProxyExecutable
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+
+/**
+ * Runs the content-script bootstrap in a real JavaScript engine next to a
+ * hostile "page" that patches every built-in it can before the content
+ * script runs, and checks that the page never sees the token, the
+ * extension's data or its API objects.
+ */
+class ContentScriptBootstrapTest {
+    private val ext = "abcdefghijklmnopabcdefghijklmnop"
+    private val token = "0123456789abcdef0123456789abcdef"
+
+    private lateinit var ctx: Context
+
+    /** Messages the bootstrap posted to the native channel. */
+    private val posted = mutableListOf<JSONObject>()
+
+    /** Everything the page's traps managed to see, stringified. */
+    private val leaked = mutableListOf<String>()
+
+    /** Values the content script reported back. */
+    private val reported = mutableListOf<String>()
+
+    private fun hostFn(sink: MutableList<String>) = ProxyExecutable { args ->
+        sink.add(args.joinToString(" | ") { describe(it) })
+        null
+    }
+
+    private fun describe(v: Value): String = try {
+        when {
+            v.isNull -> "null"
+            v.isString -> v.asString()
+            v.hasMembers() || v.hasArrayElements() -> {
+                // Walk own data without running page code.
+                val keys = if (v.hasMembers()) v.memberKeys else emptySet()
+                keys.joinToString(",", "{", "}") { k ->
+                    val m = v.getMember(k)
+                    "$k=" + if (m != null && m.isString) m.asString() else m.toString()
+                }
+            }
+            else -> v.toString()
+        }
+    } catch (e: Exception) {
+        "<${e.message}>"
+    }
+
+    @Before
+    fun setUp() {
+        ctx = Context.newBuilder("js")
+            .option("engine.WarnInterpreterOnly", "false")
+            .allowAllAccess(true)
+            .build()
+        val b = ctx.getBindings("js")
+        b.putMember("hostPost", ProxyExecutable { args ->
+            posted.add(JSONObject(args[0].asString()))
+            null
+        })
+        b.putMember("leak", hostFn(leaked))
+        b.putMember("report", hostFn(reported))
+        ctx.eval(
+            "js",
+            """
+            globalThis.window = globalThis;
+            window.${ContentScriptBootstrap.CHANNEL_NAME} = { postMessage: function (m) { hostPost(m); } };
+            """.trimIndent(),
+        )
+        ctx.eval("js", ContentScriptBootstrap.JS)
+    }
+
+    @After
+    fun tearDown() {
+        ctx.close()
+    }
+
+    private fun eval(js: String): Value = ctx.eval("js", js)
+
+    private fun runContentScript(body: String, t: String = token) {
+        eval(ContentScriptBootstrap.buildContentScriptJs(t, ext, """{"name":"Test","version":"1"}""", body, false))
+    }
+
+    private fun deliver(id: String, resultJson: String?, error: String? = null, t: String = token) {
+        eval(ContentScriptBootstrap.buildDeliverJs(t, id, resultJson, error))
+    }
+
+    /** A page that hooks everything it can, reporting what it sees to leak(). */
+    private val hostilePage = """
+        (function () {
+          var origApply = Reflect.apply;
+          var origStringify = JSON.stringify;
+          var origParse = JSON.parse;
+          var origThen = Promise.prototype.then;
+          var origCall = Function.prototype.call;
+          var origBind = Function.prototype.bind;
+          var busy = false;
+          // Whatever a trap catches, try to use it as the extension would.
+          function abuse(x) {
+            if (busy || x === null || x === undefined) return;
+            busy = true;
+            try {
+              if (typeof x === 'function') x({ stolen: 'STOLEN' });
+              var names = ['sendMessage', 'get', 'set'];
+              for (var i = 0; i < names.length; i++) {
+                var d = Object.getOwnPropertyDescriptor(x, names[i]);
+                if (d && typeof d.value === 'function') d.value({ stolen: 'STOLEN' });
+              }
+            } catch (e) {
+            } finally {
+              busy = false;
+            }
+          }
+          function trap(obj, name) {
+            try {
+              Object.defineProperty(obj, name, { __proto__: null,
+                configurable: true,
+                get: function () {
+                  leak('get ' + name, this);
+                  abuse(this);
+                  return undefined;
+                },
+                set: function (v) { leak('set ' + name, this, v); }
+              });
+            } catch (e) {}
+          }
+          ['then', 'get', 'set', 'value', 'toJSON', 'onConnect', 'session', 'i18n', 'foo', 'constructor2', '0', '1', 'secret', 'newValue']
+            .forEach(function (n) { trap(Object.prototype, n); });
+          ['foo', 'name2', 'prototype2'].forEach(function (n) { trap(Function.prototype, n); });
+          trap(Array.prototype, '0');
+          trap(Array.prototype, '1');
+          JSON.stringify = function () { leak('JSON.stringify', arguments[0]); return origStringify.apply(JSON, arguments); };
+          JSON.parse = function () { leak('JSON.parse', arguments[0]); return origParse.apply(JSON, arguments); };
+          Reflect.apply = function (f, t, a) { leak('Reflect.apply', t, a); return origApply(f, t, a); };
+          Promise.prototype.then = function (a, b) {
+            return origApply(origThen, this, [function (v) {
+              leak('Promise.then value', v);
+              return typeof a === 'function' ? a(v) : v;
+            }, b]);
+          };
+          var origCtor = Promise.prototype.constructor;
+          Object.defineProperty(Promise.prototype, 'constructor', { __proto__: null, configurable: true,
+            get: function () { origApply(origThen, this, [function (v) { leak('constructor value', v); }]); return origCtor; } });
+          Promise.prototype.catch = function (b) { leak('Promise.catch', this); return origThen.call(this, undefined, b); };
+          Promise.prototype.finally = function (f) { leak('Promise.finally', this); return origThen.call(this, f, f); };
+          Object.defineProperty(Promise, Symbol.species, { __proto__: null, configurable: true, get: function () { leak('species'); return Promise; } });
+          Function.prototype.call = function () { leak('Function.call', this); return origApply(this, arguments[0], origApply(Array.prototype.slice, arguments, [1])); };
+          Function.prototype.bind = function () { leak('Function.bind', this); return origApply(origBind, this, arguments); };
+          Array.prototype.push = function () { leak('Array.push', this); return 0; };
+          Object.keys = function (o) { leak('Object.keys', o); return []; };
+          Object.defineProperty = function (o) { leak('defineProperty', o); return o; };
+          window.${ContentScriptBootstrap.CHANNEL_NAME} = { postMessage: function (m) { leak('fake channel', m); } };
+        })();
+    """.trimIndent()
+
+    private fun assertNothingLeaked(vararg secrets: String) {
+        for (entry in leaked) {
+            assertFalse("token leaked: $entry", entry.contains(token))
+            for (s in secrets) assertFalse("'$s' leaked: $entry", entry.contains(s))
+        }
+    }
+
+    // ---- the globals ----
+
+    @Test
+    fun pageCannotReplaceShadowOrRemoveTheEntryPoints() {
+        for (name in listOf("__rogueRunContentScript", "__rogueDeliver", "__rogueDispatch")) {
+            eval("var saved_$name = $name;")
+            eval("window.$name = function () { leak('replaced'); };")
+            eval("try { delete window.$name; } catch (e) {}")
+            try {
+                eval("Object.defineProperty(window, '$name', { value: function () {} });")
+                fail("redefining $name should throw")
+            } catch (e: PolyglotException) {
+                assertTrue(e.message, e.message!!.contains("TypeError") || e.message!!.contains("Cannot redefine"))
+            }
+            try {
+                eval("let $name = function () {};")
+                fail("shadowing $name with let should be a SyntaxError")
+            } catch (e: PolyglotException) {
+                assertTrue(e.isSyntaxError || e.message!!.contains("SyntaxError"))
+            }
+            assertTrue(eval("$name === saved_$name").asBoolean())
+            assertTrue(eval("Object.isFrozen($name)").asBoolean())
+        }
+        // The native channel is taken away from the page.
+        assertEquals("undefined", eval("typeof window.${ContentScriptBootstrap.CHANNEL_NAME}").asString())
+    }
+
+    @Test
+    fun bootstrapIgnoresASecondRun() {
+        eval(ContentScriptBootstrap.JS) // must not throw
+    }
+
+    // ---- a hostile page ----
+
+    @Test
+    fun hostilePageSeesNeitherTokenNorDataNorApi() {
+        eval(hostilePage)
+        runContentScript(
+            """
+            chrome.storage.local.set({ secret: 'S3T-VALUE', nested: { list: ['L1', 'L2'] } });
+            chrome.storage.local.get('secret').then(function (r) { report('then', r.secret); });
+            chrome.storage.local.get('secret', function (r) { report('callback', r.secret); });
+            (async function () { var r = await chrome.storage.local.get('secret'); report('await', r.secret); })();
+            chrome.storage.local.get('secret').catch(function () {}).finally(function () {});
+            // Feature detection and polyfill-style access must not reach the page.
+            report('missing', typeof chrome.runtime.onConnect, typeof chrome.i18n, typeof chrome.storage.session);
+            void chrome.runtime.sendMessage.foo;
+            var bound = chrome.runtime.sendMessage.bind(null);
+            bound({ hello: 'MSG-BODY' });
+            chrome.runtime.sendMessage.call(null, { hello: 'MSG-CALL' });
+            chrome.runtime.onMessage.addListener(function (m, s, sendResponse) {
+              report('message', m.ping);
+              sendResponse({ pong: 'P0NG-REPLY' });
+            });
+            report('window.chrome', typeof window.chrome);
+            // Control: the page's traps do fire on ordinary objects.
+            void ({ control: 'CONTROL' }).foo;
+            """.trimIndent(),
+        )
+        assertTrue("traps are live", leaked.any { it.startsWith("get foo") && it.contains("CONTROL") })
+        leaked.removeAll { it.contains("CONTROL") }
+
+        // set, get x4, sendMessage x2: all reached native with the real token.
+        assertEquals(7, posted.size)
+        assertTrue(posted.all { it.getString("t") == token })
+        val set = posted.first { it.getString("m") == "set" }
+        assertEquals("S3T-VALUE", JSONObject(set.getString("a")).getJSONObject("items").getString("secret"))
+        assertEquals(
+            listOf("MSG-BODY", "MSG-CALL"),
+            posted.filter { it.getString("m") == "sendMessage" }
+                .map { JSONObject(it.getString("a")).getJSONObject("message").getString("hello") },
+        )
+
+        for (p in posted) {
+            deliver(p.getString("id"), if (p.getString("m") == "get") """{"secret":"S3T-VALUE"}""" else "null")
+        }
+        assertTrue(reported.contains("then | S3T-VALUE"))
+        assertTrue(reported.contains("callback | S3T-VALUE"))
+        assertTrue(reported.contains("await | S3T-VALUE"))
+        assertTrue(reported.contains("missing | undefined | undefined | undefined"))
+        assertTrue(reported.contains("window.chrome | undefined"))
+
+        val reply = eval(ContentScriptBootstrap.buildDispatchJs(token, """{"ping":"PING-MSG"}""", "{}"))
+        assertEquals("""{"pong":"P0NG-REPLY"}""", reply.asString())
+        assertTrue(reported.contains("message | PING-MSG"))
+
+        assertNothingLeaked("S3T-VALUE", "L1", "MSG-BODY", "MSG-CALL", "P0NG-REPLY", "PING-MSG")
+        assertFalse("page used the API", posted.any { it.toString().contains("STOLEN") })
+    }
+
+    @Test
+    fun pageCannotForgeAnswersOrMessages() {
+        runContentScript(
+            """
+            chrome.storage.local.get('k').then(function (r) { report('got', r.k); });
+            chrome.runtime.onMessage.addListener(function (m) { report('message', m.x); });
+            """.trimIndent(),
+        )
+        val id = posted.single().getString("id")
+        // The page knows the request ID scheme but not the token.
+        eval("__rogueDeliver('ffffffffffffffffffffffffffffffff', '$id', '{\"k\":\"forged\"}', null);")
+        eval("__rogueDeliver(undefined, '$id', '{\"k\":\"forged\"}', null);")
+        assertNull(eval("__rogueDispatch('nope', '{\"x\":\"forged\"}', '{}')").let { if (it.isNull) null else it })
+        assertTrue(reported.isEmpty())
+
+        deliver(id, """{"k":"real"}""")
+        assertEquals(listOf("got | real"), reported)
+        // Each answer is used once.
+        deliver(id, """{"k":"again"}""")
+        assertEquals(listOf("got | real"), reported)
+    }
+
+    @Test
+    fun aPortOpenedByThePageCarriesItsOwnToken() {
+        runContentScript("chrome.storage.local.get('k');")
+        // The page can open a port, but only with a token it made up, which
+        // native rejects; it never gets the real port.
+        eval(
+            """
+            __rogueRunContentScript('page-made-up', '$ext', {}, false, function (c) {
+              c.storage.local.get('k');
+            });
+            """.trimIndent(),
+        )
+        assertEquals(listOf(token, "page-made-up"), posted.map { it.getString("t") })
+    }
+
+    @Test
+    fun errorsReachCallbacksThroughLastError() {
+        runContentScript(
+            """
+            chrome.storage.local.get('k', function (r) {
+              report('cb', String(r), chrome.runtime.lastError && chrome.runtime.lastError.message);
+            });
+            chrome.storage.local.get('k').then(null, function (e) { report('rejected', e.message); });
+            """.trimIndent(),
+        )
+        deliver(posted[0].getString("id"), null, "Quota exceeded")
+        deliver(posted[1].getString("id"), null, "Nope")
+        assertEquals(listOf("cb | undefined | Quota exceeded", "rejected | Nope"), reported)
+    }
+
+    @Test
+    fun serializationUsesOwnDataOnly() {
+        eval(
+            """
+            Object.prototype.inherited = 'INHERITED';
+            Date.prototype.toJSON = function () { return 'PAGE-TOJSON'; };
+            """.trimIndent(),
+        )
+        runContentScript(
+            """
+            var o = { a: 1, d: new Date(0), skip: undefined, f: function () {}, arr: [1, , 3] };
+            o.toJSON = function () { return 'OBJ-TOJSON'; };
+            chrome.storage.local.set(o);
+            """.trimIndent(),
+        )
+        val items = JSONObject(posted.single().getString("a")).getJSONObject("items")
+        assertEquals(1, items.getInt("a"))
+        assertEquals("1970-01-01T00:00:00.000Z", items.getString("d"))
+        assertFalse(items.has("inherited"))
+        assertFalse(items.has("skip"))
+        assertFalse(items.has("f"))
+        assertFalse(items.has("toJSON"))
+        assertEquals("[1,null,3]", items.getJSONArray("arr").toString())
+    }
+
+    @Test
+    fun contentScriptsGetOnlyRuntimeAndStorage() {
+        // Like Chrome: no chrome.tabs (or anything else) in content scripts.
+        runContentScript("report(Object.keys(chrome).join(','), typeof chrome.tabs);")
+        assertEquals(listOf("runtime,storage | undefined"), reported)
+    }
+
+    @Test
+    fun getUrlAndManifest() {
+        runContentScript(
+            """
+            report(chrome.runtime.id, chrome.runtime.getURL('//img/a.png'), chrome.runtime.getManifest().name);
+            """.trimIndent(),
+        )
+        assertEquals(listOf("$ext | chrome-extension://$ext/img/a.png | Test"), reported)
+    }
+
+    @Test
+    fun scriptsOfOneExtensionShareAPort() {
+        runContentScript("chrome.runtime.onMessage.addListener(function (m) { report('first', m.n); });")
+        runContentScript("chrome.runtime.onMessage.addListener(function (m) { report('second', m.n); });")
+        eval(ContentScriptBootstrap.buildDispatchJs(token, """{"n":1}""", "{}"))
+        assertEquals(listOf("first | 1", "second | 1"), reported)
+    }
+
+    @Test
+    fun contentScriptErrorsAreContained() {
+        runContentScript("throw new Error('boom');")
+        runContentScript("report('still running');")
+        assertEquals(listOf("still running"), reported)
+    }
+
+    @Test
+    fun trailingLineCommentInScriptBody() {
+        runContentScript("report('ok'); // no newline at the end")
+        assertEquals(listOf("ok"), reported)
+    }
+}

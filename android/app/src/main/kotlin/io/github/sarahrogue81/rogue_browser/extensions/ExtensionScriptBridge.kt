@@ -3,12 +3,10 @@ package io.github.sarahrogue81.rogue_browser.extensions
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import io.github.sarahrogue81.rogue_browser.contracts.PageLifecycleHook
 import org.json.JSONObject
 import java.io.File
-import java.lang.ref.WeakReference
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
@@ -31,103 +29,26 @@ data class ProfileExtensionConfig(
 )
 
 /**
- * Bridges WebView JS execution with MV3 content scripts, CSS injection,
- * `chrome.*` JS shims, CWS "Add to Chrome" interception, and `@JavascriptInterface`
- * message passing.
+ * Injects MV3 content scripts and CSS into pages, and the CWS "Add to
+ * Chrome" interceptor into Chrome Web Store pages.
+ *
+ * Content scripts run through the document-start bootstrap
+ * ([ContentScriptBootstrap]) with a per-document token from [callers], so
+ * the page can neither use their `chrome` API nor read or fake their
+ * messages. A WebView without the bootstrap gets no content-script JS.
  */
-class ExtensionScriptBridge : PageLifecycleHook {
+class ExtensionScriptBridge internal constructor(
+    private val callers: ExtensionCallerRegistry,
+) : PageLifecycleHook {
+    constructor() : this(ExtensionCallerRegistry.shared)
+
     private val extensionsByProfile = ConcurrentHashMap<String, List<ProfileExtensionConfig>>()
     private val manifestsByExtension = ConcurrentHashMap<String, String>()
     private val assetCache = ConcurrentHashMap<String, String>()
-    private val attachments = ConcurrentHashMap<Int, WebViewAttachment>()
     private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile
-    var customChromeApiFactoryJs: String? = null
-
-    @Volatile
     var customCwsInterceptorJs: String? = null
-
-    private data class WebViewAttachment(
-        val webViewRef: WeakReference<WebView>,
-        val profileIdProvider: () -> String,
-        val eventEmitter: (Map<String, Any?>) -> Unit,
-    )
-
-    private inner class RogueExtensionJsInterface(
-        private val attachmentKey: Int,
-    ) {
-        @JavascriptInterface
-        fun postApiCall(
-            requestId: String,
-            extensionId: String,
-            namespace: String,
-            method: String,
-            argsJson: String?,
-        ) {
-            val attachment = attachments[attachmentKey] ?: return
-            mainHandler.post {
-                // The caller names the extension itself, so report the page it
-                // really came from; Dart rejects calls that page may not make.
-                // WebView.getUrl() must be read on the UI thread.
-                val pageUrl = try {
-                    attachment.webViewRef.get()?.url
-                } catch (_: Exception) {
-                    null
-                }
-                attachment.eventEmitter(
-                    mapOf(
-                        "type" to "onExtensionApiCall",
-                        "requestId" to requestId,
-                        "extensionId" to extensionId,
-                        "namespace" to namespace,
-                        "method" to method,
-                        "argsJson" to (argsJson ?: "{}"),
-                        "pageUrl" to pageUrl,
-                    ),
-                )
-            }
-        }
-
-        @JavascriptInterface
-        fun requestCwsInstall(
-            extensionId: String,
-            crxUrl: String?,
-            pageUrl: String?,
-        ) {
-            val attachment = attachments[attachmentKey] ?: return
-            mainHandler.post {
-                attachment.eventEmitter(
-                    mapOf(
-                        "type" to "onCwsInstallRequested",
-                        "extensionId" to extensionId,
-                        "crxUrl" to crxUrl,
-                        "pageUrl" to pageUrl,
-                    ),
-                )
-            }
-        }
-    }
-
-    fun attachToWebView(
-        webView: WebView,
-        profileIdProvider: () -> String,
-        eventEmitter: (Map<String, Any?>) -> Unit,
-    ) {
-        val key = System.identityHashCode(webView)
-        attachments[key] = WebViewAttachment(
-            webViewRef = WeakReference(webView),
-            profileIdProvider = profileIdProvider,
-            eventEmitter = eventEmitter,
-        )
-        webView.addJavascriptInterface(RogueExtensionJsInterface(key), JS_INTERFACE_NAME)
-    }
-
-    fun detachFromWebView(webView: WebView) {
-        val key = System.identityHashCode(webView)
-        attachments.remove(key)
-        webView.removeJavascriptInterface(JS_INTERFACE_NAME)
-    }
 
     fun replaceProfileExtensions(profileId: String, extensions: List<ProfileExtensionConfig>) {
         extensionsByProfile[profileId] = extensions.toList()
@@ -158,31 +79,10 @@ class ExtensionScriptBridge : PageLifecycleHook {
         invalidateCacheForExtension(cleanId)
     }
 
-    fun dispatchExtensionResponse(
-        webView: WebView,
-        requestId: String,
-        result: Any?,
-        error: String?,
-    ) {
-        val resultJson = serializeForJs(result)
-        val errorJson = if (error == null) "null" else JSONObject.quote(error)
-        val js = "window.__rogueResolveExtensionCall && window.__rogueResolveExtensionCall(${JSONObject.quote(requestId)}, $resultJson, $errorJson);"
-        evaluateOnMain(webView, js)
-    }
-
-    fun dispatchRuntimeMessage(
-        webView: WebView,
-        extensionId: String,
-        message: Any?,
-        senderJson: String? = null,
-    ) {
-        val msgJson = serializeForJs(message)
-        val sender = senderJson ?: "{}"
-        val js = "window.__rogueDispatchRuntimeMessage && window.__rogueDispatchRuntimeMessage(${JSONObject.quote(extensionId)}, $msgJson, $sender);"
-        evaluateOnMain(webView, js)
-    }
-
     override fun onPageStarted(webView: WebView, url: String, profileId: String) {
+        // A new document: the previous one's content-script tokens are void.
+        callers.newDocument(webView)
+
         val uri = try {
             Uri.parse(url)
         } catch (_: Exception) {
@@ -190,21 +90,8 @@ class ExtensionScriptBridge : PageLifecycleHook {
         }
         val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return
 
-        if (scheme == "chrome-extension") {
-            val extId = uri.host?.lowercase(Locale.ROOT) ?: return
-            val manifestJson = manifestsByExtension[extId] ?: return
-            val shim = ChromeShimSupport.buildExtensionShimJs(
-                extensionId = extId,
-                manifestJson = manifestJson,
-                factoryOverride = customChromeApiFactoryJs,
-            )
-            evaluateOnMain(
-                webView,
-                "if (!window.__rogueChromeShimReady) { $shim }",
-            )
-            return
-        }
-
+        // Extension pages get their chrome shim (with their token) from the
+        // asset server, inside the HTML itself.
         if (scheme != "http" && scheme != "https") {
             return
         }
@@ -280,8 +167,9 @@ class ExtensionScriptBridge : PageLifecycleHook {
         includeJs: Boolean = true,
         idleCallback: Boolean,
     ) {
-        val factoryJs = customChromeApiFactoryJs ?: ChromeShimSupport.buildChromeApiFactoryJs()
-        var factoryInjected = false
+        // Without the document-start bootstrap the page could intercept the
+        // token, so content-script JS is not run at all.
+        val canRunJs = includeJs && callers.isIsolationReady(webView)
 
         for (ext in extensions) {
             for (script in ext.contentScripts) {
@@ -308,19 +196,16 @@ class ExtensionScriptBridge : PageLifecycleHook {
                     }
                 }
 
-                if (includeJs && script.jsFiles.isNotEmpty()) {
-                    if (!factoryInjected) {
-                        evaluateOnMain(webView, factoryJs)
-                        factoryInjected = true
-                    }
+                if (canRunJs && script.jsFiles.isNotEmpty()) {
+                    val token = callers.contentScriptToken(webView, ext.id, url)
                     for (jsFile in script.jsFiles) {
                         val jsBody = readExtensionFile(ext.id, ext.installPath, jsFile) ?: continue
-                        val wrapped = ChromeShimSupport.buildContentScriptWrapperJs(
-                            extensionId = ext.id,
+                        val wrapped = ContentScriptBootstrap.buildContentScriptJs(
+                            token = token,
+                            extensionId = ext.id.lowercase(Locale.ROOT),
                             manifestJson = ext.manifestJson,
                             scriptBody = jsBody,
                             idleCallback = idleCallback,
-                            factoryOverride = factoryJs,
                         )
                         evaluateOnMain(webView, wrapped)
                     }
@@ -383,8 +268,6 @@ class ExtensionScriptBridge : PageLifecycleHook {
     }
 
     companion object {
-        const val JS_INTERFACE_NAME = "RogueExtensionBridge"
-
         /**
          * Resolves [relativePath] to an existing regular file under
          * [installPath], or null if it escapes the install directory (`..`,
@@ -579,30 +462,23 @@ internal object ChromeShimSupport {
     return 'rogue_ext_' + extId + '_' + Date.now() + '_' + requestSeq;
   }
 
-  function postToNativeBridge(requestId, extId, namespace, method, argsJson) {
-    if (window.RogueExtensionBridge && typeof window.RogueExtensionBridge.postApiCall === 'function') {
-      window.RogueExtensionBridge.postApiCall(requestId, extId, namespace, method, argsJson);
-      return true;
-    }
-    if (window.__rogueNative && typeof window.__rogueNative.postExtensionMessage === 'function') {
-      window.__rogueNative.postExtensionMessage(requestId, extId, namespace, method, argsJson);
-      return true;
-    }
-    return false;
-  }
-
-  window.__rogueCallExtensionApi = function (extId, namespace, method, args) {
+  // Extension pages call native with the token embedded in their HTML; the
+  // extension ID and page URL Dart sees come from that token, not from here.
+  window.__rogueCallExtensionApi = function (token, extId, namespace, method, args) {
     return new Promise(function (resolve, reject) {
-      var hasBridge = (window.RogueExtensionBridge && typeof window.RogueExtensionBridge.postApiCall === 'function') ||
-        (window.__rogueNative && typeof window.__rogueNative.postExtensionMessage === 'function');
-      if (!hasBridge) {
-        reject(new Error('RogueExtensionBridge is not available'));
+      var bridge = window.__rogueNative;
+      if (!bridge || typeof bridge.postExtensionCall !== 'function') {
+        reject(new Error('Extension messaging is not available'));
+        return;
+      }
+      if (typeof token !== 'string' || token.length === 0) {
+        reject(new Error('This page may not use extension APIs'));
         return;
       }
       var requestId = nextRequestId(extId);
       pendingCalls[requestId] = { resolve: resolve, reject: reject };
       try {
-        postToNativeBridge(requestId, String(extId), String(namespace), String(method), JSON.stringify(args || {}));
+        bridge.postExtensionCall(token, requestId, String(namespace), String(method), JSON.stringify(args || {}));
       } catch (err) {
         delete pendingCalls[requestId];
         reject(err instanceof Error ? err : new Error(String(err)));
@@ -675,8 +551,11 @@ internal object ChromeShimSupport {
     return promise;
   }
 
-  window.__rogueCreateChromeApi = function (extId, manifestObj) {
+  window.__rogueCreateChromeApi = function (extId, manifestObj, token) {
     var cleanExtId = String(extId);
+    function callApi(namespace, method, args) {
+      return window.__rogueCallExtensionApi(token, cleanExtId, namespace, method, args);
+    }
     var manifestCopy = manifestObj || { manifest_version: 3, name: cleanExtId, version: '1.0.0' };
     var runtimeApi = {
       id: cleanExtId,
@@ -701,7 +580,7 @@ internal object ChromeShimSupport {
           if (argList.length >= 2 && typeof argList[1] === 'object' && argList[1] !== null) options = argList[1];
         }
         return invokeWithCallbackOrPromise(function () {
-          return window.__rogueCallExtensionApi(cleanExtId, 'runtime', 'sendMessage', {
+          return callApi('runtime', 'sendMessage', {
             targetExtensionId: targetExtensionId,
             message: message === undefined ? null : message,
             options: options
@@ -718,7 +597,7 @@ internal object ChromeShimSupport {
           var cb = callback;
           if (typeof keys === 'function') { cb = keys; actualKeys = null; }
           return invokeWithCallbackOrPromise(function () {
-            return window.__rogueCallExtensionApi(cleanExtId, 'storage', 'get', {
+            return callApi('storage', 'get', {
               area: areaName,
               keys: actualKeys === undefined ? null : actualKeys
             });
@@ -727,7 +606,7 @@ internal object ChromeShimSupport {
         set: function (items, callback) {
           var payload = items || {};
           return invokeWithCallbackOrPromise(function () {
-            return window.__rogueCallExtensionApi(cleanExtId, 'storage', 'set', {
+            return callApi('storage', 'set', {
               area: areaName,
               items: payload
             }).then(function (res) {
@@ -741,7 +620,7 @@ internal object ChromeShimSupport {
         },
         remove: function (keys, callback) {
           return invokeWithCallbackOrPromise(function () {
-            return window.__rogueCallExtensionApi(cleanExtId, 'storage', 'remove', {
+            return callApi('storage', 'remove', {
               area: areaName,
               keys: keys
             });
@@ -749,7 +628,7 @@ internal object ChromeShimSupport {
         },
         clear: function (callback) {
           return invokeWithCallbackOrPromise(function () {
-            return window.__rogueCallExtensionApi(cleanExtId, 'storage', 'clear', {
+            return callApi('storage', 'clear', {
               area: areaName
             });
           }, callback, runtimeApi);
@@ -763,12 +642,12 @@ internal object ChromeShimSupport {
         var cb = callback;
         if (typeof queryInfo === 'function') { cb = queryInfo; qi = {}; }
         return invokeWithCallbackOrPromise(function () {
-          return window.__rogueCallExtensionApi(cleanExtId, 'tabs', 'query', { queryInfo: qi || {} });
+          return callApi('tabs', 'query', { queryInfo: qi || {} });
         }, cb, runtimeApi);
       },
       create: function (createProperties, callback) {
         return invokeWithCallbackOrPromise(function () {
-          return window.__rogueCallExtensionApi(cleanExtId, 'tabs', 'create', { createProperties: createProperties || {} });
+          return callApi('tabs', 'create', { createProperties: createProperties || {} });
         }, callback, runtimeApi);
       },
       update: function () {
@@ -784,7 +663,7 @@ internal object ChromeShimSupport {
           updateProperties = argList[0] || {};
         }
         return invokeWithCallbackOrPromise(function () {
-          return window.__rogueCallExtensionApi(cleanExtId, 'tabs', 'update', {
+          return callApi('tabs', 'update', {
             tabId: tabId,
             updateProperties: updateProperties
           });
@@ -792,7 +671,7 @@ internal object ChromeShimSupport {
       },
       getCurrent: function (callback) {
         return invokeWithCallbackOrPromise(function () {
-          return window.__rogueCallExtensionApi(cleanExtId, 'tabs', 'getCurrent', {});
+          return callApi('tabs', 'getCurrent', {});
         }, callback, runtimeApi);
       },
       sendMessage: function () {
@@ -803,7 +682,7 @@ internal object ChromeShimSupport {
         var message = argList.length >= 2 ? argList[1] : null;
         var options = (argList.length >= 3 && typeof argList[2] === 'object' && argList[2] !== null) ? argList[2] : {};
         return invokeWithCallbackOrPromise(function () {
-          return window.__rogueCallExtensionApi(cleanExtId, 'tabs', 'sendMessage', {
+          return callApi('tabs', 'sendMessage', {
             tabId: tabId,
             message: message === undefined ? null : message,
             options: options
@@ -826,63 +705,28 @@ internal object ChromeShimSupport {
 })();
 """.trimIndent()
 
+    /**
+     * The `chrome` shim put into an extension page's HTML. [token] comes from
+     * [ExtensionCallerRegistry.issuePageToken]; without one the page's API
+     * calls are refused.
+     */
     fun buildExtensionShimJs(
         extensionId: String,
         manifestJson: String,
-        factoryOverride: String? = null,
+        token: String?,
     ): String {
-        val factory = factoryOverride ?: buildChromeApiFactoryJs()
+        val factory = buildChromeApiFactoryJs()
         val idQuoted = JSONObject.quote(extensionId).replace("</", "<\\/")
         val manifestLiteral = manifestJson.trim().ifEmpty { "{}" }.replace("</", "<\\/")
+        val tokenLiteral = token?.let { JSONObject.quote(it) } ?: "null"
         return """
 $factory
 (function () {
-  var api = window.__rogueCreateChromeApi($idQuoted, $manifestLiteral);
+  var api = window.__rogueCreateChromeApi($idQuoted, $manifestLiteral, $tokenLiteral);
   window.chrome = api;
   window.__rogueChromeShimReady = true;
 })();
 """.trimIndent()
-    }
-
-    fun buildContentScriptWrapperJs(
-        extensionId: String,
-        manifestJson: String,
-        scriptBody: String,
-        idleCallback: Boolean,
-        factoryOverride: String? = null,
-    ): String {
-        val factory = factoryOverride ?: buildChromeApiFactoryJs()
-        val idQuoted = JSONObject.quote(extensionId).replace("</", "<\\/")
-        val manifestLiteral = manifestJson.trim().ifEmpty { "{}" }.replace("</", "<\\/")
-        val inner = """
-(function () {
-  var chromeApi = window.__rogueCreateChromeApi($idQuoted, $manifestLiteral);
-  // Like Chrome, content scripts get no chrome.tabs.
-  delete chromeApi.tabs;
-  if (!window.chrome) { window.chrome = chromeApi; }
-  (function (chrome) {
-    try {
-$scriptBody
-    } catch (err) {
-      if (typeof console !== 'undefined' && console.error) console.error('[RogueExt ' + $idQuoted + '] error:', err);
-    }
-  })(chromeApi);
-})();
-""".trimIndent()
-
-        return if (idleCallback) {
-            """
-$factory
-(window.requestIdleCallback || function (cb) { setTimeout(cb, 0); })(function () {
-$inner
-});
-""".trimIndent()
-        } else {
-            """
-$factory
-$inner
-""".trimIndent()
-        }
     }
 
     fun buildCwsInterceptorJs(): String = """
@@ -928,11 +772,7 @@ $inner
     if (!btn) return;
     var extId = extractExtensionId(btn);
     if (!extId) return;
-    if (window.RogueExtensionBridge && typeof window.RogueExtensionBridge.requestCwsInstall === 'function') {
-      event.preventDefault();
-      event.stopPropagation();
-      window.RogueExtensionBridge.requestCwsInstall(extId, buildCrxDownloadUrl(extId), window.location.href);
-    } else if (window.__rogueNative && typeof window.__rogueNative.requestCwsInstall === 'function') {
+    if (window.__rogueNative && typeof window.__rogueNative.requestCwsInstall === 'function') {
       event.preventDefault();
       event.stopPropagation();
       window.__rogueNative.requestCwsInstall(extId, buildCrxDownloadUrl(extId), window.location.href);

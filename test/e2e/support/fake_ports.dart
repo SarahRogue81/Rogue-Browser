@@ -422,6 +422,27 @@ class FakeWebViewController implements WebViewControllerPort {
     return enterPipResponse;
   }
 
+  /// Answers dispatchExtensionMessage calls; null by default.
+  Future<String?> Function(String extensionId, String messageJson)?
+      onDispatchExtensionMessage;
+
+  @override
+  Future<String?> dispatchExtensionMessage(
+    String extensionId,
+    String messageJson,
+  ) async {
+    calls.add(
+      RecordedPortCall('dispatchExtensionMessage', <String, dynamic>{
+        'extensionId': extensionId,
+        'messageJson': messageJson,
+      }),
+    );
+    if (onDispatchExtensionMessage != null) {
+      return onDispatchExtensionMessage!(extensionId, messageJson);
+    }
+    return null;
+  }
+
   @override
   Future<void> respondExtensionMessage(
     String requestId, {

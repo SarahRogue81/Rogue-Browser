@@ -20,7 +20,11 @@ import android.webkit.JavascriptInterface
 import android.webkit.URLUtil
 import android.webkit.WebSettings
 import android.webkit.WebView
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import io.github.sarahrogue81.rogue_browser.contracts.PageLifecycleHook
+import io.github.sarahrogue81.rogue_browser.extensions.ContentScriptBootstrap
+import io.github.sarahrogue81.rogue_browser.extensions.ExtensionCallerRegistry
 import io.github.sarahrogue81.rogue_browser.contracts.WebRequestHook
 import io.github.sarahrogue81.rogue_browser.media.MediaSessionCoordinator
 import io.flutter.plugin.common.BinaryMessenger
@@ -177,6 +181,7 @@ class RogueWebViewController(
         }
 
         webView.addJavascriptInterface(NativeJsBridge(), "__rogueNative")
+        installContentScriptIsolation()
 
         if (initialUrl.isNotBlank() && initialUrl != "about:blank") {
             webRequestHookProvider()?.onAppNavigation(webView, initialUrl)
@@ -235,6 +240,11 @@ class RogueWebViewController(
                     webView.goForward()
                 }
                 result.success(null)
+            }
+            "dispatchExtensionMessage" -> {
+                val extensionId = call.argument<String>("extensionId") ?: ""
+                val messageJson = call.argument<String>("messageJson") ?: "null"
+                dispatchExtensionMessage(extensionId, messageJson) { result.success(it) }
             }
             "evaluateJavascript" -> {
                 val script = call.argument<String>("script") ?: ""
@@ -334,11 +344,7 @@ class RogueWebViewController(
                 val requestId = call.argument<String>("requestId") ?: ""
                 val responseValue = call.argument<Any?>("result")
                 val error = call.argument<String>("error")
-                val resultLiteral = serializeForJs(responseValue)
-                val errorLiteral = if (error != null) JSONObject.quote(error) else "null"
-                val script =
-                    "window.__rogueResolveExtensionCall && window.__rogueResolveExtensionCall(${JSONObject.quote(requestId)}, $resultLiteral, $errorLiteral);"
-                webView.evaluateJavascript(script, null)
+                respondExtensionCall(requestId, responseValue, error)
                 result.success(null)
             }
             "dispose" -> {
@@ -380,6 +386,12 @@ class RogueWebViewController(
         mediaSessionCoordinator.dispose()
         webView.stopLoading()
         webView.removeJavascriptInterface("__rogueNative")
+        if (contentScriptIsolation) {
+            try {
+                WebViewCompat.removeWebMessageListener(webView, ContentScriptBootstrap.CHANNEL_NAME)
+            } catch (_: Exception) {
+            }
+        }
         webView.destroy()
         onDisposed()
     }
@@ -498,52 +510,199 @@ class RogueWebViewController(
         }
     }
 
+    private val callers = ExtensionCallerRegistry.shared
+    private var contentScriptIsolation = false
+
+    /**
+     * Content scripts share the page's JavaScript world; this is what keeps
+     * their `chrome` API away from the page (see [ContentScriptBootstrap]).
+     * The bootstrap must run before any page script, so it is a
+     * document-start script, and content scripts reach native through a
+     * WebMessageListener, which reports the real origin and frame of each
+     * message. Without both features no content-script JS is run.
+     */
+    private fun installContentScriptIsolation() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) ||
+            !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+        ) {
+            return
+        }
+        try {
+            WebViewCompat.addWebMessageListener(
+                webView,
+                ContentScriptBootstrap.CHANNEL_NAME,
+                setOf("*"),
+            ) { _, message, sourceOrigin, isMainFrame, _ ->
+                onContentScriptMessage(message.data, sourceOrigin.toString(), isMainFrame)
+            }
+            WebViewCompat.addDocumentStartJavaScript(webView, ContentScriptBootstrap.JS, setOf("*"))
+            contentScriptIsolation = true
+            callers.markIsolationReady(webView)
+        } catch (_: Exception) {
+            // Leave content scripts off rather than run them unprotected.
+        }
+    }
+
+    /** A content script's API call, posted by the bootstrap (UI thread). */
+    private fun onContentScriptMessage(data: String?, sourceOrigin: String, isMainFrame: Boolean) {
+        if (disposed || data == null) return
+        val msg = try {
+            JSONObject(data)
+        } catch (_: Exception) {
+            return
+        }
+        val caller = callers.resolve(
+            webView,
+            msg.optString("t"),
+            ExtensionCallerRegistry.Kind.CONTENT_SCRIPT,
+        ) ?: return
+        // Content scripts only run in the top frame of the page they were
+        // injected into; a token used anywhere else was stolen.
+        if (!isMainFrame || !ExtensionCallerRegistry.isSameOrigin(caller.pageUrl, sourceOrigin)) return
+        emitExtensionApiCall(
+            caller = caller,
+            jsRequestId = msg.optString("id"),
+            namespace = msg.optString("ns"),
+            method = msg.optString("m"),
+            argsJson = msg.optString("a", "{}"),
+        )
+    }
+
+    private fun emitExtensionApiCall(
+        caller: ExtensionCallerRegistry.Caller,
+        jsRequestId: String,
+        namespace: String,
+        method: String,
+        argsJson: String,
+    ) {
+        val requestId = callers.recordCall(webView, caller, jsRequestId)
+        eventSink?.success(
+            mapOf(
+                "type" to "onExtensionApiCall",
+                "requestId" to requestId,
+                "extensionId" to caller.extensionId,
+                "namespace" to namespace,
+                "method" to method,
+                "argsJson" to argsJson,
+                "pageUrl" to caller.pageUrl,
+            ),
+        )
+    }
+
+    /** Dart's answer to a call, delivered only to the caller that made it. */
+    private fun respondExtensionCall(requestId: String, value: Any?, error: String?) {
+        val call = callers.takeCall(webView, requestId) ?: return
+        val script = when (call.caller.kind) {
+            ExtensionCallerRegistry.Kind.CONTENT_SCRIPT -> ContentScriptBootstrap.buildDeliverJs(
+                token = call.caller.token,
+                jsRequestId = call.jsRequestId,
+                resultJson = if (error == null) serializeForJs(value) else null,
+                error = error,
+            )
+            ExtensionCallerRegistry.Kind.EXTENSION_PAGE -> {
+                val resultLiteral = serializeForJs(value)
+                val errorLiteral = if (error != null) JSONObject.quote(error) else "null"
+                "window.__rogueResolveExtensionCall && window.__rogueResolveExtensionCall(" +
+                    "${JSONObject.quote(call.jsRequestId)}, $resultLiteral, $errorLiteral);"
+            }
+        }
+        webView.evaluateJavascript(script, null)
+    }
+
+    /**
+     * Delivers a runtime message to [extensionId] in this WebView: to its own
+     * page if one is showing, else to its content scripts. Never to a page
+     * global the web page could define. Answers the JSON of the synchronous
+     * response, or null.
+     */
+    private fun dispatchExtensionMessage(extensionId: String, messageJson: String, done: (String?) -> Unit) {
+        val extId = extensionId.lowercase(java.util.Locale.ROOT)
+        val sender = JSONObject().put("id", extId).toString()
+        val current = try {
+            webView.url
+        } catch (_: Exception) {
+            null
+        }
+        if (current != null && current.lowercase(java.util.Locale.ROOT).startsWith("chrome-extension://$extId/")) {
+            val script = "window.__rogueDispatchRuntimeMessage && " +
+                "window.__rogueDispatchRuntimeMessage(${JSONObject.quote(extId)}, $messageJson, $sender)"
+            webView.evaluateJavascript(script) { raw -> done(raw) }
+            return
+        }
+        val caller = callers.contentScriptCaller(webView, extId)
+        if (caller == null || !contentScriptIsolation) {
+            done(null)
+            return
+        }
+        webView.evaluateJavascript(ContentScriptBootstrap.buildDispatchJs(caller.token, messageJson, sender)) { raw ->
+            // The bootstrap returns the response as a JSON string, which
+            // evaluateJavascript quotes once more.
+            val inner = try {
+                JSONTokener(raw ?: "null").nextValue() as? String
+            } catch (_: Exception) {
+                null
+            }
+            done(inner)
+        }
+    }
+
     private inner class NativeJsBridge {
+        /**
+         * An extension page's API call. [token] comes from the page's HTML
+         * (see ExtensionAssetServer); the extension and page reported to Dart
+         * are the token's, whatever the page claims. Content-script tokens
+         * are not accepted here: they belong to the WebMessageListener path,
+         * which checks frame and origin.
+         */
         @JavascriptInterface
-        fun postExtensionMessage(
+        fun postExtensionCall(
+            token: String?,
             requestId: String?,
-            extensionId: String?,
             namespace: String?,
             method: String?,
             argsJson: String?,
         ) {
-            // Read the calling page's URL on the UI thread (WebView.getUrl()
-            // requires it) so Dart can check the page may act as extensionId.
             mainHandler.post {
                 if (disposed) return@post
-                val pageUrl = try {
-                    webView.url
-                } catch (_: Exception) {
-                    null
-                }
-                eventSink?.success(
-                    mapOf(
-                        "type" to "onExtensionApiCall",
-                        "requestId" to (requestId ?: ""),
-                        "extensionId" to (extensionId ?: ""),
-                        "namespace" to (namespace ?: ""),
-                        "method" to (method ?: ""),
-                        "argsJson" to (argsJson ?: "{}"),
-                        "pageUrl" to pageUrl,
-                    ),
+                val caller = callers.resolve(
+                    webView,
+                    token,
+                    ExtensionCallerRegistry.Kind.EXTENSION_PAGE,
+                ) ?: return@post
+                emitExtensionApiCall(
+                    caller = caller,
+                    jsRequestId = requestId ?: "",
+                    namespace = namespace ?: "",
+                    method = method ?: "",
+                    argsJson = argsJson ?: "{}",
                 )
             }
         }
 
+        /** "Add to Chrome" on a Chrome Web Store page. Ignored on any other page. */
         @JavascriptInterface
         fun requestCwsInstall(
             extensionId: String?,
             crxUrl: String?,
-            pageUrl: String?,
+            @Suppress("UNUSED_PARAMETER") pageUrl: String?,
         ) {
-            emitEvent(
-                mapOf(
-                    "type" to "onCwsInstallRequested",
-                    "extensionId" to (extensionId ?: ""),
-                    "crxUrl" to crxUrl,
-                    "pageUrl" to pageUrl,
-                ),
-            )
+            mainHandler.post {
+                if (disposed) return@post
+                val realUrl = try {
+                    webView.url
+                } catch (_: Exception) {
+                    null
+                } ?: return@post
+                if (!RogueWebViewClient.isCwsWebPage(realUrl)) return@post
+                eventSink?.success(
+                    mapOf(
+                        "type" to "onCwsInstallRequested",
+                        "extensionId" to (extensionId ?: ""),
+                        "crxUrl" to crxUrl,
+                        "pageUrl" to realUrl,
+                    ),
+                )
+            }
         }
 
         @JavascriptInterface

@@ -580,7 +580,6 @@ class ExtensionService implements ExtensionServicePort {
     await _invokeChannel('syncProfileExtensions', <String, dynamic>{
       'profileId': profileId,
       'extensions': serializedExtensions,
-      'chromeApiFactoryJs': ChromeApiJs.buildChromeApiFactoryJs(),
       'cwsInterceptorJs': ChromeApiJs.buildCwsInterceptorJs(),
     });
   }

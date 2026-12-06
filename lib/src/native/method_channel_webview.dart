@@ -234,6 +234,21 @@ class MethodChannelWebViewController implements WebViewControllerPort {
   }
 
   @override
+  Future<String?> dispatchExtensionMessage(
+    String extensionId,
+    String messageJson,
+  ) {
+    _ensureNotDisposed();
+    return _methodChannel.invokeMethod<String>(
+      'dispatchExtensionMessage',
+      <String, dynamic>{
+        'extensionId': extensionId,
+        'messageJson': messageJson,
+      },
+    );
+  }
+
+  @override
   Future<void> dispose() async {
     if (_disposed) {
       return;

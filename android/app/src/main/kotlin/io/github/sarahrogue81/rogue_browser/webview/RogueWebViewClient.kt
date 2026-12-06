@@ -142,7 +142,7 @@ class RogueWebViewClient(
             return null
         }
 
-        private fun isCwsWebPage(url: String): Boolean {
+        internal fun isCwsWebPage(url: String): Boolean {
             val uri = try {
                 Uri.parse(url)
             } catch (_: Exception) {

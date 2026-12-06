@@ -71,30 +71,13 @@ class ExtensionScriptBridgeFilesTest {
 
     @Test
     fun shimEscapesScriptCloseInManifestAndId() {
-        val js = ChromeShimSupport.buildContentScriptWrapperJs(
+        val js = ChromeShimSupport.buildExtensionShimJs(
             extensionId = "id</script><script>alert(1)//",
             manifestJson = """{"name":"</script><script>alert(2)</script>"}""",
-            scriptBody = "void 0;",
-            idleCallback = false,
-            factoryOverride = "",
+            token = null,
         )
         assertFalse(js.contains("</script"))
         assertTrue(js.contains("<\\/script"))
-    }
-
-    @Test
-    fun contentScriptWrapperRemovesTabsBeforeScriptRuns() {
-        // Like Chrome, content scripts get no chrome.tabs.
-        val js = ChromeShimSupport.buildContentScriptWrapperJs(
-            extensionId = "abcdefghijklmnopabcdefghijklmnop",
-            manifestJson = "{}",
-            scriptBody = "USER_SCRIPT_BODY();",
-            idleCallback = true,
-            factoryOverride = "",
-        )
-        val deleteAt = js.indexOf("delete chromeApi.tabs;")
-        assertTrue(deleteAt >= 0)
-        assertTrue(deleteAt < js.indexOf("USER_SCRIPT_BODY();"))
     }
 
     @Test

@@ -71,6 +71,13 @@ class _StubWebViewController implements WebViewControllerPort {
   Future<bool> enterPip() async => false;
 
   @override
+  Future<String?> dispatchExtensionMessage(
+    String extensionId,
+    String messageJson,
+  ) async =>
+      null;
+
+  @override
   Future<void> respondExtensionMessage(
     String requestId, {
     dynamic result,

@@ -28,6 +28,13 @@ class _FakeWebViewController implements WebViewControllerPort {
   int get viewId => 7;
 
   @override
+  Future<String?> dispatchExtensionMessage(
+    String extensionId,
+    String messageJson,
+  ) async =>
+      null;
+
+  @override
   Future<void> respondExtensionMessage(
     String requestId, {
     dynamic result,

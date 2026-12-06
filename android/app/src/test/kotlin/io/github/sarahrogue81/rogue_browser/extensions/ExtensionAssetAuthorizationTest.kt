@@ -106,6 +106,22 @@ class ExtensionAssetAuthorizationTest {
     }
 
     @Test
+    fun onlyDocumentLoadsGetAnApiToken() {
+        // Top-level pages and frames, which other origins cannot read.
+        assertTrue(ExtensionAssetServer.isDocumentLoad(true, null, "https://evil.test/", ext))
+        assertTrue(ExtensionAssetServer.isDocumentLoad(false, "iframe", "https://site.test/", ext))
+        assertTrue(ExtensionAssetServer.isDocumentLoad(false, "Document", null, ext))
+        // fetch()/XHR of a web-accessible HTML file: the page would read the token.
+        assertFalse(ExtensionAssetServer.isDocumentLoad(false, "empty", "https://evil.test/", ext))
+        assertFalse(ExtensionAssetServer.isDocumentLoad(false, "script", "$base/popup.html", ext))
+        // No Sec-Fetch-Dest: only the extension's own pages.
+        assertFalse(ExtensionAssetServer.isDocumentLoad(false, null, "https://evil.test/", ext))
+        assertFalse(ExtensionAssetServer.isDocumentLoad(false, null, null, ext))
+        assertFalse(ExtensionAssetServer.isDocumentLoad(false, null, "chrome-extension://$other/x.html", ext))
+        assertTrue(ExtensionAssetServer.isDocumentLoad(false, null, "CHROME-EXTENSION://${ext.uppercase()}/popup.html", ext))
+    }
+
+    @Test
     fun navigationKeyNormalizes() {
         assertEquals("$base/", ExtensionNavigationGuard.navigationKey("CHROME-EXTENSION://${ext.uppercase()}"))
         assertEquals("$base/a?b=1", ExtensionNavigationGuard.navigationKey("$base/a?b=1#frag"))

@@ -53,6 +53,17 @@ class _TestWebViewController implements WebViewControllerPort {
   }
 
   @override
+  Future<String?> dispatchExtensionMessage(
+    String extensionId,
+    String messageJson,
+  ) async {
+    evaluatedScripts.add(
+      'dispatchExtensionMessage(${jsonEncode(extensionId)}, $messageJson)',
+    );
+    return nextEvalResult;
+  }
+
+  @override
   Future<void> respondExtensionMessage(
     String requestId, {
     dynamic result,
@@ -551,7 +562,7 @@ void main() {
         contains('not available in content scripts'),
       );
 
-      // 2. chrome.tabs.sendMessage -> invokes window.__rogueDispatchRuntimeMessage
+      // 2. chrome.tabs.sendMessage -> controller.dispatchExtensionMessage
       controller.emit(
         ExtensionApiCallEvent(
           requestId: 'req_send',
@@ -571,7 +582,7 @@ void main() {
       expect(controller.evaluatedScripts, hasLength(1));
       expect(
         controller.evaluatedScripts.single,
-        contains('window.__rogueDispatchRuntimeMessage('),
+        startsWith('dispatchExtensionMessage('),
       );
       expect(
         controller.extensionResponses.last.result,
