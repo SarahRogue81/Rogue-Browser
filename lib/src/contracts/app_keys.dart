@@ -75,6 +75,10 @@ abstract final class AppKeys {
   static const Key menuBookmarks = Key('rb_menu_bookmarks');
   static const Key menuBookmarksBarToggle = Key('rb_menu_bookmarks_bar_toggle');
   static const Key menuExtensions = Key('rb_menu_extensions');
+  static const Key menuManageExtensions = Key('rb_menu_manage_extensions');
+  static const Key menuVisitWebStore = Key('rb_menu_visit_web_store');
+  static const Key extensionInstalledBubble = Key('rb_extension_installed_bubble');
+  static Key extensionContextMenu(String extId) => Key('rb_ext_context_menu_$extId');
   static const Key menuFind = Key('rb_menu_find');
   static const Key menuPrint = Key('rb_menu_print');
   static const Key menuSettings = Key('rb_menu_settings');

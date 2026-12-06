@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../contracts/app_keys.dart';
 import '../../contracts/models.dart';
+import '../extension_icon.dart';
 import 'omnibox.dart';
 import 'profile_popover.dart';
 
@@ -27,6 +28,7 @@ class BrowserToolbar extends StatelessWidget {
     required this.onManageExtensions,
     required this.onOpenExtensionPopup,
     required this.onOpenExtensionsMenu,
+    this.onExtensionContextMenu,
     required this.onOpenDownloadsBubble,
     required this.onOpenProfilePopover,
     required this.buildBrowserMenu,
@@ -49,6 +51,11 @@ class BrowserToolbar extends StatelessWidget {
   final VoidCallback onManageExtensions;
   final ValueChanged<ExtensionRecord> onOpenExtensionPopup;
   final VoidCallback onOpenExtensionsMenu;
+
+  /// Right-click or long-press on a pinned extension's icon, at a global
+  /// position.
+  final void Function(ExtensionRecord extension, Offset position)?
+      onExtensionContextMenu;
   final VoidCallback onOpenDownloadsBubble;
   final VoidCallback onOpenProfilePopover;
   final Widget Function(bool compact) buildBrowserMenu;
@@ -215,16 +222,24 @@ class BrowserToolbar extends StatelessWidget {
     final style = _compactToolbarIconStyle(buttonSize);
     return pinnedExtensions
         .map(
-          (ext) => IconButton(
-            key: AppKeys.pinnedExtensionButton(ext.id),
-            tooltip: ext.name,
-            icon: Icon(Icons.extension, size: iconSize - 2),
-            style: style,
-            constraints: BoxConstraints.tightFor(
-              width: buttonSize,
-              height: buttonSize,
+          (ext) => GestureDetector(
+            onSecondaryTapDown: onExtensionContextMenu == null
+                ? null
+                : (d) => onExtensionContextMenu!(ext, d.globalPosition),
+            onLongPressStart: onExtensionContextMenu == null
+                ? null
+                : (d) => onExtensionContextMenu!(ext, d.globalPosition),
+            child: IconButton(
+              key: AppKeys.pinnedExtensionButton(ext.id),
+              tooltip: ext.name,
+              icon: ExtensionIcon(extension: ext, size: iconSize - 2),
+              style: style,
+              constraints: BoxConstraints.tightFor(
+                width: buttonSize,
+                height: buttonSize,
+              ),
+              onPressed: () => onOpenExtensionPopup(ext),
             ),
-            onPressed: () => onOpenExtensionPopup(ext),
           ),
         )
         .toList(growable: false);

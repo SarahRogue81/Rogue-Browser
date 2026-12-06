@@ -13,6 +13,7 @@ import 'package:rogue_browser/src/contracts/platform_port.dart';
 import 'package:rogue_browser/src/contracts/webview_port.dart';
 import 'package:rogue_browser/src/state/profile_repository.dart';
 import 'package:rogue_browser/src/state/tab_manager.dart';
+import 'package:rogue_browser/src/ui/browser/browser_menu.dart';
 import 'package:rogue_browser/src/ui/browser/browser_shell.dart';
 
 class _FakeWebViewController implements WebViewControllerPort {
@@ -561,6 +562,77 @@ void main() {
         find.byKey(AppKeys.sendToDevicesMenuItem),
       );
       expect(shareBtn.onPressed, isNull);
+    },
+  );
+
+  testWidgets(
+    'Extensions submenu: Manage extensions opens one tab and reuses it; Visit Chrome Web Store opens a tab',
+    (tester) async {
+      final store = InMemoryPersistenceStore();
+      final dlPort = _FakeDownloadPort();
+      final extService = _FakeExtensionService();
+      final repo = ProfileRepository(
+        persistenceStore: store,
+        downloadPort: dlPort,
+      );
+      await repo.initialize();
+      final tabManager = TabManager(initialProfileId: repo.activeProfileId);
+      addTearDown(repo.dispose);
+      addTearDown(tabManager.dispose);
+      addTearDown(dlPort.dispose);
+      addTearDown(extService.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: BrowserShell(
+            webViewFactory: _FakeWebViewFactory(),
+            downloadPort: dlPort,
+            platformPort: _FakePlatformPort(),
+            extensionService: extService,
+            persistenceStore: store,
+            profileRepository: repo,
+            tabManager: tabManager,
+            initialUrl: 'https://example.org/docs',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final pageTabId = tabManager.activeTabId!;
+      List<String> urls() => tabManager
+          .tabsFor(repo.activeProfileId)
+          .map((t) => t.url)
+          .toList();
+
+      Future<void> choose(Key item) async {
+        await tester.tap(find.byKey(AppKeys.browserMenuButton));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(AppKeys.menuExtensions));
+        await tester.pumpAndSettle();
+        expect(find.text('Manage extensions'), findsOneWidget);
+        expect(find.text('Visit Chrome Web Store'), findsOneWidget);
+        await tester.tap(find.byKey(item));
+        await tester.pumpAndSettle();
+      }
+
+      await choose(AppKeys.menuManageExtensions);
+      expect(urls(), <String>['https://example.org/docs', RbRoutes.extensions]);
+      expect(tabManager.activeTab!.url, RbRoutes.extensions);
+      // The page tab was not navigated away.
+      expect(
+        tabManager.tabsFor(repo.activeProfileId).first.id,
+        pageTabId,
+      );
+
+      tabManager.selectTab(pageTabId);
+      await tester.pumpAndSettle();
+      await choose(AppKeys.menuManageExtensions);
+      expect(urls(), hasLength(2));
+      expect(tabManager.activeTab!.url, RbRoutes.extensions);
+
+      await choose(AppKeys.menuVisitWebStore);
+      expect(urls(), hasLength(3));
+      expect(tabManager.activeTab!.url, BrowserMenu.webStoreUrl);
+      expect(tester.takeException(), isNull);
     },
   );
 

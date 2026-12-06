@@ -24,6 +24,7 @@ import '../cws_dialogs.dart';
 import 'bookmarks_bar.dart';
 import 'browser_menu.dart';
 import 'browser_toolbar.dart';
+import 'extension_ui.dart';
 import 'find_bar.dart';
 import 'keyboard_shortcuts.dart';
 import 'profile_popover.dart';
@@ -82,6 +83,8 @@ class _BrowserShellState extends State<BrowserShell> {
 
   StreamSubscription<DownloadItem>? _completedDownloadSub;
   StreamSubscription<List<ExtensionRecord>>? _extensionsSub;
+  StreamSubscription<ExtensionRecord>? _newInstallsSub;
+  final GlobalKey _toolbarAnchorKey = GlobalKey();
 
   final Map<String, WebViewControllerPort> _controllersByTabId =
       <String, WebViewControllerPort>{};
@@ -107,7 +110,8 @@ class _BrowserShellState extends State<BrowserShell> {
   @override
   void initState() {
     super.initState();
-    _webViewFactory = widget.webViewFactory ?? const MethodChannelWebViewFactory();
+    _webViewFactory =
+        widget.webViewFactory ?? const MethodChannelWebViewFactory();
     _platformPort = widget.platformPort ?? MethodChannelPlatformIntegration();
     _ownsDownloadPort = widget.downloadPort == null;
     _downloadPort = widget.downloadPort ?? MethodChannelDownloadPlatform();
@@ -239,6 +243,13 @@ class _BrowserShellState extends State<BrowserShell> {
     _extensionsSub = extService.extensionsStream.listen((_) {
       if (mounted && !_disposed) setState(() {});
     });
+    if (extService is ExtensionService) {
+      _newInstallsSub = extService.newInstalls.listen(_onExtensionInstalled);
+      extService.permissionPrompt = (ext, warnings) async {
+        if (!mounted || _disposed) return false;
+        return showExtensionPermissionsPrompt(context, ext, warnings);
+      };
+    }
 
     if (mounted) {
       setState(() => _initialized = true);
@@ -285,6 +296,9 @@ class _BrowserShellState extends State<BrowserShell> {
     _tabManager?.removeListener(_onTabManagerChanged);
     unawaited(_completedDownloadSub?.cancel().catchError((Object _) {}));
     unawaited(_extensionsSub?.cancel().catchError((Object _) {}));
+    unawaited(_newInstallsSub?.cancel().catchError((Object _) {}));
+    final ext = _extensionService;
+    if (ext is ExtensionService) ext.permissionPrompt = null;
 
     for (final sub in _eventSubsByTabId.values) {
       unawaited(sub.cancel().catchError((Object _) {}));
@@ -365,9 +379,7 @@ class _BrowserShellState extends State<BrowserShell> {
     _controllerInitialUrlByTabId.removeWhere(
       (id, _) => tabManager.tabById(id) == null,
     );
-    _findResultsByTabId.removeWhere(
-      (id, _) => tabManager.tabById(id) == null,
-    );
+    _findResultsByTabId.removeWhere((id, _) => tabManager.tabById(id) == null);
     _fullscreenTabIds.removeWhere((id) => tabManager.tabById(id) == null);
     _mediaStateByTabId.removeWhere((id, _) => tabManager.tabById(id) == null);
 
@@ -448,8 +460,11 @@ class _BrowserShellState extends State<BrowserShell> {
     }
 
     final previousController = _controllersByTabId[tabId];
-    if (previousController != null && !identical(previousController, controller)) {
-      unawaited(_eventSubsByTabId.remove(tabId)?.cancel().catchError((Object _) {}));
+    if (previousController != null &&
+        !identical(previousController, controller)) {
+      unawaited(
+        _eventSubsByTabId.remove(tabId)?.cancel().catchError((Object _) {}),
+      );
       unawaited(previousController.dispose().catchError((Object _) {}));
     }
 
@@ -538,7 +553,8 @@ class _BrowserShellState extends State<BrowserShell> {
     if (repo == null || _disposed) return;
 
     final fileName = _resolveDownloadFileName(event);
-    final mimeType = (event.mimeType != null && event.mimeType!.trim().isNotEmpty)
+    final mimeType =
+        (event.mimeType != null && event.mimeType!.trim().isNotEmpty)
         ? event.mimeType!.trim()
         : 'application/octet-stream';
     final settings = repo.activeSettings;
@@ -874,7 +890,8 @@ class _BrowserShellState extends State<BrowserShell> {
                             IconButton(
                               tooltip: 'Close',
                               icon: const Icon(Icons.close, size: 18),
-                              onPressed: () => Navigator.of(dialogContext).pop(),
+                              onPressed: () =>
+                                  Navigator.of(dialogContext).pop(),
                             ),
                           ],
                         ),
@@ -957,7 +974,7 @@ class _BrowserShellState extends State<BrowserShell> {
                           label: const Text('Manage extensions'),
                           onPressed: () {
                             Navigator.of(dialogContext).pop();
-                            _openInternalRoute(RbRoutes.extensions);
+                            _openSingletonTab(RbRoutes.extensions);
                           },
                         ),
                       ),
@@ -973,6 +990,45 @@ class _BrowserShellState extends State<BrowserShell> {
   }
 
   void _openExtensionPopup(ExtensionRecord ext) {
+    final service = _extensionService;
+    final active = _tabManager?.activeTab;
+    if (service is ExtensionService && active != null) {
+      // "When you click the extension": the click lets it run here.
+      unawaited(
+        service
+            .grantOnClick(
+              extensionId: ext.id,
+              profileId: _profileRepo!.activeProfileId,
+              url: active.url,
+            )
+            .then((granted) {
+              if (!granted || !mounted || _disposed) return;
+              ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                SnackBar(
+                  content: Text('Reload this page to use ${ext.name} on it'),
+                  action: SnackBarAction(
+                    label: 'Reload',
+                    onPressed: () =>
+                        unawaited(_controllersByTabId[active.id]?.reload()),
+                  ),
+                ),
+              );
+            })
+            .catchError((Object _) {}),
+      );
+    }
+    if (ext.popupPath == null && service is ExtensionService) {
+      unawaited(
+        service
+            .clickAction(
+              extensionId: ext.id,
+              profileId: _profileRepo!.activeProfileId,
+              appTabId: active?.id,
+            )
+            .catchError((Object _) {}),
+      );
+      return;
+    }
     showExtensionPopup(
       context: context,
       extensionRecord: ext,
@@ -1144,6 +1200,71 @@ class _BrowserShellState extends State<BrowserShell> {
     } finally {
       _isDownloadsDialogOpen = false;
     }
+  }
+
+  /// Chrome's ShowSingletonTab: switch to a tab already showing the
+  /// Extensions page (and point it at [url]), or open one.
+  void _openSingletonTab(String url) {
+    final tabManager = _tabManager;
+    if (tabManager == null) return;
+    final profileId = _profileRepo!.activeProfileId;
+    final kind = InternalUrlRouter.parse(url).kind;
+    for (final tab in tabManager.tabsFor(profileId)) {
+      if (InternalUrlRouter.isInternalUrl(tab.url) &&
+          InternalUrlRouter.parse(tab.url).kind == kind) {
+        tabManager.selectTab(tab.id);
+        if (InternalUrlRouter.parse(tab.url).canonicalUrl !=
+            InternalUrlRouter.parse(url).canonicalUrl) {
+          _navigateTab(tab.id, url);
+        }
+        return;
+      }
+    }
+    tabManager.createTab(url: url, profileId: profileId);
+  }
+
+  void _openInNewTab(String url) {
+    _tabManager?.createTab(url: url, profileId: _profileRepo!.activeProfileId);
+  }
+
+  void _onExtensionInstalled(ExtensionRecord ext) {
+    if (!mounted || _disposed) return;
+    final profileId = _profileRepo!.activeProfileId;
+    final box = _toolbarAnchorKey.currentContext?.findRenderObject();
+    final top = box is RenderBox && box.hasSize
+        ? box.localToGlobal(Offset(0, box.size.height)).dy + 4
+        : null;
+    unawaited(
+      showExtensionInstalledBubble(
+        context,
+        ext,
+        pinned: ext.isPinnedFor(profileId),
+        top: top,
+      ),
+    );
+  }
+
+  void _openExtensionToolbarMenu(ExtensionRecord ext, Offset position) {
+    final service = _extensionService;
+    final active = _tabManager?.activeTab;
+    if (service == null) return;
+    unawaited(
+      showExtensionToolbarMenu(
+        context: context,
+        position: position,
+        ext: ext,
+        service: service,
+        profileId: _profileRepo!.activeProfileId,
+        pageUrl: active?.url ?? '',
+        appTabId: active?.id,
+        onOpenNewTab: _openInNewTab,
+        onOpenSingleton: _openSingletonTab,
+        onReloadPage: () {
+          final id = _tabManager?.activeTab?.id;
+          if (id != null) unawaited(_controllersByTabId[id]?.reload());
+        },
+      ),
+    );
   }
 
   void _openInternalRoute(String route) {
@@ -1338,159 +1459,166 @@ class _BrowserShellState extends State<BrowserShell> {
                     onNewIncognitoTab: () =>
                         tabManager.createTab(isIncognito: true),
                   ),
-                  BrowserToolbar(
-                    activeTab: activeTab,
-                    siteInfo: siteInfo,
-                    activeProfile: activeProfile,
-                    settings: settings,
-                    isBookmarked: repo.isBookmarked(activeTab.url),
-                    omniboxFocusNode: _omniboxFocusNode,
-                    pinnedExtensions: pinnedExtensions,
-                    activeDownloadCount: activeDownloadCount,
-                    onBack: () {
-                      if (activeTab.canGoBack) {
-                        activeController?.goBack();
-                      }
-                    },
-                    onForward: () {
-                      if (activeTab.canGoForward) {
-                        activeController?.goForward();
-                      }
-                    },
-                    onReloadOrStop: () {
-                      if (isInternal) return;
-                      if (activeTab.isLoading) {
-                        activeController?.stopLoading();
-                        tabManager.updateTab(activeTab.id, isLoading: false);
-                      } else {
-                        activeController?.reload();
-                      }
-                    },
-                    onHome: () => _navigateTab(activeTab.id, RbRoutes.newTab),
-                    onOmniboxSubmitted: (input) =>
-                        _navigateTab(activeTab.id, input),
-                    onToggleBookmark: () {
-                      unawaited(
-                        repo.toggleBookmark(
-                          title: activeTab.title,
-                          url: activeTab.url,
-                          faviconUrl: activeTab.faviconUrl,
-                        ),
-                      );
-                    },
-                    onManageExtensions: () =>
-                        _openInternalRoute(RbRoutes.extensions),
-                    onOpenExtensionPopup: _openExtensionPopup,
-                    onOpenExtensionsMenu: _openExtensionsPopover,
-                    onOpenDownloadsBubble: _openDownloadsBubble,
-                    onOpenProfilePopover: () {
-                      unawaited(
-                        showProfilePopover(
-                          context: context,
-                          profileRepository: repo,
-                          tabManager: tabManager,
-                          extensionService: extService,
-                        ),
-                      );
-                    },
-                    buildBrowserMenu: (compact) => BrowserMenu(
-                      compact: compact,
-                      canPrint: !isInternal && activeController != null,
-                      canShareOrSave:
-                          !isInternal && activeTab.url.trim().isNotEmpty,
-                      showBookmarksBar: settings.showBookmarksBar,
-                      desktopUserAgent: settings.desktopUserAgent,
-                      onNewTab: () => tabManager.createTab(),
-                      onNewIncognitoTab: () =>
-                          tabManager.createTab(isIncognito: true),
-                      onOpenInternalRoute: _openInternalRoute,
-                      onToggleBookmarksBar: () {
-                        unawaited(
-                          repo.patchSettings(
-                            showBookmarksBar: !settings.showBookmarksBar,
-                          ),
-                        );
+                  KeyedSubtree(
+                    key: _toolbarAnchorKey,
+                    child: BrowserToolbar(
+                      activeTab: activeTab,
+                      siteInfo: siteInfo,
+                      activeProfile: activeProfile,
+                      settings: settings,
+                      isBookmarked: repo.isBookmarked(activeTab.url),
+                      omniboxFocusNode: _omniboxFocusNode,
+                      pinnedExtensions: pinnedExtensions,
+                      activeDownloadCount: activeDownloadCount,
+                      onBack: () {
+                        if (activeTab.canGoBack) {
+                          activeController?.goBack();
+                        }
                       },
-                      onToggleDesktopSite: () {
-                        unawaited(
-                          repo.patchSettings(
-                            desktopUserAgent: !settings.desktopUserAgent,
-                          ),
-                        );
+                      onForward: () {
+                        if (activeTab.canGoForward) {
+                          activeController?.goForward();
+                        }
                       },
-                      onSavePageAs: () {
-                        unawaited(
-                          showSavePageAsDialog(
-                            context: context,
-                            controller: activeController,
-                            downloadPort: _downloadPort,
-                            platformPort: _platformPort,
-                            profileRepository: repo,
-                            currentUrl: activeTab.url,
-                            currentTitle: activeTab.title,
-                          ),
-                        );
+                      onReloadOrStop: () {
+                        if (isInternal) return;
+                        if (activeTab.isLoading) {
+                          activeController?.stopLoading();
+                          tabManager.updateTab(activeTab.id, isLoading: false);
+                        } else {
+                          activeController?.reload();
+                        }
                       },
-                      onInstallPageAsApp: () {
+                      onHome: () => _navigateTab(activeTab.id, RbRoutes.newTab),
+                      onOmniboxSubmitted: (input) =>
+                          _navigateTab(activeTab.id, input),
+                      onToggleBookmark: () {
                         unawaited(
-                          showInstallPageAsAppDialog(
-                            context: context,
-                            profileRepository: repo,
-                            platformPort: _platformPort,
-                            currentUrl: activeTab.url,
-                            currentTitle: activeTab.title,
+                          repo.toggleBookmark(
+                            title: activeTab.title,
+                            url: activeTab.url,
                             faviconUrl: activeTab.faviconUrl,
-                            faviconBase64: activeTab.faviconBase64,
                           ),
                         );
                       },
-                      onCreateShortcut: () {
+                      onManageExtensions: () =>
+                          _openSingletonTab(RbRoutes.extensions),
+                      onOpenExtensionPopup: _openExtensionPopup,
+                      onOpenExtensionsMenu: _openExtensionsPopover,
+                      onExtensionContextMenu: _openExtensionToolbarMenu,
+                      onOpenDownloadsBubble: _openDownloadsBubble,
+                      onOpenProfilePopover: () {
                         unawaited(
-                          showCreateShortcutDialog(
+                          showProfilePopover(
                             context: context,
                             profileRepository: repo,
-                            platformPort: _platformPort,
-                            currentUrl: activeTab.url,
-                            currentTitle: activeTab.title,
-                            faviconUrl: activeTab.faviconUrl,
-                            faviconBase64: activeTab.faviconBase64,
+                            tabManager: tabManager,
+                            extensionService: extService,
                           ),
                         );
                       },
-                      onCopyLink: () =>
-                          unawaited(_copyCurrentLink(activeTab)),
-                      onSendToDevices: () =>
-                          unawaited(_sendToDevices(activeTab)),
-                      onCreateQrCode: () {
-                        unawaited(
-                          showQrCodeModal(
-                            context: context,
-                            downloadPort: _downloadPort,
-                            platformPort: _platformPort,
-                            profileRepository: repo,
-                            currentUrl: activeTab.url,
-                          ),
-                        );
-                      },
-                      onFind: _openFindBar,
-                      onPrint: () => _printActiveTab(activeTab),
-                      onCut: () =>
-                          _execEditCommand(activeTab, WebViewEditCommand.cut),
-                      onCopy: () => _execEditCommand(
-                        activeTab,
-                        WebViewEditCommand.copy,
-                      ),
-                      onPaste: () => _execEditCommand(
-                        activeTab,
-                        WebViewEditCommand.paste,
+                      buildBrowserMenu: (compact) => BrowserMenu(
+                        compact: compact,
+                        canPrint: !isInternal && activeController != null,
+                        canShareOrSave:
+                            !isInternal && activeTab.url.trim().isNotEmpty,
+                        showBookmarksBar: settings.showBookmarksBar,
+                        desktopUserAgent: settings.desktopUserAgent,
+                        onNewTab: () => tabManager.createTab(),
+                        onNewIncognitoTab: () =>
+                            tabManager.createTab(isIncognito: true),
+                        onOpenInternalRoute: _openInternalRoute,
+                        onManageExtensions: () =>
+                            _openSingletonTab(RbRoutes.extensions),
+                        onVisitWebStore: () =>
+                            _openInNewTab(BrowserMenu.webStoreUrl),
+                        onToggleBookmarksBar: () {
+                          unawaited(
+                            repo.patchSettings(
+                              showBookmarksBar: !settings.showBookmarksBar,
+                            ),
+                          );
+                        },
+                        onToggleDesktopSite: () {
+                          unawaited(
+                            repo.patchSettings(
+                              desktopUserAgent: !settings.desktopUserAgent,
+                            ),
+                          );
+                        },
+                        onSavePageAs: () {
+                          unawaited(
+                            showSavePageAsDialog(
+                              context: context,
+                              controller: activeController,
+                              downloadPort: _downloadPort,
+                              platformPort: _platformPort,
+                              profileRepository: repo,
+                              currentUrl: activeTab.url,
+                              currentTitle: activeTab.title,
+                            ),
+                          );
+                        },
+                        onInstallPageAsApp: () {
+                          unawaited(
+                            showInstallPageAsAppDialog(
+                              context: context,
+                              profileRepository: repo,
+                              platformPort: _platformPort,
+                              currentUrl: activeTab.url,
+                              currentTitle: activeTab.title,
+                              faviconUrl: activeTab.faviconUrl,
+                              faviconBase64: activeTab.faviconBase64,
+                            ),
+                          );
+                        },
+                        onCreateShortcut: () {
+                          unawaited(
+                            showCreateShortcutDialog(
+                              context: context,
+                              profileRepository: repo,
+                              platformPort: _platformPort,
+                              currentUrl: activeTab.url,
+                              currentTitle: activeTab.title,
+                              faviconUrl: activeTab.faviconUrl,
+                              faviconBase64: activeTab.faviconBase64,
+                            ),
+                          );
+                        },
+                        onCopyLink: () =>
+                            unawaited(_copyCurrentLink(activeTab)),
+                        onSendToDevices: () =>
+                            unawaited(_sendToDevices(activeTab)),
+                        onCreateQrCode: () {
+                          unawaited(
+                            showQrCodeModal(
+                              context: context,
+                              downloadPort: _downloadPort,
+                              platformPort: _platformPort,
+                              profileRepository: repo,
+                              currentUrl: activeTab.url,
+                            ),
+                          );
+                        },
+                        onFind: _openFindBar,
+                        onPrint: () => _printActiveTab(activeTab),
+                        onCut: () =>
+                            _execEditCommand(activeTab, WebViewEditCommand.cut),
+                        onCopy: () => _execEditCommand(
+                          activeTab,
+                          WebViewEditCommand.copy,
+                        ),
+                        onPaste: () => _execEditCommand(
+                          activeTab,
+                          WebViewEditCommand.paste,
+                        ),
                       ),
                     ),
                   ),
                   if (settings.showBookmarksBar)
                     BookmarksBar(
                       bookmarks: repo.activeBookmarksBar,
-                      onOpenBookmark: (url) =>
-                          _navigateTab(activeTab.id, url),
+                      onOpenBookmark: (url) => _navigateTab(activeTab.id, url),
                       onOpenBookmarksManager: () =>
                           _openInternalRoute(RbRoutes.bookmarks),
                     ),
@@ -1521,9 +1649,9 @@ class _BrowserShellState extends State<BrowserShell> {
                       _findQuery = '';
                       if (!isInternal && activeController != null) {
                         unawaited(
-                          activeController
-                              .clearMatches()
-                              .catchError((Object _) {}),
+                          activeController.clearMatches().catchError(
+                            (Object _) {},
+                          ),
                         );
                       }
                       setState(() {
@@ -1622,7 +1750,9 @@ class _BrowserShellState extends State<BrowserShell> {
                                           unawaited(
                                             _downloadPort
                                                 .openUri(uri)
-                                                .catchError((Object _) => false),
+                                                .catchError(
+                                                  (Object _) => false,
+                                                ),
                                           );
                                         },
                                         child: const Text('Open'),
@@ -1630,10 +1760,11 @@ class _BrowserShellState extends State<BrowserShell> {
                                     IconButton(
                                       tooltip: 'Dismiss',
                                       icon: const Icon(Icons.close, size: 16),
-                                      constraints: const BoxConstraints.tightFor(
-                                        width: 28,
-                                        height: 28,
-                                      ),
+                                      constraints:
+                                          const BoxConstraints.tightFor(
+                                            width: 28,
+                                            height: 28,
+                                          ),
                                       padding: EdgeInsets.zero,
                                       onPressed: () {
                                         setState(

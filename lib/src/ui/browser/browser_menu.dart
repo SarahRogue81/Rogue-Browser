@@ -28,6 +28,8 @@ class BrowserMenu extends StatefulWidget {
     required this.onCut,
     required this.onCopy,
     required this.onPaste,
+    this.onManageExtensions,
+    this.onVisitWebStore,
     this.compact = false,
   });
 
@@ -50,6 +52,17 @@ class BrowserMenu extends StatefulWidget {
   final VoidCallback onPrint;
   final VoidCallback onCut;
   final VoidCallback onCopy;
+
+  /// Extensions > Manage extensions (chrome://extensions in a tab of its
+  /// own, as Chrome opens it). Defaults to opening the route here.
+  final VoidCallback? onManageExtensions;
+
+  /// Extensions > Visit Chrome Web Store, in a new tab.
+  final VoidCallback? onVisitWebStore;
+
+  /// Where Chrome's app menu sends "Visit Chrome Web Store".
+  static const String webStoreUrl =
+      'https://chromewebstore.google.com/category/extensions?utm_source=ext_app_menu';
   final VoidCallback onPaste;
   final bool compact;
 
@@ -209,13 +222,40 @@ class _BrowserMenuState extends State<BrowserMenu> {
                 overflow: TextOverflow.ellipsis,
               ),
             ),
-            MenuItemButton(
+            SubmenuButton(
               key: AppKeys.menuExtensions,
-              overflowAxis: Axis.vertical,
               leadingIcon: const Icon(Icons.extension, size: 18),
-              onPressed: () => _closeAndRun(
-                () => widget.onOpenInternalRoute(RbRoutes.extensions),
-              ),
+              hoverOpenDelay: Duration.zero,
+              menuChildren: <Widget>[
+                MenuItemButton(
+                  key: AppKeys.menuManageExtensions,
+                  overflowAxis: Axis.vertical,
+                  leadingIcon: const Icon(Icons.extension_outlined, size: 18),
+                  onPressed: () => _closeAndRun(
+                    widget.onManageExtensions ??
+                        () => widget.onOpenInternalRoute(RbRoutes.extensions),
+                  ),
+                  child: const Text(
+                    'Manage extensions',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                MenuItemButton(
+                  key: AppKeys.menuVisitWebStore,
+                  overflowAxis: Axis.vertical,
+                  leadingIcon: const Icon(Icons.storefront_outlined, size: 18),
+                  onPressed: () => _closeAndRun(
+                    widget.onVisitWebStore ??
+                        () => widget.onOpenInternalRoute(BrowserMenu.webStoreUrl),
+                  ),
+                  child: const Text(
+                    'Visit Chrome Web Store',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
               child: const Text(
                 'Extensions',
                 maxLines: 1,
