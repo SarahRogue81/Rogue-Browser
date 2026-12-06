@@ -29,6 +29,7 @@ class MatchPattern {
     required this.isAllUrls,
     this.scheme,
     this.host,
+    this.port,
     this.pathPattern,
     this._pathRegex,
   });
@@ -51,6 +52,10 @@ class MatchPattern {
   final bool isAllUrls;
   final String? scheme;
   final String? host;
+
+  /// The port the pattern requires, or null for any port (`host` or
+  /// `host:*`), as in Chrome.
+  final int? port;
   final String? pathPattern;
   final RegExp? _pathRegex;
 
@@ -105,8 +110,10 @@ class MatchPattern {
       );
     }
 
-    final host = remainder.substring(0, pathStart).toLowerCase();
+    final hostPort = remainder.substring(0, pathStart).toLowerCase();
     final pathPattern = remainder.substring(pathStart);
+    var host = hostPort;
+    int? port;
 
     if (scheme == 'file') {
       if (host.isNotEmpty) {
@@ -116,6 +123,7 @@ class MatchPattern {
         );
       }
     } else {
+      (host, port) = _splitPort(hostPort, pattern);
       _validateHost(host, pattern);
     }
 
@@ -133,10 +141,38 @@ class MatchPattern {
       isAllUrls: false,
       scheme: scheme,
       host: host,
+      port: port,
       pathPattern: pathPattern,
       pathRegex: pathRegex,
     );
   }
+
+  /// Splits `host[:port]` as Chrome does: the port is digits (0-65535) or
+  /// `*`; IPv6 hosts are bracketed.
+  static (String, int?) _splitPort(String hostPort, String fullPattern) {
+    final colon = hostPort.lastIndexOf(':');
+    final close = hostPort.lastIndexOf(']');
+    if (colon < 0 || colon < close) return (hostPort, null);
+    final host = hostPort.substring(0, colon);
+    final portSpec = hostPort.substring(colon + 1);
+    if (portSpec == '*') return (host, null);
+    final port = RegExp(r'^\d{1,5}$').hasMatch(portSpec)
+        ? int.parse(portSpec)
+        : null;
+    if (port == null || port > 65535) {
+      throw Mv3ManifestException(
+        'Invalid port in match pattern: "$fullPattern"',
+        source: fullPattern,
+      );
+    }
+    return (host, port);
+  }
+
+  static const Map<String, int> _defaultPorts = <String, int>{
+    'http': 80,
+    'https': 443,
+    'ftp': 21,
+  };
 
   static void _validateHost(String host, String fullPattern) {
     if (host.isEmpty) {
@@ -146,12 +182,12 @@ class MatchPattern {
       );
     }
 
-    // Ports are not allowed in MV3 match pattern host portions.
+    // Any port has been split off already.
     final isBracketedIpv6 =
         host.startsWith('[') && host.endsWith(']') && host.length > 2;
     if (host == '[]' || (host.contains(':') && !isBracketedIpv6)) {
       throw Mv3ManifestException(
-        'Ports or malformed IPv6 host are not permitted in match pattern host: "$fullPattern"',
+        'Malformed host in match pattern: "$fullPattern"',
         source: fullPattern,
       );
     }
@@ -246,6 +282,10 @@ class MatchPattern {
         } else if (uriHost != patternHost) {
           return false;
         }
+      }
+      if (port != null) {
+        final uriPort = uri.hasPort ? uri.port : _defaultPorts[uriScheme];
+        if (uriPort != port) return false;
       }
     }
 

@@ -253,6 +253,13 @@ void main() {
       );
     });
 
+    test('ports are not shown', () {
+      expect(
+        warn(_manifest(matches: <String>['http://localhost:8000/*'])),
+        <String>['Read and change your data on localhost'],
+      );
+    });
+
     test('API permissions; silent ones say nothing', () {
       expect(
         warn(

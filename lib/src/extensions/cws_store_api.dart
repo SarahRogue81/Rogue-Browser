@@ -308,7 +308,8 @@ class CwsStoreApi {
       for (final pattern in hostPatterns) {
         final m = RegExp(r'^[^:]+:\/\/([^/]+)').firstMatch(pattern);
         if (m == null) continue;
-        final host = m.group(1)!;
+        // Chrome names the host only, not the port.
+        final host = m.group(1)!.replaceFirst(RegExp(r':(\d+|\*)$'), '');
         hosts.add(
           host.startsWith('*.') ? 'all ${host.substring(2)} sites' : host,
         );

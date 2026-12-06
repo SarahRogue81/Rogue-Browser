@@ -22,7 +22,11 @@ void main() {
     final url = c['url'] as String;
     final expected = c['expected'] as bool;
     test('$pattern ${expected ? 'matches' : 'does not match'} $url', () {
-      expect(MatchPattern.parse(pattern).matches(url), expected);
+      // An invalid pattern matches nothing (native just returns false).
+      final matches =
+          MatchPattern.isValid(pattern) &&
+          MatchPattern.parse(pattern).matches(url);
+      expect(matches, expected);
     });
   }
 }

@@ -287,6 +287,8 @@ class ExtensionScriptBridge internal constructor(
 }
 
 internal object ExtensionPatternMatcher {
+    private val DEFAULT_PORTS = mapOf("http" to 80, "https" to 443, "ftp" to 21)
+
     fun escapeRegexChar(ch: Char): String {
         return when (ch) {
             '\\', '.', '+', '*', '?', '^', '$', '(', ')', '[', ']', '{', '}', '|' -> "\\$ch"
@@ -309,6 +311,8 @@ internal object ExtensionPatternMatcher {
         val host: String?,
         val path: String,
         val query: String?,
+        /** The URL's port, or null if it has none (the scheme's default). */
+        val port: Int? = null,
     )
 
     private val schemeRegex = Regex("^[A-Za-z][A-Za-z0-9+.-]*$")
@@ -329,6 +333,7 @@ internal object ExtensionPatternMatcher {
         if (hash >= 0) rest = rest.substring(0, hash)
 
         var host: String? = null
+        var port: Int? = null
         if (rest.startsWith("//")) {
             rest = rest.substring(2)
             // Chromium also ends the authority at a backslash, so in
@@ -338,19 +343,25 @@ internal object ExtensionPatternMatcher {
             }
             val authority = rest.substring(0, authorityEnd).substringAfterLast('@')
             rest = rest.substring(authorityEnd)
-            host = if (authority.startsWith('[')) {
+            val portSpec: String?
+            if (authority.startsWith('[')) {
                 val close = authority.indexOf(']')
                 if (close < 0) return null
-                authority.substring(0, close + 1)
+                host = authority.substring(0, close + 1)
+                portSpec = authority.substring(close + 1).takeIf { it.startsWith(':') }?.substring(1)
             } else {
-                authority.substringBefore(':')
+                host = authority.substringBefore(':')
+                portSpec = if (authority.contains(':')) authority.substringAfter(':') else null
+            }
+            if (!portSpec.isNullOrEmpty()) {
+                port = portSpec.toIntOrNull()?.takeIf { it in 0..65535 } ?: return null
             }
         }
 
         val q = rest.indexOf('?')
         val path = if (q >= 0) rest.substring(0, q) else rest
         val query = if (q >= 0) rest.substring(q + 1) else null
-        return UrlParts(scheme.lowercase(Locale.ROOT), host, path, query)
+        return UrlParts(scheme.lowercase(Locale.ROOT), host, path, query, port)
     }
 
     fun matchesPattern(pattern: String, url: String): Boolean {
@@ -376,7 +387,18 @@ internal object ExtensionPatternMatcher {
         val pathStart = remainder.indexOf('/')
         if (pathStart < 0) return false
 
-        val pHostRaw = remainder.substring(0, pathStart).lowercase(Locale.ROOT)
+        var pHostRaw = remainder.substring(0, pathStart).lowercase(Locale.ROOT)
+        // Chrome allows host:port, where port is digits or "*" (any port).
+        var pPort: Int? = null
+        val portColon = pHostRaw.lastIndexOf(':')
+        if (pScheme != "file" && portColon >= 0 && portColon > pHostRaw.lastIndexOf(']')) {
+            val spec = pHostRaw.substring(portColon + 1)
+            if (spec != "*") {
+                if (spec.isEmpty() || spec.length > 5 || !spec.all { it in '0'..'9' }) return false
+                pPort = spec.toInt().takeIf { it <= 65535 } ?: return false
+            }
+            pHostRaw = pHostRaw.substring(0, portColon)
+        }
         val isBracketedIpv6 =
             pHostRaw.startsWith('[') && pHostRaw.endsWith(']') && pHostRaw.length > 2
         if (pScheme == "file") {
@@ -403,6 +425,10 @@ internal object ExtensionPatternMatcher {
                 } else if (uHost != pHost) {
                     return false
                 }
+            }
+            if (pPort != null) {
+                val uPort = uri.port ?: DEFAULT_PORTS[scheme]
+                if (uPort != pPort) return false
             }
         }
 

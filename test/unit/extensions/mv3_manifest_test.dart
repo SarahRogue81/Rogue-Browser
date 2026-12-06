@@ -245,10 +245,38 @@ void main() {
       expect(ipv6Pattern.matches('https://[::1]:8080/test'), isFalse);
     });
 
+    test('accepts ports as Chrome does', () {
+      expect(MatchPattern.parse('http://localhost:8000/*').port, 8000);
+      expect(MatchPattern.parse('http://localhost:*/*').port, isNull);
+      expect(MatchPattern.parse('http://*:*/*').port, isNull);
+      expect(MatchPattern.parse('http://[::1]:80/*').host, '[::1]');
+      expect(
+        Mv3Manifest.parseJsonString(
+          jsonEncode(<String, Object?>{
+            'manifest_version': 3,
+            'name': 'Ports',
+            'version': '1',
+            'content_scripts': <Object?>[
+              <String, Object?>{
+                'matches': <String>[
+                  'http://localhost:8000/*/webextension/premium-announcement*',
+                ],
+                'js': <String>['a.js'],
+              },
+            ],
+          }),
+        ).contentScripts.single.matches,
+        hasLength(1),
+      );
+    });
+
     test('rejects invalid match patterns', () {
       for (final bad in <String>[
         '',
-        'http://*:*/*',
+        'http://a.com:/*',
+        'http://a.com:abc/*',
+        'http://a.com:65536/*',
+        'http://a:b:80/*',
         'https://foo*/*',
         'https://*./*',
         'chrome://*/*',

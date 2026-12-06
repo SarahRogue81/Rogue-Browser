@@ -44,6 +44,10 @@ class ExtensionPatternMatcherTest {
         assertEquals("Example.com", parts.host)
         assertEquals("/a%2Fb", parts.path)
         assertEquals("q=%20", parts.query)
+        assertEquals(8443, parts.port)
+        assertNull(ExtensionPatternMatcher.splitUrl("https://a.com/")!!.port)
+        assertEquals(80, ExtensionPatternMatcher.splitUrl("http://[::1]:80/")!!.port)
+        assertNull(ExtensionPatternMatcher.splitUrl("http://a.com:99999/"))
     }
 
     @Test
@@ -74,7 +78,7 @@ class ExtensionPatternMatcherTest {
     @Test
     fun malformedPatternsNeverMatch() {
         val url = "https://example.com/x"
-        for (pattern in listOf("", "example.com/*", "https://example.com", "https://example.com:443/*", "https:///*", "https://[]/*")) {
+        for (pattern in listOf("", "example.com/*", "https://example.com", "https://example.com:/*", "https://example.com:x/*", "https:///*", "https://[]/*")) {
             assertFalse(pattern, ExtensionPatternMatcher.matchesPattern(pattern, url))
         }
     }
