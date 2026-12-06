@@ -134,199 +134,325 @@ class _FakeExtensionService implements ExtensionServicePort {
 
   Future<void> dispose() => _controller.close();
 
+  final List<(SiteAccess, List<String>?)> siteAccessCalls =
+      <(SiteAccess, List<String>?)>[];
+  bool pinNew = true;
+  bool devMode = false;
+
   @override
   Future<void> setSiteAccess({
     required String extensionId,
     required String profileId,
     required SiteAccess access,
     List<String>? allowedSites,
-  }) async {}
+  }) async {
+    siteAccessCalls.add((access, allowedSites));
+    final idx = _records.indexWhere((e) => e.id == extensionId);
+    final r = _records[idx];
+    _records[idx] = r.copyWith(
+      fullAccessByProfile: <String, bool>{
+        ...r.fullAccessByProfile,
+        profileId: access == SiteAccess.onAllSites,
+      },
+      grantedHostsByProfile: <String, List<String>>{
+        ...r.grantedHostsByProfile,
+        profileId: access == SiteAccess.onSpecificSites
+            ? (allowedSites ?? r.allowedSitesFor(profileId))
+            : const <String>[],
+      },
+    );
+    _emit();
+  }
 
   @override
-  bool pinNewExtensionsFor(String profileId) => true;
+  bool pinNewExtensionsFor(String profileId) => pinNew;
 
   @override
-  Future<void> setPinNewExtensions(String profileId, bool value) async {}
+  Future<void> setPinNewExtensions(String profileId, bool value) async {
+    pinNew = value;
+    _emit();
+  }
 
   @override
-  bool developerModeFor(String profileId) => false;
+  bool developerModeFor(String profileId) => devMode;
 
   @override
-  Future<void> setDeveloperMode(String profileId, bool value) async {}
+  Future<void> setDeveloperMode(String profileId, bool value) async {
+    devMode = value;
+    _emit();
+  }
+}
+
+ExtensionRecord _record({
+  String id = 'abcdefghijklmnopabcdefghijklmnop',
+  String name = 'Sample Blocker',
+  List<String> hosts = const <String>['https://example.com/*'],
+  String description = 'Blocks samples',
+}) => ExtensionRecord(
+  id: id,
+  name: name,
+  version: '1.2.3',
+  description: description,
+  manifestVersion: 3,
+  installPath: '',
+  hostPermissions: hosts,
+  permissions: const <String>['storage', 'tabs'],
+  enabledByProfile: const <String, bool>{'p1': true},
+  installedAt: DateTime.utc(2026),
+);
+
+Future<List<String>> _pump(
+  WidgetTester tester,
+  _FakeExtensionService? service, {
+  Size size = const Size(1280, 900),
+  String subpath = '',
+  String? detailsId,
+  List<String>? newTabs,
+}) async {
+  final navigated = <String>[];
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(
+    MaterialApp(
+      home: ExtensionsPage(
+        profileId: 'p1',
+        extensionService: service,
+        subpath: subpath,
+        detailsId: detailsId,
+        onNavigate: navigated.add,
+        onOpenNewTab: newTabs?.add,
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return navigated;
 }
 
 void main() {
-  testWidgets('ExtensionsPage toggles enabled, full access, pinned, and removes extension', (
-    tester,
-  ) async {
-    final service = _FakeExtensionService(<ExtensionRecord>[
-      ExtensionRecord(
-        id: 'ext_abc',
-        name: 'Sample Blocker',
-        version: '1.2.0',
-        description: 'Blocks trackers',
-        installPath: '/ext/ext_abc',
-        hostPermissions: const <String>['https://example.com/*'],
-        installedAt: DateTime.utc(2026, 5, 1),
-      ),
-    ]);
-    addTearDown(service.dispose);
+  testWidgets(
+    'lays out like Chromium: toolbar, sidebar, All extensions, cards',
+    (tester) async {
+      final service = _FakeExtensionService(<ExtensionRecord>[_record()]);
+      final newTabs = <String>[];
+      final navigated = await _pump(tester, service, newTabs: newTabs);
 
-    await tester.pumpWidget(
-      MaterialApp(
-        home: ExtensionsPage(
-          profileId: 'default',
-          extensionService: service,
+      expect(find.byKey(AppKeys.extensionsPage), findsOneWidget);
+      expect(find.text('Extensions'), findsOneWidget);
+      expect(find.text('Search extensions'), findsOneWidget);
+      expect(find.text('Developer mode'), findsOneWidget);
+      expect(find.text('My extensions'), findsOneWidget);
+      expect(find.text('Keyboard shortcuts'), findsOneWidget);
+      expect(find.text('All extensions'), findsOneWidget);
+      expect(find.text('Pin new extensions to toolbar'), findsOneWidget);
+      expect(find.text('Sample Blocker'), findsOneWidget);
+      expect(find.text('Blocks samples'), findsOneWidget);
+      expect(find.text('Details'), findsOneWidget);
+      expect(find.text('Remove'), findsOneWidget);
+      // Gone, as in Chromium.
+      expect(find.text('Allow full access on all sites'), findsNothing);
+      // The ID only in developer mode.
+      expect(find.textContaining('ID: '), findsNothing);
+      expect(
+        tester
+            .widget<Switch>(find.byKey(const Key('rb_ext_developer_mode')))
+            .value,
+        isFalse,
+      );
+      expect(
+        tester
+            .widget<Switch>(find.byKey(const Key('rb_ext_pin_new_switch')))
+            .value,
+        isTrue,
+      );
+
+      await tester.tap(find.byKey(const Key('rb_ext_developer_mode')));
+      await tester.pumpAndSettle();
+      expect(service.devMode, isTrue);
+      expect(find.textContaining('ID: abcdefghij'), findsOneWidget);
+      expect(find.text('Update'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('rb_ext_pin_new_switch')));
+      await tester.pumpAndSettle();
+      expect(service.pinNew, isFalse);
+
+      await tester.tap(
+        find.byKey(
+          const Key('rb_ext_enabled_abcdefghijklmnopabcdefghijklmnop'),
         ),
-      ),
-    );
-    await tester.pump();
+      );
+      await tester.pumpAndSettle();
+      expect(service.installedExtensions.single.isEnabledFor('p1'), isFalse);
 
-    expect(find.byKey(AppKeys.extensionsPage), findsOneWidget);
-    expect(find.text('Sample Blocker'), findsOneWidget);
-    expect(find.text('https://example.com/*'), findsOneWidget);
+      await tester.tap(find.text('Details'));
+      expect(
+        navigated.last,
+        'rb://extensions?id=abcdefghijklmnopabcdefghijklmnop',
+      );
+      await tester.tap(find.text('Keyboard shortcuts'));
+      expect(navigated.last, 'rb://extensions/shortcuts');
 
-    await tester.tap(find.byType(Switch).first);
-    await tester.pump();
-    expect(service.installedExtensions.first.isEnabledFor('default'), isFalse);
+      await tester.tap(find.byKey(const Key('rb_ext_sidebar_webstore')));
+      expect(
+        newTabs.single,
+        startsWith(
+          'https://chromewebstore.google.com/category/extensions?utm_source=ext_sidebar&hl=',
+        ),
+      );
 
-    await tester.tap(find.text('Allow full access on all sites'));
-    await tester.pump();
-    expect(
-      service.installedExtensions.first.hasFullAccessFor('default'),
-      isTrue,
-    );
+      await tester.enterText(
+        find.byKey(const Key('rb_ext_search')),
+        'nothing like it',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('No search results found'), findsOneWidget);
+      await service.dispose();
+    },
+  );
 
-    await tester.tap(find.text('Pin to toolbar'));
-    await tester.pump();
-    expect(service.installedExtensions.first.isPinnedFor('default'), isTrue);
+  testWidgets('Remove asks first, as Chrome does', (tester) async {
+    final service = _FakeExtensionService(<ExtensionRecord>[_record()]);
+    await _pump(tester, service);
+    await tester.tap(find.text('Remove'));
+    await tester.pumpAndSettle();
+    expect(find.text('Remove "Sample Blocker"?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(service.uninstallCalls, 0);
 
     await tester.tap(find.text('Remove'));
-    await tester.pump();
-    expect(service.installedExtensions, isEmpty);
-    expect(
-      find.text('No extensions installed. Install from Chrome Web Store.'),
-      findsOneWidget,
-    );
-  });
-
-  testWidgets('ExtensionsPage handles null service, <all_urls> full access, profile isolation, and 320x480 long text', (
-    tester,
-  ) async {
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    tester.view.devicePixelRatio = 1.0;
-    tester.view.physicalSize = const Size(320, 480);
-
-    // 1. Null service renders empty state safely.
-    await tester.pumpWidget(
-      const MaterialApp(
-        home: ExtensionsPage(profileId: 'default'),
-      ),
-    );
-    await tester.pump();
-    expect(find.text('0 installed'), findsOneWidget);
-    expect(
-      find.text('No extensions installed. Install from Chrome Web Store.'),
-      findsOneWidget,
-    );
-    expect(tester.takeException(), isNull);
-
-    // 2. <all_urls> defaults fullAccess to true and isolates per profile.
-    final service = _FakeExtensionService(<ExtensionRecord>[
-      ExtensionRecord(
-        id: 'ext_very_long_extension_identifier_1234567890',
-        name: 'Very Long Extension Name That Should Ellipsize Cleanly At Narrow Widths',
-        version: '3.1.4',
-        description: 'Handles broad host permissions safely.',
-        installPath: '/ext/long',
-        hostPermissions: const <String>[
-          '<all_urls>',
-          'https://very.long.subdomain.example.com/with/a/deep/path/*',
-        ],
-        // Installed in both profiles; toggles must stay isolated.
-        enabledByProfile: const <String, bool>{
-          'profile_a': true,
-          'profile_b': true,
-        },
-        installedAt: DateTime.utc(2026, 5, 1),
-      ),
-    ]);
-    addTearDown(service.dispose);
-
-    await tester.pumpWidget(
-      MaterialApp(
-        home: ExtensionsPage(
-          profileId: 'profile_a',
-          extensionService: service,
-        ),
-      ),
-    );
-    await tester.pump();
-    expect(tester.takeException(), isNull);
-
-    final fullAccessSwitchA = tester.widget<SwitchListTile>(
-      find.byType(SwitchListTile),
-    );
-    expect(fullAccessSwitchA.value, isTrue);
-
-    // Disable on profile_a only.
-    await tester.tap(find.byType(Switch).first);
-    await tester.pump();
-    expect(service.installedExtensions.first.isEnabledFor('profile_a'), isFalse);
-    expect(service.installedExtensions.first.isEnabledFor('profile_b'), isTrue);
-
-    // Switching widget to profile_b shows enabled = true.
-    await tester.pumpWidget(
-      MaterialApp(
-        home: ExtensionsPage(
-          profileId: 'profile_b',
-          extensionService: service,
-        ),
-      ),
-    );
-    await tester.pump();
-    expect(tester.widget<Switch>(find.byType(Switch).first).value, isTrue);
-  });
-
-  testWidgets('ExtensionsPage guards Remove against double-tap and handles stream errors', (
-    tester,
-  ) async {
-    final uninstallCompleter = Completer<void>();
-    final service = _FakeExtensionService(<ExtensionRecord>[
-      ExtensionRecord(
-        id: 'ext_slow',
-        name: 'Slow Uninstall',
-        version: '1.0.0',
-        description: '',
-        installPath: '/ext/slow',
-        installedAt: DateTime.utc(2026, 5, 1),
-      ),
-    ])..uninstallOverride = (_) => uninstallCompleter.future;
-    addTearDown(service.dispose);
-
-    await tester.pumpWidget(
-      MaterialApp(
-        home: ExtensionsPage(
-          profileId: 'default',
-          extensionService: service,
-        ),
-      ),
-    );
-    await tester.pump();
-
-    await tester.tap(find.text('Remove'));
-    await tester.pump();
-    await tester.tap(find.text('Remove'), warnIfMissed: false);
-    await tester.pump();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('rb_ext_remove_confirm')));
+    await tester.pumpAndSettle();
     expect(service.uninstallCalls, 1);
+    expect(
+      find.textContaining('Find extensions and themes in the'),
+      findsOneWidget,
+    );
+    expect(find.text('Sample Blocker'), findsNothing);
+    await service.dispose();
+  });
 
-    uninstallCompleter.complete();
-    await tester.pump();
+  testWidgets('details page: header, sections and site access', (tester) async {
+    final service = _FakeExtensionService(<ExtensionRecord>[
+      _record(hosts: const <String>['<all_urls>']),
+    ]);
+    final newTabs = <String>[];
+    final navigated = await _pump(
+      tester,
+      service,
+      detailsId: 'abcdefghijklmnopabcdefghijklmnop',
+      newTabs: newTabs,
+    );
+    expect(find.byKey(const Key('rb_ext_details')), findsOneWidget);
+    for (final label in <String>[
+      'Description',
+      'Version',
+      'Size',
+      'Permissions',
+      'Site access',
+      'Pin to toolbar',
+      'View in Chrome Web Store',
+      'Source',
+      'Remove extension',
+    ]) {
+      expect(find.text(label), findsOneWidget, reason: label);
+    }
+    expect(find.text('On'), findsOneWidget);
+    expect(find.text('1.2.3'), findsOneWidget);
+    expect(find.text('• Read your browsing history'), findsOneWidget);
+    expect(find.text('On all sites'), findsOneWidget);
 
-    service.emitError(StateError('stream failure'));
-    await tester.pump();
-    expect(find.text('Unable to load extensions.'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('rb_ext_site_access')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('On specific sites').last);
+    await tester.pumpAndSettle();
+    // No sites yet: it asks for one before switching.
+    expect(service.siteAccessCalls, isEmpty);
+    await tester.enterText(
+      find.byKey(const Key('rb_ext_add_site_field')),
+      'example.com',
+    );
+    await tester.tap(find.byKey(const Key('rb_ext_add_site_confirm')));
+    await tester.pumpAndSettle();
+    expect(service.siteAccessCalls.last.$1, SiteAccess.onSpecificSites);
+    expect(service.siteAccessCalls.last.$2, <String>['https://example.com/*']);
+    expect(find.text('Add a new page'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('rb_ext_add_site')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('rb_ext_add_site_field')),
+      'www.example.org',
+    );
+    await tester.tap(find.byKey(const Key('rb_ext_add_site_confirm')));
+    await tester.pumpAndSettle();
+    expect(
+      service.siteAccessCalls.last.$2,
+      contains('https://www.example.org/*'),
+    );
+    expect(find.text('https://www.example.org/*'), findsOneWidget);
+
+    await tester.tap(find.text('View in Chrome Web Store'));
+    expect(
+      newTabs.single,
+      'https://chromewebstore.google.com/detail/abcdefghijklmnopabcdefghijklmnop',
+    );
+
+    await tester.tap(find.byKey(const Key('rb_ext_details_back')));
+    expect(navigated.last, 'rb://extensions');
+    await service.dispose();
+  });
+
+  testWidgets(
+    'site access offers "On all sites" only to extensions asking for it',
+    (tester) async {
+      final service = _FakeExtensionService(<ExtensionRecord>[_record()]);
+      await _pump(
+        tester,
+        service,
+        detailsId: 'abcdefghijklmnopabcdefghijklmnop',
+      );
+      await tester.tap(find.byKey(const Key('rb_ext_site_access')));
+      await tester.pumpAndSettle();
+      expect(find.text('On all sites'), findsNothing);
+      expect(find.text('On click'), findsWidgets);
+      await service.dispose();
+    },
+  );
+
+  testWidgets('empty, error, null service and narrow screens', (tester) async {
+    await _pump(tester, null, size: const Size(240, 400));
+    expect(
+      find.textContaining('Find extensions and themes in the'),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
+
+    final service = _FakeExtensionService(<ExtensionRecord>[
+      _record(name: 'A very long extension name ' * 4, description: 'x' * 400),
+    ]);
+    for (final size in const <Size>[
+      Size(240, 400),
+      Size(320, 480),
+      Size(800, 600),
+    ]) {
+      await _pump(tester, service, size: size);
+      expect(tester.takeException(), isNull, reason: '$size');
+    }
+    await _pump(tester, service, size: const Size(320, 480));
+    expect(find.byKey(const Key('rb_ext_sidebar_menu')), findsOneWidget);
+    await _pump(
+      tester,
+      service,
+      size: const Size(320, 480),
+      detailsId: 'abcdefghijklmnopabcdefghijklmnop',
+    );
+    expect(tester.takeException(), isNull);
+
+    service.emitError(StateError('boom'));
+    await tester.pumpAndSettle();
+    expect(find.text('Unable to load extensions.'), findsOneWidget);
+    await service.dispose();
   });
 }

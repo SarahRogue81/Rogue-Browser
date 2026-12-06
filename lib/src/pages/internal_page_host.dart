@@ -89,6 +89,10 @@ class InternalPageHost extends StatelessWidget {
               key: ValueKey<String>('extensions_${profile.id}'),
               profileId: profile.id,
               extensionService: extensionService,
+              subpath: routeMatch.subpath,
+              detailsId: routeMatch.queryParameters['id'],
+              onNavigate: onNavigate,
+              onOpenNewTab: onOpenNewTab,
             );
           case InternalPageKind.downloads:
             return DownloadsPage(

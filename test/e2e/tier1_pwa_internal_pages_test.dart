@@ -334,7 +334,7 @@ void main() {
         await tester.tap(find.byKey(AppKeys.bookmarkStarButton));
         await tester.pumpAndSettle();
 
-        await rig.enterOmniboxText(tester, RbRoutes.extensions);
+        await rig.openExtensionsPage(tester);
         expect(find.byKey(AppKeys.extensionsPage), findsOneWidget);
 
         await rig.enterOmniboxText(tester, RbRoutes.downloads);

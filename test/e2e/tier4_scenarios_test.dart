@@ -522,7 +522,7 @@ void main() {
           'valid_content_popup.crx',
         );
 
-        await rig.enterOmniboxText(tester, RbRoutes.extensions);
+        await rig.openExtensionsPage(tester);
         expect(find.byKey(AppKeys.extensionsPage), findsOneWidget);
         expect(find.textContaining('Rogue E2E DNR Blocker'), findsWidgets);
         expect(find.textContaining('Rogue E2E Content & Popup'), findsWidgets);
@@ -644,7 +644,7 @@ void main() {
         );
 
         // Disable DNR blocker and uninstall content popup in rb://extensions.
-        await rig.enterOmniboxText(tester, RbRoutes.extensions);
+        await rig.openExtensionsPage(tester);
         expect(find.byKey(AppKeys.extensionsPage), findsOneWidget);
 
         final dnrCard = find.ancestor(

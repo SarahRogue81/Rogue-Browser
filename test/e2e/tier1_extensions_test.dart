@@ -115,7 +115,7 @@ void main() {
             'valid_minimal.crx',
           );
 
-          await rig.enterOmniboxText(tester, RbRoutes.extensions);
+          await rig.openExtensionsPage(tester);
           expect(find.byKey(AppKeys.extensionsPage), findsOneWidget);
           expect(find.textContaining('Rogue Minimal MV3'), findsWidgets);
           expect(find.textContaining(extId), findsWidgets);
@@ -182,7 +182,7 @@ void main() {
             'valid_content_popup.crx',
           );
 
-          await rig.enterOmniboxText(tester, RbRoutes.extensions);
+          await rig.openExtensionsPage(tester);
           expect(
             find.textContaining('Rogue E2E Content & Popup'),
             findsWidgets,
@@ -197,7 +197,7 @@ void main() {
             tester,
             viewportSize: ViewportPresets.desktop,
           );
-          await rig.enterOmniboxText(tester, RbRoutes.extensions);
+          await rig.openExtensionsPage(tester);
 
           expect(find.byKey(AppKeys.extensionsPage), findsOneWidget);
           expect(
@@ -218,7 +218,7 @@ void main() {
           );
 
           await _installCrxViaCws(tester, rig, 'valid_minimal.crx');
-          await rig.enterOmniboxText(tester, RbRoutes.extensions);
+          await rig.openExtensionsPage(tester);
 
           expect(find.byKey(AppKeys.extensionsPage), findsOneWidget);
           expect(find.textContaining('Rogue Minimal MV3'), findsWidgets);
@@ -242,7 +242,7 @@ void main() {
           );
 
           expect(extId, matches(RegExp(r'^[a-p]{32}$')));
-          await rig.enterOmniboxText(tester, RbRoutes.extensions);
+          await rig.openExtensionsPage(tester);
           expect(find.textContaining(extId), findsWidgets);
         },
       );
@@ -472,62 +472,27 @@ void main() {
           findsOneWidget,
         );
 
-        await rig.enterOmniboxText(tester, RbRoutes.extensions);
+        await rig.openExtensionsPage(tester);
         expect(find.byKey(AppKeys.extensionsPage), findsOneWidget);
 
-        // Toggle full-access host permission (F3.8) and verify native sync.
-        final fullAccessLabel = find.descendant(
-          matchRoot: true,
-          of: find.byKey(AppKeys.extensionsPage),
-          matching: find.textContaining('full access'),
-        );
-        expect(fullAccessLabel, findsWidgets);
+        // Site access (F3.8): Chrome's "full access" is the extension's
+        // site access on its details page. Narrowing it re-syncs natively.
         final syncCountBeforeFullAccess = rig.channelMocks.extensionCalls
             .where((c) => c.method == 'syncProfileExtensions')
             .length;
-        final fullAccessSwitch = find.descendant(
-          matchRoot: true,
-          of: find.ancestor(
-            of: fullAccessLabel.first,
-            matching: find.byType(Row),
-          ),
-          matching: find.byType(Switch),
-        );
-        if (fullAccessSwitch.evaluate().isNotEmpty) {
-          final beforeFullAccess = tester
-              .widget<Switch>(fullAccessSwitch.first)
-              .value;
-          await tester.tap(fullAccessSwitch.first);
-          await tester.pumpAndSettle();
-          expect(
-            tester.widget<Switch>(fullAccessSwitch.first).value,
-            equals(!beforeFullAccess),
-          );
-        } else {
-          await tester.tap(fullAccessLabel.first);
-          await tester.pumpAndSettle();
-        }
-        final syncCallsAfterFullAccess = rig.channelMocks.extensionCalls
-            .where((c) => c.method == 'syncProfileExtensions')
-            .toList();
+        await rig.setExtensionSiteAccess(tester, extId, 'On click');
         expect(
-          syncCallsAfterFullAccess.length,
+          rig.channelMocks.extensionCalls
+              .where((c) => c.method == 'syncProfileExtensions')
+              .length,
           greaterThan(syncCountBeforeFullAccess),
         );
+        expect(rig.syncedExtension('default', extId)?['hasFullAccess'], isFalse);
 
         // Toggle enable/disable (F3.8) and verify toolbar + syncProfileExtensions.
-        final switches = find.descendant(
-          matchRoot: true,
-          of: find.byKey(AppKeys.extensionsPage),
-          matching: find.byType(Switch),
-        );
-        expect(switches, findsWidgets);
-        final activeSwitchIndex = tester
-            .widgetList<Switch>(switches)
-            .toList()
-            .indexWhere((s) => s.value);
-        expect(activeSwitchIndex, greaterThanOrEqualTo(0));
-        final enableSwitch = switches.at(activeSwitchIndex);
+        await rig.openExtensionsPage(tester);
+        final enableSwitch = rig.extensionEnableSwitch(extId);
+        expect(tester.widget<Switch>(enableSwitch).value, isTrue);
         final syncCountBeforeDisable = rig.channelMocks.extensionCalls
             .where((c) => c.method == 'syncProfileExtensions')
             .length;

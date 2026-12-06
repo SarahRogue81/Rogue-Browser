@@ -700,7 +700,7 @@ void main() {
             ),
             isEmpty,
           );
-          await rig.enterOmniboxText(tester, RbRoutes.extensions);
+          await rig.openExtensionsPage(tester);
           expect(find.byKey(AppKeys.extensionsPage), findsOneWidget);
           expect(find.textContaining(extId), findsNothing);
         },
@@ -726,7 +726,7 @@ void main() {
             extensionId: extId,
           );
 
-          await rig.enterOmniboxText(tester, RbRoutes.extensions);
+          await rig.openExtensionsPage(tester);
           expect(find.textContaining(extId), findsNothing);
           expect(find.textContaining('Legacy MV2'), findsNothing);
         },
@@ -754,7 +754,7 @@ void main() {
             extensionId: extId,
           );
 
-          await rig.enterOmniboxText(tester, RbRoutes.extensions);
+          await rig.openExtensionsPage(tester);
           expect(find.textContaining(extId), findsNothing);
         },
       );
@@ -784,7 +784,7 @@ void main() {
             extensionId: missingManifestId,
           );
 
-          await rig.enterOmniboxText(tester, RbRoutes.extensions);
+          await rig.openExtensionsPage(tester);
           expect(find.textContaining(corruptExtId), findsNothing);
           expect(find.textContaining(missingManifestId), findsNothing);
         },
@@ -854,7 +854,7 @@ void main() {
             await tester.runAsync(() => served.server.close(force: true));
           }
 
-          await rig.enterOmniboxText(tester, RbRoutes.extensions);
+          await rig.openExtensionsPage(tester);
           expect(find.textContaining(malformedId), findsNothing);
           expect(find.textContaining('Legacy MV2 Extension'), findsNothing);
           expect(find.textContaining('Rogue Minimal MV3'), findsNothing);
@@ -929,7 +929,7 @@ void main() {
         final rig = await E2ETestRig.create(useFakeExtensionService: false);
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        await _installCrxViaCws(tester, rig, 'valid_dnr_blocker.crx');
+        final dnrId = await _installCrxViaCws(tester, rig, 'valid_dnr_blocker.crx');
         final contentId = await _installCrxViaCws(
           tester,
           rig,
@@ -942,113 +942,20 @@ void main() {
           contains('ads.example.com'),
         );
 
-        await rig.enterOmniboxText(tester, RbRoutes.extensions);
+        await rig.openExtensionsPage(tester);
         expect(find.byKey(AppKeys.extensionsPage), findsOneWidget);
 
-        Finder findHeaderEnableSwitch(String extName) {
-          final titleFinder = find.descendant(
-            matchRoot: true,
-            of: find.byKey(AppKeys.extensionsPage),
-            matching: find.textContaining(extName),
-          );
-          expect(titleFinder, findsOneWidget);
-          final ancestorRows = find.ancestor(
-            of: titleFinder.first,
-            matching: find.byType(Row),
-          );
-          for (var i = 0; i < ancestorRows.evaluate().length; i++) {
-            final switchesInRow = find.descendant(
-              matchRoot: true,
-              of: ancestorRows.at(i),
-              matching: find.byType(Switch),
-            );
-            for (var j = 0; j < switchesInRow.evaluate().length; j++) {
-              final candidate = switchesInRow.at(j);
-              final inSwitchListTile = find
-                  .ancestor(
-                    of: candidate,
-                    matching: find.byType(SwitchListTile),
-                  )
-                  .evaluate()
-                  .isNotEmpty;
-              if (!inSwitchListTile) {
-                return candidate;
-              }
-            }
-          }
-          fail('Could not find header enable Switch for $extName');
-        }
-
-        // 1. Revoke Full access ONLY (keeping 'Rogue E2E Content & Popup' enabled).
-        final contentTitle = find.descendant(
-          matchRoot: true,
-          of: find.byKey(AppKeys.extensionsPage),
-          matching: find.textContaining('Rogue E2E Content & Popup'),
-        );
-        expect(contentTitle, findsOneWidget);
-        final contentCard = find.ancestor(
-          of: contentTitle.first,
-          matching: find.byType(Card),
-        );
-        final fullAccessScope = contentCard.evaluate().isNotEmpty
-            ? contentCard.first
-            : find.byKey(AppKeys.extensionsPage);
-
-        final fullAccessLabels = find.descendant(
-          matchRoot: true,
-          of: fullAccessScope,
-          matching: find.byWidgetPredicate(
-            (w) =>
-                w is Text &&
-                (w.data ?? '').toLowerCase().contains('full access'),
-          ),
-        );
-        expect(fullAccessLabels, findsWidgets);
-
+        // 1. Narrow site access ONLY (keeping 'Rogue E2E Content & Popup'
+        // enabled): "On click" is Chrome's revoked full access.
         final syncBeforeRevoke = rig.channelMocks.extensionCalls
             .where((c) => c.method == 'syncProfileExtensions')
             .length;
-
-        var revokedCount = 0;
-        for (var i = 0; i < fullAccessLabels.evaluate().length; i++) {
-          var tileFinder = find.ancestor(
-            of: fullAccessLabels.at(i),
-            matching: find.byType(SwitchListTile),
-          );
-          if (tileFinder.evaluate().isEmpty) {
-            tileFinder = find.ancestor(
-              of: fullAccessLabels.at(i),
-              matching: find.byType(ListTile),
-            );
-          }
-          if (tileFinder.evaluate().isEmpty) {
-            tileFinder = find.ancestor(
-              of: fullAccessLabels.at(i),
-              matching: find.byType(Row),
-            );
-          }
-          expect(tileFinder, findsWidgets);
-          final faSwitch = find.descendant(
-            matchRoot: true,
-            of: tileFinder.first,
-            matching: find.byType(Switch),
-          );
-          expect(faSwitch, findsWidgets);
-          expect(tester.widget<Switch>(faSwitch.first).value, isTrue);
-          await tester.tap(faSwitch.first);
-          await tester.pumpAndSettle();
-          expect(tester.widget<Switch>(faSwitch.first).value, isFalse);
-          revokedCount++;
-        }
-        expect(revokedCount, greaterThanOrEqualTo(1));
+        await rig.setExtensionSiteAccess(tester, contentId, 'On click');
+        await rig.openExtensionsPage(tester);
 
         // Verify 'Rogue E2E Content & Popup' remains enabled after revoking full access.
         expect(
-          tester
-              .widget<Switch>(
-                findHeaderEnableSwitch('Rogue E2E Content & Popup'),
-              )
-              .value,
+          tester.widget<Switch>(rig.extensionEnableSwitch(contentId)).value,
           isTrue,
         );
 
@@ -1069,20 +976,20 @@ void main() {
         expect(revokedEntry!['hasFullAccess'], isFalse);
 
         // 2. Navigate back to rb://extensions and disable 'Rogue E2E DNR Blocker'.
-        await rig.enterOmniboxText(tester, RbRoutes.extensions);
+        await rig.openExtensionsPage(tester);
         expect(find.byKey(AppKeys.extensionsPage), findsOneWidget);
 
         final syncBeforeDisable = rig.channelMocks.extensionCalls
             .where((c) => c.method == 'syncProfileExtensions')
             .length;
 
-        final dnrEnableSwitch = findHeaderEnableSwitch('Rogue E2E DNR Blocker');
+        final dnrEnableSwitch = rig.extensionEnableSwitch(dnrId);
         expect(tester.widget<Switch>(dnrEnableSwitch).value, isTrue);
         await tester.tap(dnrEnableSwitch);
         await tester.pumpAndSettle();
         expect(
           tester
-              .widget<Switch>(findHeaderEnableSwitch('Rogue E2E DNR Blocker'))
+              .widget<Switch>(rig.extensionEnableSwitch(dnrId))
               .value,
           isFalse,
         );

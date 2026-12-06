@@ -1257,42 +1257,10 @@ void main() {
           findsOneWidget,
         );
 
-        await rig.enterOmniboxText(tester, RbRoutes.extensions);
+        await rig.openExtensionsPage(tester);
         expect(find.byKey(AppKeys.extensionsPage), findsOneWidget);
 
-        Finder findHeaderEnableSwitch() {
-          final extTitle = find.descendant(
-            matchRoot: true,
-            of: find.byKey(AppKeys.extensionsPage),
-            matching: find.textContaining('Rogue E2E Content & Popup'),
-          );
-          expect(extTitle, findsOneWidget);
-          final ancestorRows = find.ancestor(
-            of: extTitle.first,
-            matching: find.byType(Row),
-          );
-          for (var i = 0; i < ancestorRows.evaluate().length; i++) {
-            final switchesInRow = find.descendant(
-              matchRoot: true,
-              of: ancestorRows.at(i),
-              matching: find.byType(Switch),
-            );
-            for (var j = 0; j < switchesInRow.evaluate().length; j++) {
-              final candidate = switchesInRow.at(j);
-              final inSwitchListTile = find
-                  .ancestor(
-                    of: candidate,
-                    matching: find.byType(SwitchListTile),
-                  )
-                  .evaluate()
-                  .isNotEmpty;
-              if (!inSwitchListTile) {
-                return candidate;
-              }
-            }
-          }
-          fail('Could not locate card header enable Switch');
-        }
+        Finder findHeaderEnableSwitch() => rig.extensionEnableSwitch(extId);
 
         final enableSwitchOff = findHeaderEnableSwitch();
         expect(tester.widget<Switch>(enableSwitchOff).value, isTrue);
