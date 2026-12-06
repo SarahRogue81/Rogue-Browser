@@ -85,9 +85,6 @@ class RogueWebViewClient(
         pageLifecycleHookProvider()?.onPageFinished(view, resolvedUrl, profileIdProvider())
 
         view.evaluateJavascript(MEDIA_OBSERVER_JS, null)
-        if (isCwsWebPage(resolvedUrl)) {
-            view.evaluateJavascript(CWS_HOOK_JS, null)
-        }
 
         emitEvent(
             mapOf(
@@ -223,34 +220,6 @@ class RogueWebViewClient(
               ['play', 'pause', 'ended', 'volumechange', 'loadedmetadata'].forEach(function(evt) {
                 document.addEventListener(evt, scheduleNotify, true);
               });
-            })();
-        """
-
-        private const val CWS_HOOK_JS = """
-            (function() {
-              if (window.__rogueCwsHookInstalled) return;
-              window.__rogueCwsHookInstalled = true;
-              document.addEventListener('click', function(ev) {
-                var target = ev.target;
-                while (target && target !== document.body) {
-                  var tag = (target.tagName || '').toUpperCase();
-                  if (tag === 'BUTTON' || target.getAttribute('role') === 'button') {
-                    var txt = (target.innerText || target.getAttribute('aria-label') || '').trim().toLowerCase();
-                    if (txt.indexOf('add to chrome') !== -1 || txt.indexOf('install') !== -1) {
-                      var match = location.pathname.match(/[a-p]{32}/);
-                      if (match && window.__rogueNative && window.__rogueNative.requestCwsInstall) {
-                        ev.preventDefault();
-                        ev.stopPropagation();
-                        var extId = match[0];
-                        var crxUrl = 'https://clients2.google.com/service/update2/crx?response=redirect&prodversion=136.0.0.0&acceptformat=crx3&x=id%3D' + extId + '%26installsource%3Dondemand%26uc';
-                        window.__rogueNative.requestCwsInstall(extId, crxUrl, location.href);
-                        return;
-                      }
-                    }
-                  }
-                  target = target.parentElement;
-                }
-              }, true);
             })();
         """
     }

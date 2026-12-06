@@ -121,6 +121,7 @@ class _FakeExtensionService implements ExtensionServicePort {
     required String extensionId,
     String? crxUrl,
     String? profileId,
+    String? approvedManifestJson,
   }) async => const ExtensionInstallResult(success: false);
 
   @override

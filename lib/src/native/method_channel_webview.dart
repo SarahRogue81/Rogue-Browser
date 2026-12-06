@@ -249,6 +249,20 @@ class MethodChannelWebViewController implements WebViewControllerPort {
   }
 
   @override
+  Future<void> respondCwsCall(
+    String requestId, {
+    Object? result,
+    String? error,
+  }) {
+    _ensureNotDisposed();
+    return _methodChannel.invokeMethod<void>('respondCwsCall', <String, dynamic>{
+      'requestId': requestId,
+      'result': result,
+      'error': error,
+    });
+  }
+
+  @override
   Future<void> dispose() async {
     if (_disposed) {
       return;

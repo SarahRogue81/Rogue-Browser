@@ -14,6 +14,7 @@ import '../contracts/platform_port.dart';
 import '../contracts/webview_port.dart';
 import 'chrome_api_js.dart';
 import 'crx3_parser.dart';
+import 'cws_store_api.dart';
 import 'dnr_compiler.dart';
 import 'mv3_manifest.dart';
 
@@ -172,6 +173,20 @@ class ExtensionService implements ExtensionServicePort {
     Uint8List crxBytes, {
     String? extensionIdHint,
     String? profileId,
+  }) => _installCrx(
+    crxBytes,
+    extensionIdHint: extensionIdHint,
+    profileId: profileId,
+  );
+
+  /// With [approvedManifestJson] (a Chrome Web Store install the user has
+  /// accepted), the package must be [extensionIdHint] and ask for nothing
+  /// beyond that manifest, as in Chrome.
+  Future<ExtensionInstallResult> _installCrx(
+    Uint8List crxBytes, {
+    String? extensionIdHint,
+    String? profileId,
+    String? approvedManifestJson,
   }) async {
     if (!_initialized) {
       await initialize();
@@ -199,6 +214,29 @@ class ExtensionService implements ExtensionServicePort {
 
       final rawManifestText = utf8.decode(manifestBytes);
       final manifest = Mv3Manifest.parseJsonString(rawManifestText);
+
+      if (approvedManifestJson != null) {
+        if (pkg.extensionId != extensionIdHint) {
+          return ExtensionInstallResult(
+            success: false,
+            errorMessage:
+                'The downloaded package is ${pkg.extensionId}, not '
+                '$extensionIdHint',
+          );
+        }
+        final excess = CwsStoreApi.manifestExcess(
+          manifest,
+          Mv3Manifest.parseJsonString(approvedManifestJson),
+        );
+        if (excess != null) {
+          return ExtensionInstallResult(
+            success: false,
+            errorMessage:
+                'Manifest file is invalid: the package asks for $excess, '
+                'which was not approved',
+          );
+        }
+      }
 
       // Compile DNR rulesets before committing to registry so invalid rules fail cleanly.
       final compiledRules = <CompiledDnrRule>[];
@@ -291,6 +329,7 @@ class ExtensionService implements ExtensionServicePort {
     required String extensionId,
     String? crxUrl,
     String? profileId,
+    String? approvedManifestJson,
   }) async {
     final trimmedUrl = crxUrl?.trim() ?? '';
     if (extensionId.isNotEmpty && !Crx3Parser.isValidExtensionId(extensionId)) {
@@ -298,6 +337,13 @@ class ExtensionService implements ExtensionServicePort {
         success: false,
         errorMessage:
             'Invalid Chrome Web Store extension ID "$extensionId" (expected 32 chars [a-p])',
+      );
+    }
+    if (approvedManifestJson != null &&
+        (extensionId.isEmpty || trimmedUrl.isNotEmpty)) {
+      return const ExtensionInstallResult(
+        success: false,
+        errorMessage: 'An approved install is downloaded by extension ID',
       );
     }
     if (extensionId.isEmpty && trimmedUrl.isEmpty) {
@@ -318,10 +364,11 @@ class ExtensionService implements ExtensionServicePort {
           errorMessage: 'Downloaded CRX3 payload is empty',
         );
       }
-      return await installFromCrxBytes(
+      return await _installCrx(
         crxBytes,
         extensionIdHint: extensionId.isEmpty ? null : extensionId,
         profileId: profileId,
+        approvedManifestJson: approvedManifestJson,
       );
     } catch (e) {
       return ExtensionInstallResult(

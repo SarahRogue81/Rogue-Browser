@@ -78,6 +78,13 @@ class _StubWebViewController implements WebViewControllerPort {
       null;
 
   @override
+  Future<void> respondCwsCall(
+    String requestId, {
+    Object? result,
+    String? error,
+  }) async {}
+
+  @override
   Future<void> respondExtensionMessage(
     String requestId, {
     dynamic result,

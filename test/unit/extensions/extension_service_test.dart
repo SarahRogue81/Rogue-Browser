@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -10,7 +11,10 @@ import 'package:rogue_browser/src/contracts/models.dart';
 import 'package:rogue_browser/src/contracts/persistence_port.dart';
 import 'package:rogue_browser/src/contracts/platform_port.dart';
 import 'package:rogue_browser/src/contracts/webview_port.dart';
+import 'package:rogue_browser/src/extensions/crx3_parser.dart';
 import 'package:rogue_browser/src/extensions/extension_service.dart';
+
+import '../../fixtures/e2e/crx3_fixture_builder.dart' as fixtures;
 
 class _FakePlatformPort implements PlatformIntegrationPort {
   _FakePlatformPort(this.rootDir);
@@ -140,6 +144,13 @@ class _FakeWebViewController implements WebViewControllerPort {
     String messageJson,
   ) async =>
       null;
+
+  @override
+  Future<void> respondCwsCall(
+    String requestId, {
+    Object? result,
+    String? error,
+  }) async {}
 
   @override
   Future<void> respondExtensionMessage(
@@ -346,6 +357,98 @@ void main() {
       expect(requestedUri.toString(), contains('clients2.google.com'));
       expect(requestedUri.toString(), contains(cwsId));
       await service.dispose();
+    });
+
+    group('an approved Chrome Web Store install', () {
+      String manifest({List<String> hosts = const <String>[]}) =>
+          jsonEncode(<String, Object?>{
+            'manifest_version': 3,
+            'name': 'Approved',
+            'version': '1.0.0',
+            'permissions': <String>['storage'],
+            'host_permissions': hosts,
+          });
+      Uint8List crx(String manifestJson, String seed) =>
+          fixtures.buildCrx3FromEntries(<String, List<int>>{
+            'manifest.json': utf8.encode(manifestJson),
+          }, keySeed: seed);
+
+      Future<(ExtensionService, ExtensionInstallResult)> install(
+        Uint8List package,
+        String id,
+        String approved,
+      ) async {
+        final service = ExtensionService(
+          persistenceStore: store,
+          platformPort: platformPort,
+          crxDownloader: (uri) async => package,
+        );
+        final result = await service.installFromCws(
+          extensionId: id,
+          profileId: 'default',
+          approvedManifestJson: approved,
+        );
+        return (service, result);
+      }
+
+      test('installs a package that matches what was approved', () async {
+        final approved = manifest(hosts: <String>['https://a.example/*']);
+        final package = crx(approved, 'approved_ok');
+        final id = Crx3Parser.parseBytes(package).extensionId;
+        final (service, result) = await install(package, id, approved);
+        expect(result.success, isTrue, reason: result.errorMessage);
+        expect(service.installedExtensions.single.id, id);
+        await service.dispose();
+      });
+
+      test('refuses a package asking for more than was approved', () async {
+        final package = crx(
+          manifest(hosts: <String>['<all_urls>']),
+          'approved_more',
+        );
+        final id = Crx3Parser.parseBytes(package).extensionId;
+        final (service, result) = await install(
+          package,
+          id,
+          manifest(hosts: <String>['https://a.example/*']),
+        );
+        expect(result.success, isFalse);
+        expect(result.errorMessage, contains('<all_urls>'));
+        expect(service.installedExtensions, isEmpty);
+        expect(
+          Directory(p.join(tempRoot.path, 'extensions', id)).existsSync(),
+          isFalse,
+        );
+        await service.dispose();
+      });
+
+      test('refuses a package that is a different extension', () async {
+        final approved = manifest();
+        final package = crx(approved, 'approved_other');
+        final otherId = Crx3Parser.parseBytes(
+          crx(approved, 'approved_requested'),
+        ).extensionId;
+        final (service, result) = await install(package, otherId, approved);
+        expect(result.success, isFalse);
+        expect(result.errorMessage, contains('not $otherId'));
+        expect(service.installedExtensions, isEmpty);
+        await service.dispose();
+      });
+
+      test('refuses a page-supplied download URL', () async {
+        final service = ExtensionService(
+          persistenceStore: store,
+          platformPort: platformPort,
+          crxDownloader: (uri) async => fail('must not download'),
+        );
+        final result = await service.installFromCws(
+          extensionId: 'cjpalhdlnbpafiamejdnhcphjbkeiagm',
+          crxUrl: 'https://evil.example/x.crx',
+          approvedManifestJson: manifest(),
+        );
+        expect(result.success, isFalse);
+        await service.dispose();
+      });
     });
 
     test('rejects negative CRX3 fixtures without crashing or persisting', () async {

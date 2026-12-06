@@ -9,6 +9,7 @@ import '../../contracts/extension_port.dart';
 import '../../contracts/models.dart';
 import '../../contracts/platform_port.dart';
 import '../../contracts/webview_port.dart';
+import '../../extensions/cws_store_api.dart';
 import '../../extensions/extension_popup_sheet.dart';
 import '../../extensions/extension_service.dart';
 import '../../native/method_channel_downloads.dart';
@@ -19,6 +20,7 @@ import '../../routing/internal_url_router.dart';
 import '../../state/persistence_store.dart';
 import '../../state/profile_repository.dart';
 import '../../state/tab_manager.dart';
+import '../cws_dialogs.dart';
 import 'bookmarks_bar.dart';
 import 'browser_menu.dart';
 import 'browser_toolbar.dart';
@@ -508,6 +510,8 @@ class _BrowserShellState extends State<BrowserShell> {
         unawaited(_handleDownloadRequested(tab, event));
       case CwsInstallRequestedEvent():
         unawaited(_handleCwsInstallRequested(tab, event));
+      case CwsApiCallEvent():
+        unawaited(_handleCwsApiCall(tab, controller, extService, event));
       case ExtensionApiCallEvent():
         unawaited(_handleExtensionApiCall(tab, controller, extService, event));
       case FullscreenChangedEvent():
@@ -629,6 +633,63 @@ class _BrowserShellState extends State<BrowserShell> {
       );
     } else {
       _showSnack(result.errorMessage ?? 'Failed to install extension');
+    }
+  }
+
+  CwsStoreApi? _cwsStoreApi;
+
+  /// The Chrome Web Store's install / remove buttons (see [CwsStoreApi]).
+  Future<void> _handleCwsApiCall(
+    BrowserTab tab,
+    WebViewControllerPort controller,
+    ExtensionServicePort extService,
+    CwsApiCallEvent event,
+  ) async {
+    Object? result;
+    String? error;
+    if (!isCwsStoreOrigin(event.pageUrl)) {
+      error = 'Only the Chrome Web Store may use this API';
+    } else {
+      final api = _cwsStoreApi ??= CwsStoreApi(
+        extensions: extService,
+        confirmInstall: (prompt) async =>
+            mounted &&
+            !_disposed &&
+            await showCwsInstallDialog(context, prompt),
+        confirmUninstall: (ext) async =>
+            mounted && !_disposed && await showCwsUninstallDialog(context, ext),
+      );
+      try {
+        result = await api.handle(
+          event.method,
+          event.args,
+          profileId: tab.profileId,
+          incognito: tab.isIncognito,
+        );
+      } on CwsApiError catch (e) {
+        error = e.message;
+      } catch (e) {
+        error = e.toString();
+      }
+      if (mounted && !_disposed && event.method == 'completeInstall') {
+        _showSnack(
+          error ?? '${(result as Map?)?['name'] ?? 'Extension'} has been added',
+        );
+      }
+    }
+    if (!mounted ||
+        _disposed ||
+        !identical(_controllersByTabId[tab.id], controller)) {
+      return;
+    }
+    try {
+      await controller.respondCwsCall(
+        event.requestId,
+        result: result,
+        error: error,
+      );
+    } catch (_) {
+      // Controller may already be disposed.
     }
   }
 

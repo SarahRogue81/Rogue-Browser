@@ -52,6 +52,10 @@ abstract final class AppKeys {
   // Extensions / Downloads / Profile Toolbar
   static const Key extensionsMenuButton = Key('rb_extensions_menu_button');
   static const Key extensionsMenuPopover = Key('rb_extensions_menu_popover');
+  static const Key cwsInstallDialog = Key('rb_cws_install_dialog');
+  static const Key cwsInstallConfirm = Key('rb_cws_install_confirm');
+  static const Key cwsUninstallDialog = Key('rb_cws_uninstall_dialog');
+  static const Key cwsUninstallConfirm = Key('rb_cws_uninstall_confirm');
   static Key pinnedExtensionButton(String extId) => Key('rb_pinned_ext_$extId');
   static const Key downloadsButton = Key('rb_downloads_button');
   static const Key downloadsBubble = Key('rb_downloads_bubble');

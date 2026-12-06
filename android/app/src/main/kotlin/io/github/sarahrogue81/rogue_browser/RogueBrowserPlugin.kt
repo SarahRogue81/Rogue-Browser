@@ -1,7 +1,6 @@
 package io.github.sarahrogue81.rogue_browser
 
 import android.content.Intent
-import android.net.Uri
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -70,12 +69,6 @@ class RogueBrowserPlugin :
             url: String,
             profileId: String,
         ) {
-            // ExtensionScriptBridge injects buildCwsInterceptorJs() on CWS pages;
-            // pre-mark RogueWebViewClient's CWS_HOOK_JS guard so clicking "Add to Chrome"
-            // never emits duplicate onCwsInstallRequested events.
-            if (isCwsWebPage(url)) {
-                webView.evaluateJavascript("window.__rogueCwsHookInstalled = true;", null)
-            }
             SharedExtensionRuntime.scriptBridge.onPageFinished(webView, url, profileId)
         }
     }
@@ -229,18 +222,5 @@ class RogueBrowserPlugin :
         webViewFactory?.setActivity(null)
         downloadManager?.attachActivity(null)
         platformHandler?.attachActivity(null)
-    }
-
-    companion object {
-        private fun isCwsWebPage(url: String): Boolean {
-            val uri = try {
-                Uri.parse(url)
-            } catch (_: Exception) {
-                return false
-            }
-            val host = uri.host?.lowercase() ?: return false
-            return host == "chromewebstore.google.com" ||
-                (host == "chrome.google.com" && (uri.path?.startsWith("/webstore") == true))
-        }
     }
 }

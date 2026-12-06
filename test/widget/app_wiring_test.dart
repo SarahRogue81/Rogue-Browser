@@ -64,6 +64,13 @@ class _TestWebViewController implements WebViewControllerPort {
   }
 
   @override
+  Future<void> respondCwsCall(
+    String requestId, {
+    Object? result,
+    String? error,
+  }) async {}
+
+  @override
   Future<void> respondExtensionMessage(
     String requestId, {
     dynamic result,

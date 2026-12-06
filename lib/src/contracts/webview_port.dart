@@ -95,6 +95,13 @@ sealed class WebViewEvent {
           crxUrl: map['crxUrl'] as String?,
           pageUrl: map['pageUrl'] as String?,
         );
+      case 'onCwsApiCall':
+        return CwsApiCallEvent(
+          requestId: map['requestId'] as String? ?? '',
+          method: map['method'] as String? ?? '',
+          args: _parseArgs(map['args'], map['argsJson']),
+          pageUrl: map['pageUrl'] as String?,
+        );
       case 'onExtensionApiCall':
         return ExtensionApiCallEvent(
           requestId: map['requestId'] as String? ?? '',
@@ -209,6 +216,25 @@ final class CwsInstallRequestedEvent extends WebViewEvent {
   final String? pageUrl;
 }
 
+/// The Chrome Web Store page called `chrome.webstorePrivate` or
+/// `chrome.management` (provided by the native store shim). Answer with
+/// [WebViewControllerPort.respondCwsCall].
+final class CwsApiCallEvent extends WebViewEvent {
+  const CwsApiCallEvent({
+    required this.requestId,
+    required this.method,
+    this.args = const <String, dynamic>{},
+    this.pageUrl,
+  });
+
+  final String requestId;
+  final String method;
+  final Map<String, dynamic> args;
+
+  /// The origin of the calling page, as WebView reports it.
+  final String? pageUrl;
+}
+
 final class ExtensionApiCallEvent extends WebViewEvent {
   const ExtensionApiCallEvent({
     required this.requestId,
@@ -276,6 +302,13 @@ abstract interface class WebViewControllerPort {
     String extensionId,
     String messageJson,
   );
+
+  /// Answers a [CwsApiCallEvent]: [result] must be JSON-compatible.
+  Future<void> respondCwsCall(
+    String requestId, {
+    Object? result,
+    String? error,
+  });
   Future<void> dispose();
 }
 

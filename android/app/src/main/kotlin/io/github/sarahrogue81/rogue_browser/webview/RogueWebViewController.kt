@@ -20,10 +20,12 @@ import android.webkit.JavascriptInterface
 import android.webkit.URLUtil
 import android.webkit.WebSettings
 import android.webkit.WebView
+import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import io.github.sarahrogue81.rogue_browser.contracts.PageLifecycleHook
 import io.github.sarahrogue81.rogue_browser.extensions.ContentScriptBootstrap
+import io.github.sarahrogue81.rogue_browser.extensions.CwsInstallShim
 import io.github.sarahrogue81.rogue_browser.extensions.ExtensionCallerRegistry
 import io.github.sarahrogue81.rogue_browser.contracts.WebRequestHook
 import io.github.sarahrogue81.rogue_browser.media.MediaSessionCoordinator
@@ -182,6 +184,7 @@ class RogueWebViewController(
 
         webView.addJavascriptInterface(NativeJsBridge(), "__rogueNative")
         installContentScriptIsolation()
+        installCwsShim()
 
         if (initialUrl.isNotBlank() && initialUrl != "about:blank") {
             webRequestHookProvider()?.onAppNavigation(webView, initialUrl)
@@ -245,6 +248,14 @@ class RogueWebViewController(
                 val extensionId = call.argument<String>("extensionId") ?: ""
                 val messageJson = call.argument<String>("messageJson") ?: "null"
                 dispatchExtensionMessage(extensionId, messageJson) { result.success(it) }
+            }
+            "respondCwsCall" -> {
+                respondCwsCall(
+                    call.argument<String>("requestId") ?: "",
+                    call.argument<Any?>("result"),
+                    call.argument<String>("error"),
+                )
+                result.success(null)
             }
             "evaluateJavascript" -> {
                 val script = call.argument<String>("script") ?: ""
@@ -392,6 +403,13 @@ class RogueWebViewController(
             } catch (_: Exception) {
             }
         }
+        if (cwsShimInstalled) {
+            try {
+                WebViewCompat.removeWebMessageListener(webView, CwsInstallShim.CHANNEL_NAME)
+            } catch (_: Exception) {
+            }
+        }
+        pendingCwsCalls.clear()
         webView.destroy()
         onDisposed()
     }
@@ -543,6 +561,89 @@ class RogueWebViewController(
         }
     }
 
+    private var cwsShimInstalled = false
+
+    /** Chrome Web Store calls waiting for Dart, by the request ID Dart sees. */
+    private val pendingCwsCalls = object : LinkedHashMap<String, Pair<String, JavaScriptReplyProxy>>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<String, JavaScriptReplyProxy>>?) =
+            size > 64
+    }
+    private var cwsCallSeq = 0
+
+    /**
+     * Gives the Chrome Web Store the `chrome.webstorePrivate` and
+     * `chrome.management` APIs it installs through (see [CwsInstallShim]).
+     * Both the script and its channel exist only in documents from the
+     * store's origin.
+     */
+    private fun installCwsShim() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) ||
+            !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+        ) {
+            return
+        }
+        try {
+            val origins = setOf(CwsInstallShim.ORIGIN)
+            WebViewCompat.addWebMessageListener(webView, CwsInstallShim.CHANNEL_NAME, origins) {
+                    _, message, sourceOrigin, isMainFrame, replyProxy ->
+                onCwsMessage(message.data, sourceOrigin.toString(), isMainFrame, replyProxy)
+            }
+            WebViewCompat.addDocumentStartJavaScript(webView, CwsInstallShim.buildJs(chromeVersion()), origins)
+            cwsShimInstalled = true
+        } catch (_: Exception) {
+        }
+    }
+
+    /** The version of Chrome this WebView is, as Chrome reports itself. */
+    private fun chromeVersion(): String =
+        try {
+            WebViewCompat.getCurrentWebViewPackage(context)?.versionName
+        } catch (_: Exception) {
+            null
+        }?.takeIf { Regex("""\d+(\.\d+){1,3}""").matches(it) } ?: DEFAULT_CHROME_VERSION
+
+    private fun onCwsMessage(
+        data: String?,
+        sourceOrigin: String,
+        isMainFrame: Boolean,
+        replyProxy: JavaScriptReplyProxy,
+    ) {
+        if (disposed || data == null || !isMainFrame) return
+        if (!sourceOrigin.equals(CwsInstallShim.ORIGIN, ignoreCase = true)) return
+        val msg = try {
+            JSONObject(data)
+        } catch (_: Exception) {
+            return
+        }
+        cwsCallSeq += 1
+        val requestId = "cws_$cwsCallSeq"
+        pendingCwsCalls[requestId] = msg.optString("id") to replyProxy
+        eventSink?.success(
+            mapOf(
+                "type" to "onCwsApiCall",
+                "requestId" to requestId,
+                "method" to msg.optString("m"),
+                "argsJson" to (msg.optJSONObject("a")?.toString() ?: "{}"),
+                "pageUrl" to sourceOrigin,
+            ),
+        )
+    }
+
+    private fun respondCwsCall(requestId: String, value: Any?, error: String?) {
+        val (jsId, proxy) = pendingCwsCalls.remove(requestId) ?: return
+        val reply = JSONObject().put("id", jsId)
+        if (error != null) {
+            reply.put("error", error)
+        } else {
+            reply.put("result", JSONObject.wrap(value) ?: JSONObject.NULL)
+        }
+        try {
+            proxy.postMessage(reply.toString())
+        } catch (_: Exception) {
+            // The page has gone.
+        }
+    }
+
     /** A content script's API call, posted by the bootstrap (UI thread). */
     private fun onContentScriptMessage(data: String?, sourceOrigin: String, isMainFrame: Boolean) {
         if (disposed || data == null) return
@@ -679,32 +780,6 @@ class RogueWebViewController(
             }
         }
 
-        /** "Add to Chrome" on a Chrome Web Store page. Ignored on any other page. */
-        @JavascriptInterface
-        fun requestCwsInstall(
-            extensionId: String?,
-            crxUrl: String?,
-            @Suppress("UNUSED_PARAMETER") pageUrl: String?,
-        ) {
-            mainHandler.post {
-                if (disposed) return@post
-                val realUrl = try {
-                    webView.url
-                } catch (_: Exception) {
-                    null
-                } ?: return@post
-                if (!RogueWebViewClient.isCwsWebPage(realUrl)) return@post
-                eventSink?.success(
-                    mapOf(
-                        "type" to "onCwsInstallRequested",
-                        "extensionId" to (extensionId ?: ""),
-                        "crxUrl" to crxUrl,
-                        "pageUrl" to realUrl,
-                    ),
-                )
-            }
-        }
-
         @JavascriptInterface
         fun notifyMediaState(stateJson: String?) {
             mainHandler.post {
@@ -716,6 +791,9 @@ class RogueWebViewController(
     }
 
     companion object {
+        /** Reported to the Chrome Web Store if the WebView's version is unknown. */
+        private const val DEFAULT_CHROME_VERSION = "136.0.7103.0"
+
         const val DEFAULT_DESKTOP_USER_AGENT =
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"

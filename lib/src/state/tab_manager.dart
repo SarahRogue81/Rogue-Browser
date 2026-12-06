@@ -427,6 +427,7 @@ class TabManager extends ChangeNotifier {
       case FindResultEvent():
       case DownloadRequestedEvent():
       case CwsInstallRequestedEvent():
+      case CwsApiCallEvent():
       case ExtensionApiCallEvent():
       case FullscreenChangedEvent():
       case MediaStateChangedEvent():

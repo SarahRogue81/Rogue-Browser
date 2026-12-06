@@ -43,6 +43,7 @@ abstract interface class ExtensionServicePort {
     required String extensionId,
     String? crxUrl,
     String? profileId,
+    String? approvedManifestJson,
   });
   Future<void> uninstall(String extensionId);
   Future<void> setEnabled({

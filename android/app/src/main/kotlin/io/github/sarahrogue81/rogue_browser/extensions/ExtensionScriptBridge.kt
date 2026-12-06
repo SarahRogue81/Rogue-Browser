@@ -29,8 +29,8 @@ data class ProfileExtensionConfig(
 )
 
 /**
- * Injects MV3 content scripts and CSS into pages, and the CWS "Add to
- * Chrome" interceptor into Chrome Web Store pages.
+ * Injects MV3 content scripts and CSS into pages. (The Chrome Web Store's
+ * install buttons are served by [CwsInstallShim].)
  *
  * Content scripts run through the document-start bootstrap
  * ([ContentScriptBootstrap]) with a per-document token from [callers], so
@@ -46,9 +46,6 @@ class ExtensionScriptBridge internal constructor(
     private val manifestsByExtension = ConcurrentHashMap<String, String>()
     private val assetCache = ConcurrentHashMap<String, String>()
     private val mainHandler = Handler(Looper.getMainLooper())
-
-    @Volatile
-    var customCwsInterceptorJs: String? = null
 
     fun replaceProfileExtensions(profileId: String, extensions: List<ProfileExtensionConfig>) {
         extensionsByProfile[profileId] = extensions.toList()
@@ -96,11 +93,6 @@ class ExtensionScriptBridge internal constructor(
             return
         }
 
-        if (isChromeWebStoreUrl(uri)) {
-            val cwsJs = customCwsInterceptorJs ?: ChromeShimSupport.buildCwsInterceptorJs()
-            evaluateOnMain(webView, cwsJs)
-        }
-
         val extensions = extensionsByProfile[profileId] ?: return
         injectMatchingScripts(
             webView = webView,
@@ -121,11 +113,6 @@ class ExtensionScriptBridge internal constructor(
         val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return
         if (scheme != "http" && scheme != "https") {
             return
-        }
-
-        if (isChromeWebStoreUrl(uri)) {
-            val cwsJs = customCwsInterceptorJs ?: ChromeShimSupport.buildCwsInterceptorJs()
-            evaluateOnMain(webView, cwsJs)
         }
 
         val extensions = extensionsByProfile[profileId] ?: return
@@ -250,13 +237,6 @@ class ExtensionScriptBridge internal constructor(
                 assetCache.remove(key)
             }
         }
-    }
-
-    private fun isChromeWebStoreUrl(uri: Uri): Boolean {
-        val host = uri.host?.lowercase(Locale.ROOT) ?: return false
-        if (host == "chromewebstore.google.com") return true
-        val path = uri.path?.lowercase(Locale.ROOT) ?: ""
-        return host == "chrome.google.com" && path.startsWith("/webstore")
     }
 
     private fun evaluateOnMain(webView: WebView, script: String) {
@@ -728,56 +708,4 @@ $factory
 })();
 """.trimIndent()
     }
-
-    fun buildCwsInterceptorJs(): String = """
-(function () {
-  if (window.__rogueCwsInterceptorInstalled) return;
-  window.__rogueCwsInterceptorInstalled = true;
-  var EXT_ID_REGEX = /([a-p]{32})/;
-  function extractExtensionId(el) {
-    var node = el;
-    while (node && node !== document) {
-      if (node.getAttribute) {
-        var attrs = ['data-item-id', 'data-extension-id', 'href'];
-        for (var i = 0; i < attrs.length; i++) {
-          var val = node.getAttribute(attrs[i]);
-          if (val) {
-            var m = EXT_ID_REGEX.exec(val);
-            if (m) return m[1];
-          }
-        }
-      }
-      node = node.parentElement;
-    }
-    var urlMatch = EXT_ID_REGEX.exec(window.location.href || '');
-    return urlMatch ? urlMatch[1] : null;
-  }
-  function buildCrxDownloadUrl(extId) {
-    return 'https://clients2.google.com/service/update2/crx?response=redirect&prodversion=136.0.7103.0&acceptformat=crx2,crx3&x=id%3D' +
-      encodeURIComponent(extId) + '%26installsource%3Dondemand%26uc';
-  }
-  function isAddToChromeControl(target) {
-    var node = target;
-    for (var depth = 0; node && depth < 6; depth++) {
-      if (node.tagName === 'BUTTON' || (node.getAttribute && node.getAttribute('role') === 'button')) {
-        var label = ((node.innerText || node.textContent || '') + ' ' + (node.getAttribute('aria-label') || '')).trim().toLowerCase();
-        if (label.indexOf('add to chrome') !== -1 || label === 'install' || label.indexOf('add extension') !== -1) return node;
-      }
-      node = node.parentElement;
-    }
-    return null;
-  }
-  document.addEventListener('click', function (event) {
-    var btn = isAddToChromeControl(event.target);
-    if (!btn) return;
-    var extId = extractExtensionId(btn);
-    if (!extId) return;
-    if (window.__rogueNative && typeof window.__rogueNative.requestCwsInstall === 'function') {
-      event.preventDefault();
-      event.stopPropagation();
-      window.__rogueNative.requestCwsInstall(extId, buildCrxDownloadUrl(extId), window.location.href);
-    }
-  }, true);
-})();
-""".trimIndent()
 }

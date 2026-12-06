@@ -443,6 +443,26 @@ class FakeWebViewController implements WebViewControllerPort {
     return null;
   }
 
+  /// CWS answers sent back to the page.
+  final List<({String requestId, Object? result, String? error})>
+      cwsResponses = <({String requestId, Object? result, String? error})>[];
+
+  @override
+  Future<void> respondCwsCall(
+    String requestId, {
+    Object? result,
+    String? error,
+  }) async {
+    calls.add(
+      RecordedPortCall('respondCwsCall', <String, dynamic>{
+        'requestId': requestId,
+        'result': result,
+        'error': error,
+      }),
+    );
+    cwsResponses.add((requestId: requestId, result: result, error: error));
+  }
+
   @override
   Future<void> respondExtensionMessage(
     String requestId, {
@@ -1257,12 +1277,14 @@ class FakeExtensionServicePort implements ExtensionServicePort {
     required String extensionId,
     String? crxUrl,
     String? profileId,
+    String? approvedManifestJson,
   }) async {
     calls.add(
       RecordedPortCall('installFromCws', <String, dynamic>{
         'extensionId': extensionId,
         'crxUrl': crxUrl,
         'profileId': profileId,
+        'approvedManifestJson': approvedManifestJson,
       }),
     );
     final bytes = cwsPackagesById[extensionId];

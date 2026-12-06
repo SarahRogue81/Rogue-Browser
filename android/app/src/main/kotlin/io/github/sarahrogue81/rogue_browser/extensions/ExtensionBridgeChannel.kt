@@ -56,10 +56,6 @@ class ExtensionBridgeChannel(
 
         // The chrome API factory is native-only (ChromeShimSupport); Dart no
         // longer supplies one, so the token protocol has a single source.
-        val cwsJs = args["cwsInterceptorJs"] as? String
-        if (!cwsJs.isNullOrEmpty()) {
-            scriptBridge.customCwsInterceptorJs = cwsJs
-        }
 
         val rawExtensions = args["extensions"] as? List<*> ?: emptyList<Any?>()
         val allDnrRules = mutableListOf<CompiledDnrRule>()

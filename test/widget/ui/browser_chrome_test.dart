@@ -108,6 +108,13 @@ class _FakeWebViewController implements WebViewControllerPort {
       null;
 
   @override
+  Future<void> respondCwsCall(
+    String requestId, {
+    Object? result,
+    String? error,
+  }) async {}
+
+  @override
   Future<void> respondExtensionMessage(
     String requestId, {
     dynamic result,
@@ -387,6 +394,7 @@ class _FakeExtensionService implements ExtensionServicePort {
     required String extensionId,
     String? crxUrl,
     String? profileId,
+    String? approvedManifestJson,
   }) async {
     cwsCalls.add((
       extensionId: extensionId,
