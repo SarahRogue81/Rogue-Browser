@@ -1229,19 +1229,51 @@ class _BrowserShellState extends State<BrowserShell> {
 
   void _onExtensionInstalled(ExtensionRecord ext) {
     if (!mounted || _disposed) return;
-    final profileId = _profileRepo!.activeProfileId;
-    final box = _toolbarAnchorKey.currentContext?.findRenderObject();
-    final top = box is RenderBox && box.hasSize
-        ? box.localToGlobal(Offset(0, box.size.height)).dy + 4
-        : null;
-    unawaited(
-      showExtensionInstalledBubble(
-        context,
-        ext,
-        pinned: ext.isPinnedFor(profileId),
-        top: top,
-      ),
-    );
+    // After the next frame, so a newly pinned icon is on the toolbar.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _disposed) return;
+      final profileId = _profileRepo!.activeProfileId;
+      final toolbar = _toolbarAnchorKey.currentContext;
+      final box = toolbar?.findRenderObject();
+      final top = box is RenderBox && box.hasSize
+          ? box.localToGlobal(Offset(0, box.size.height)).dy + 4
+          : null;
+      // Chrome points the bubble at the extension's icon, or at the
+      // Extensions button when it isn't pinned.
+      final anchor =
+          _centerOfKeyed(toolbar, AppKeys.pinnedExtensionButton(ext.id)) ??
+          _centerOfKeyed(toolbar, AppKeys.extensionsMenuButton);
+      unawaited(
+        showExtensionInstalledBubble(
+          context,
+          ext,
+          pinned: ext.isPinnedFor(profileId),
+          top: top,
+          anchorX: anchor?.dx,
+        ),
+      );
+    });
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
+  /// The global centre of the widget keyed [key] under [root], if laid out.
+  static Offset? _centerOfKeyed(BuildContext? root, Key key) {
+    if (root == null) return null;
+    Offset? found;
+    void visit(Element e) {
+      if (found != null) return;
+      if (e.widget.key == key) {
+        final box = e.findRenderObject();
+        if (box is RenderBox && box.hasSize && box.attached) {
+          found = box.localToGlobal(box.size.center(Offset.zero));
+          return;
+        }
+      }
+      e.visitChildElements(visit);
+    }
+
+    (root as Element).visitChildElements(visit);
+    return found;
   }
 
   void _openExtensionToolbarMenu(ExtensionRecord ext, Offset position) {

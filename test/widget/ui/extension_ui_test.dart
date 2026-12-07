@@ -93,6 +93,50 @@ void main() {
     expect(find.byKey(AppKeys.extensionInstalledBubble), findsNothing);
   });
 
+  testWidgets('the added bubble fits its text and ends at the icon', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final ctx = await _host(tester);
+    showExtensionInstalledBubble(
+      ctx,
+      _ext(),
+      pinned: true,
+      top: 60,
+      anchorX: 1000,
+    );
+    await tester.pumpAndSettle();
+    final rect = tester.getRect(find.byKey(AppKeys.extensionInstalledBubble));
+    expect(rect.right, 1000);
+    expect(rect.top, 60);
+    // Just the text, not down to the bottom of the window.
+    final lastLine = tester.getRect(
+      find.text(
+        'Manage your extensions by clicking Extensions in the Tools menu.',
+      ),
+    );
+    expect(rect.bottom - lastLine.bottom, lessThanOrEqualTo(24));
+    expect(rect.width, lessThanOrEqualTo(360));
+    final material = tester.widget<Material>(
+      find.byKey(AppKeys.extensionInstalledBubble),
+    );
+    expect(
+      material.shape,
+      RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+    );
+
+    // Near the left edge it stays on screen.
+    await tester.tap(find.byKey(const Key('rb_ext_installed_bubble_close')));
+    await tester.pumpAndSettle();
+    showExtensionInstalledBubble(ctx, _ext(), pinned: true, anchorX: 100);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getRect(find.byKey(AppKeys.extensionInstalledBubble)).left,
+      greaterThanOrEqualTo(8),
+    );
+  });
+
   testWidgets('the toolbar icon menu sets site access like Chrome', (
     tester,
   ) async {

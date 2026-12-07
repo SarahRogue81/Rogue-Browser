@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -18,13 +19,16 @@ const String kSiteAccessHelpUrl =
     'https://support.google.com/chrome_webstore/answer/2664769'
     '?p=enable_extensions&rd=1#extensionpermissions';
 
-/// Chrome's extension-installed bubble, at the top right under the
-/// toolbar: "NAME has been added to Rogue Browser".
+/// Chrome's extension-installed bubble, under the toolbar: "NAME has been
+/// added to Rogue Browser". As tall as its text, with its right edge at
+/// [anchorX] (global), the centre of the extension's toolbar icon, or at
+/// the top right without one.
 Future<void> showExtensionInstalledBubble(
   BuildContext context,
   ExtensionRecord ext, {
   required bool pinned,
   double? top,
+  double? anchorX,
 }) {
   // Not modal, as in Chrome: a tap elsewhere closes it and still lands.
   final overlay = Overlay.of(context, rootOverlay: true);
@@ -39,72 +43,111 @@ Future<void> showExtensionInstalledBubble(
   entry = OverlayEntry(
     builder: (overlayContext) {
       final theme = Theme.of(overlayContext);
-      return SafeArea(
-        top: top == null,
-        child: Align(
-          alignment: Alignment.topRight,
+      final media = MediaQuery.of(overlayContext);
+      final screenWidth = media.size.width;
+      const margin = 8.0;
+      final bubble = TapRegion(
+        onTapOutside: (_) => close(),
+        child: Material(
+          key: AppKeys.extensionInstalledBubble,
+          elevation: 6,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          clipBehavior: Clip.antiAlias,
+          color: theme.colorScheme.surfaceContainerHigh,
           child: Padding(
-            // Under the toolbar, where Chrome anchors it.
-            padding: EdgeInsets.only(top: top ?? 52, right: 8, left: 8),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 360),
-              child: TapRegion(
-                onTapOutside: (_) => close(),
-                child: Material(
-                  key: AppKeys.extensionInstalledBubble,
-                  elevation: 6,
-                  borderRadius: BorderRadius.circular(12),
-                  color: theme.colorScheme.surfaceContainerHigh,
+            padding: const EdgeInsets.fromLTRB(16, 12, 4, 16),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: ExtensionIcon(extension: ext, size: 32),
+                ),
+                const SizedBox(width: 12),
+                Flexible(
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 4, 16),
-                    child: Row(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
-                        Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: ExtensionIcon(extension: ext, size: 32),
+                        Text(
+                          '${ext.name} has been added to $kBrowserProductName',
+                          style: theme.textTheme.titleSmall,
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              Text(
-                                '${ext.name} has been added to $kBrowserProductName',
-                                style: theme.textTheme.titleSmall,
-                              ),
-                              const SizedBox(height: 8),
-                              if (pinned && ext.popupPath != null) ...<Widget>[
-                                const Text(
-                                  'Use this extension by clicking on this icon.',
-                                ),
-                                const SizedBox(height: 4),
-                              ],
-                              const Text(
-                                'Manage your extensions by clicking Extensions in the Tools menu.',
-                              ),
-                            ],
+                        const SizedBox(height: 8),
+                        if (pinned && ext.popupPath != null) ...<Widget>[
+                          const Text(
+                            'Use this extension by clicking on this icon.',
                           ),
-                        ),
-                        IconButton(
-                          key: const Key('rb_ext_installed_bubble_close'),
-                          tooltip: 'Close',
-                          icon: const Icon(Icons.close, size: 18),
-                          onPressed: close,
+                          const SizedBox(height: 4),
+                        ],
+                        const Text(
+                          'Manage your extensions by clicking Extensions in the Tools menu.',
                         ),
                       ],
                     ),
                   ),
                 ),
-              ),
+                IconButton(
+                  key: const Key('rb_ext_installed_bubble_close'),
+                  tooltip: 'Close',
+                  icon: const Icon(Icons.close, size: 18),
+                  onPressed: close,
+                ),
+              ],
             ),
           ),
         ),
+      );
+      return CustomSingleChildLayout(
+        delegate: _BubbleLayout(
+          // Under the toolbar, where Chrome anchors it.
+          top: top ?? media.padding.top + 52,
+          anchorX: anchorX ?? screenWidth - margin,
+          margin: margin,
+        ),
+        child: bubble,
       );
     },
   );
   overlay.insert(entry);
   return done.future;
+}
+
+/// Puts the installed bubble [top] down with its right edge at [anchorX],
+/// kept [margin] inside the screen.
+class _BubbleLayout extends SingleChildLayoutDelegate {
+  _BubbleLayout({
+    required this.top,
+    required this.anchorX,
+    required this.margin,
+  });
+
+  final double top;
+  final double anchorX;
+  final double margin;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      BoxConstraints(
+        maxWidth: math.max(0, math.min(360, constraints.maxWidth - 2 * margin)),
+        maxHeight: math.max(0, constraints.maxHeight - top - margin),
+      );
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) {
+    final maxLeft = math.max(margin, size.width - margin - childSize.width);
+    final left = (anchorX - childSize.width).clamp(margin, maxLeft);
+    return Offset(left.toDouble(), top);
+  }
+
+  @override
+  bool shouldRelayout(_BubbleLayout old) =>
+      old.top != top || old.anchorX != anchorX || old.margin != margin;
 }
 
 /// Chrome's prompt for chrome.permissions.request. True if allowed.
