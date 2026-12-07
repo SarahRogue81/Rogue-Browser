@@ -88,6 +88,16 @@ internal object ContentScriptBootstrap {
   var TypeErrorCtor = TypeError;
   var StringCtor = String;
   var fnBind = Function.prototype.bind;
+  // chrome.storage quotas (Chrome's values).
+  var STORAGE_QUOTAS = {
+    __proto__: null,
+    local: { QUOTA_BYTES: 10485760 },
+    sync: {
+      QUOTA_BYTES: 102400, QUOTA_BYTES_PER_ITEM: 8192, MAX_ITEMS: 512,
+      MAX_WRITE_OPERATIONS_PER_HOUR: 1800, MAX_WRITE_OPERATIONS_PER_MINUTE: 120,
+      MAX_SUSTAINED_WRITE_OPERATIONS_PER_MINUTE: 1000000
+    }
+  };
   var fnToString = Function.prototype.toString;
   var dateToISOString = Date.prototype.toISOString;
   var consoleObj = W.console;
@@ -374,12 +384,21 @@ internal object ContentScriptBootstrap {
       put(area, 'clear', harden(function clear(callback) {
         return settle(call('storage', 'clear', { __proto__: null, area: areaName }), callback);
       }));
+      // Chrome's quotas, as constants on each area.
+      var quotas = STORAGE_QUOTAS[areaName];
+      if (quotas) {
+        var qk = keys(quotas);
+        for (var qi = 0; qi < qk.length; qi++) put(area, qk[qi], quotas[qk[qi]]);
+      }
       return area;
     }
 
+    // As in Chrome, content scripts get local, sync and managed (the
+    // read-only policy area), not session.
     var storage = create(null);
     put(storage, 'local', storageArea('local'));
     put(storage, 'sync', storageArea('sync'));
+    put(storage, 'managed', storageArea('managed'));
     put(storage, 'onChanged', onChanged.target);
 
     // chrome.i18n: messages are resolved natively, so getMessage is synchronous.

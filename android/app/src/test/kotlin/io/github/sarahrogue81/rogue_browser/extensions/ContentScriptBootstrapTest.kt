@@ -262,6 +262,27 @@ class ContentScriptBootstrapTest {
     }
 
     @Test
+    fun contentScriptsGetChromesStorageAreas() {
+        // LanguageTool's settings read storage.managed and use sync's quota
+        // before its welcome page or checker does anything.
+        runContentScript(
+            """
+            report('areas', typeof chrome.storage.local, typeof chrome.storage.sync,
+              typeof chrome.storage.managed, typeof chrome.storage.session);
+            report('quotas', chrome.storage.sync.QUOTA_BYTES_PER_ITEM, chrome.storage.sync.QUOTA_BYTES,
+              chrome.storage.sync.MAX_ITEMS, chrome.storage.local.QUOTA_BYTES);
+            chrome.storage.managed.get().then(function (r) { report('managed', JSON.stringify(r)); });
+            """.trimIndent(),
+        )
+        assertTrue(reported.contains("areas | object | object | object | undefined"))
+        assertTrue(reported.contains("quotas | 8192 | 102400 | 512 | 10485760"))
+        val get = posted.single()
+        assertEquals("managed", JSONObject(get.getString("a")).getString("area"))
+        deliver(get.getString("id"), "{}")
+        assertTrue(reported.contains("managed | {}"))
+    }
+
+    @Test
     fun pageCannotForgeAnswersOrMessages() {
         runContentScript(
             """

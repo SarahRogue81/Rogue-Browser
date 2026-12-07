@@ -726,7 +726,23 @@ internal object ChromeShimSupport {
     });
     runtimeApi.reload = function () { callApi('runtime', 'reload', { args: [] }); };
 
+    // Chrome's quotas, as constants on each area.
+    var storageQuotas = {
+      local: { QUOTA_BYTES: 10485760 },
+      session: { QUOTA_BYTES: 10485760 },
+      sync: {
+        QUOTA_BYTES: 102400, QUOTA_BYTES_PER_ITEM: 8192, MAX_ITEMS: 512,
+        MAX_WRITE_OPERATIONS_PER_HOUR: 1800, MAX_WRITE_OPERATIONS_PER_MINUTE: 120,
+        MAX_SUSTAINED_WRITE_OPERATIONS_PER_MINUTE: 1000000
+      }
+    };
     function createStorageArea(areaName) {
+      var area = createStorageAreaMethods(areaName);
+      var quotas = storageQuotas[areaName];
+      if (quotas) Object.keys(quotas).forEach(function (k) { area[k] = quotas[k]; });
+      return area;
+    }
+    function createStorageAreaMethods(areaName) {
       return {
         get: function (keys, callback) {
           var actualKeys = keys;

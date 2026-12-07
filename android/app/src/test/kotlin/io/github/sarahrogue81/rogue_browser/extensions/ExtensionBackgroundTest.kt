@@ -167,6 +167,20 @@ class ExtensionBackgroundTest {
     }
 
     @Test
+    fun storageAreasCarryChromesQuotas() {
+        load()
+        assertEquals(
+            "8192 102400 512 120 10485760 10485760 undefined",
+            ctx.eval(
+                "js",
+                "var s = chrome.storage; [s.sync.QUOTA_BYTES_PER_ITEM, s.sync.QUOTA_BYTES, s.sync.MAX_ITEMS," +
+                    " s.sync.MAX_WRITE_OPERATIONS_PER_MINUTE, s.local.QUOTA_BYTES, s.session.QUOTA_BYTES," +
+                    " s.managed.QUOTA_BYTES].map(String).join(' ')",
+            ).asString(),
+        )
+    }
+
+    @Test
     fun theGeneratedPageRunsTheDeclaredWorker() {
         val html = ExtensionBackgroundSupport.pageHtml(
             """{"background":{"service_worker":"js/bg worker.js","type":"module"}}""",

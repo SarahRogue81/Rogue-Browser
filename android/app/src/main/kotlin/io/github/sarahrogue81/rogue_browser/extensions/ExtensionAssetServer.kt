@@ -182,13 +182,16 @@ class ExtensionAssetServer internal constructor(
             "Cache-Control" to "no-store",
         )
 
-        if (mimeType == "text/html" && entry.manifestJson != null) {
+        // Only a page gets the chrome API: HTML fetched as data (a web
+        // page or content script fetch()ing a web-accessible template) is
+        // served as it is, as in Chrome.
+        val isDocument = generatedHtml != null ||
+            isDocumentLoad(isMainFrame, fetchDest, initiatorUrl, entry.extensionId)
+        if (mimeType == "text/html" && entry.manifestJson != null && isDocument) {
             val html = generatedHtml ?: target.readText(Charsets.UTF_8)
             // Only a document gets a token: a web page that fetch()es a
             // web-accessible HTML file must not read one out of it.
-            val token = if (viewKey != null &&
-                isDocumentLoad(isMainFrame, fetchDest, initiatorUrl, entry.extensionId)
-            ) {
+            val token = if (viewKey != null) {
                 callers.issuePageToken(viewKey, entry.extensionId, url)
             } else {
                 null
