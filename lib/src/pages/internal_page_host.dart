@@ -91,6 +91,7 @@ class InternalPageHost extends StatelessWidget {
               extensionService: extensionService,
               subpath: routeMatch.subpath,
               detailsId: routeMatch.queryParameters['id'],
+              errorsId: routeMatch.queryParameters['errors'],
               onNavigate: onNavigate,
               onOpenNewTab: onOpenNewTab,
             );

@@ -12,6 +12,7 @@ import 'package:rogue_browser/src/contracts/persistence_port.dart';
 import 'package:rogue_browser/src/contracts/platform_port.dart';
 import 'package:rogue_browser/src/contracts/webview_port.dart';
 import 'package:rogue_browser/src/extensions/crx3_parser.dart';
+import 'package:rogue_browser/src/extensions/extension_error_log.dart';
 import 'package:rogue_browser/src/extensions/extension_service.dart';
 
 import '../../fixtures/e2e/crx3_fixture_builder.dart' as fixtures;
@@ -1674,6 +1675,50 @@ void main() {
             ),
           ),
         );
+      });
+
+      test('errors a worker reports are kept for its Errors view', () async {
+        Future<void> report(String id, String message) async {
+          final completer = Completer<ByteData?>();
+          await messenger.handlePlatformMessage(
+            kExtensionsMethodChannel,
+            const StandardMethodCodec().encodeMethodCall(
+              MethodCall('onExtensionError', <String, Object?>{
+                'profileId': 'p1',
+                'extensionId': id,
+                'message': message,
+                'source': 'chrome-extension://$id/bg.js',
+                'line': 7,
+                'context':
+                    'chrome-extension://$id/_generated_background_page.html',
+              }),
+            ),
+            completer.complete,
+          );
+          await completer.future;
+        }
+
+        await report(extId, 'Uncaught TypeError: x is not a function');
+        // Nothing is kept for an extension that isn't installed.
+        await report('abcdefghijklmnopabcdefghijklmnop', 'stray');
+        final errors = service.errorLog.errorsFor(extId);
+        expect(errors.single.message, 'Uncaught TypeError: x is not a function');
+        expect(errors.single.source, 'chrome-extension://$extId/bg.js');
+        expect(errors.single.line, 7);
+        expect(
+          service.errorLog.errorsFor('abcdefghijklmnopabcdefghijklmnop'),
+          isEmpty,
+        );
+
+        for (var i = 0; i < ExtensionErrorLog.maxPerExtension + 5; i++) {
+          await report(extId, 'e$i');
+        }
+        final kept = service.errorLog.errorsFor(extId);
+        expect(kept.length, ExtensionErrorLog.maxPerExtension);
+        expect(kept.last.message, 'e${ExtensionErrorLog.maxPerExtension + 4}');
+
+        await service.uninstall(extId);
+        expect(service.errorLog.errorsFor(extId), isEmpty);
       });
 
       test('exist only with the permission Chrome requires', () async {

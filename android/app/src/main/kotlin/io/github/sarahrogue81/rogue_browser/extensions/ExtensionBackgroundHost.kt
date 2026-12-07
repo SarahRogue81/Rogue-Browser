@@ -200,6 +200,21 @@ internal class ExtensionBackgroundHost(
             webView.webChromeClient = object : WebChromeClient() {
                 override fun onConsoleMessage(message: ConsoleMessage): Boolean {
                     Log.d(TAG, "[$extensionId] ${message.message()} (${message.sourceId()}:${message.lineNumber()})")
+                    // For the Errors view on the extensions page, as in Chrome:
+                    // console.error, uncaught exceptions and failed loads.
+                    if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR && !destroyed) {
+                        channel.invokeMethod(
+                            "onExtensionError",
+                            mapOf(
+                                "profileId" to profileId,
+                                "extensionId" to extensionId,
+                                "message" to message.message(),
+                                "source" to message.sourceId(),
+                                "line" to message.lineNumber(),
+                                "context" to url,
+                            ),
+                        )
+                    }
                     return true
                 }
             }

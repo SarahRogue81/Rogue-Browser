@@ -18,6 +18,7 @@ import 'crx3_parser.dart';
 import 'cws_store_api.dart';
 import 'dnr_compiler.dart';
 import 'extension_alarms.dart';
+import 'extension_error_log.dart';
 import 'extension_i18n.dart';
 import 'mv3_manifest.dart';
 
@@ -129,6 +130,10 @@ class ExtensionService implements ExtensionServicePort {
   /// Whether this engine runs extensions' background service workers (the
   /// browser does; an installed web app's engine does not).
   final bool _hostBackgrounds;
+
+  /// Errors the extensions' service workers reported (the Errors view in
+  /// Developer mode).
+  final ExtensionErrorLog errorLog = ExtensionErrorLog();
 
   /// runtime.onInstalled to deliver to each profile's worker: extension ID
   /// to the event's arguments and the profiles that already got it.
@@ -576,6 +581,7 @@ class ExtensionService implements ExtensionServicePort {
     }
     await _alarms.removeExtension(extensionId);
     _installEvents.remove(extensionId);
+    errorLog.clear(extensionId);
     _sessionStorage.removeWhere((k, _) => k.startsWith('$extensionId/'));
     _contextMenus.removeWhere((k, _) => k.startsWith('$extensionId/'));
     _clickGrants.removeWhere((k, _) => k.startsWith('$extensionId/'));
@@ -899,6 +905,22 @@ class ExtensionService implements ExtensionServicePort {
 
   /// A call from an extension's background worker (ExtensionBackgroundHost).
   Future<dynamic> _onNativeCall(MethodCall call) async {
+    if (call.method == 'onExtensionError') {
+      final a = Map<String, dynamic>.from(call.arguments as Map);
+      final id = a['extensionId'] as String? ?? '';
+      if (_findRecord(id) == null) return null;
+      errorLog.add(
+        id,
+        ExtensionError(
+          message: a['message'] as String? ?? '',
+          context: a['context'] as String? ?? '',
+          source: a['source'] as String? ?? '',
+          line: (a['line'] as num?)?.toInt() ?? 0,
+          time: DateTime.now(),
+        ),
+      );
+      return null;
+    }
     if (call.method != 'onBackgroundApiCall') {
       throw MissingPluginException();
     }
@@ -1640,6 +1662,7 @@ class ExtensionService implements ExtensionServicePort {
   /// Releases internal stream resources when the service is torn down.
   Future<void> dispose() async {
     _alarms.dispose();
+    errorLog.dispose();
     await _newInstalls.close();
     await _extensionsController.close();
   }

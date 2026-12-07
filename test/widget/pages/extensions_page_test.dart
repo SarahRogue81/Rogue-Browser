@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:rogue_browser/src/contracts/app_keys.dart';
 import 'package:rogue_browser/src/contracts/extension_port.dart';
 import 'package:rogue_browser/src/contracts/models.dart';
+import 'package:rogue_browser/src/extensions/extension_error_log.dart';
 import 'package:rogue_browser/src/pages/extensions_page.dart';
 
 class _FakeExtensionService implements ExtensionServicePort {
@@ -207,6 +208,8 @@ Future<List<String>> _pump(
   Size size = const Size(1280, 900),
   String subpath = '',
   String? detailsId,
+  String? errorsId,
+  ExtensionErrorLog? errorLog,
   List<String>? newTabs,
 }) async {
   final navigated = <String>[];
@@ -220,6 +223,8 @@ Future<List<String>> _pump(
         extensionService: service,
         subpath: subpath,
         detailsId: detailsId,
+        errorsId: errorsId,
+        errorLog: errorLog,
         onNavigate: navigated.add,
         onOpenNewTab: newTabs?.add,
       ),
@@ -420,6 +425,53 @@ void main() {
       await service.dispose();
     },
   );
+
+  testWidgets('Developer mode shows Errors, as Chrome does', (tester) async {
+    const id = 'abcdefghijklmnopabcdefghijklmnop';
+    final service = _FakeExtensionService(<ExtensionRecord>[_record()]);
+    final log = ExtensionErrorLog();
+    addTearDown(log.dispose);
+    service.devMode = true;
+    final navigated = await _pump(tester, service, errorLog: log);
+    // None yet: no button.
+    expect(find.byKey(const Key('rb_ext_errors_$id')), findsNothing);
+
+    log.add(
+      id,
+      ExtensionError(
+        message: 'Uncaught TypeError: x is not a function',
+        context: 'chrome-extension://$id/_generated_background_page.html',
+        source: 'chrome-extension://$id/bg.js',
+        line: 7,
+        time: DateTime.utc(2026),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('rb_ext_errors_$id')));
+    expect(navigated.last, 'rb://extensions?errors=$id');
+
+    await _pump(tester, service, errorLog: log, errorsId: id);
+    expect(find.byKey(const Key('rb_ext_errors')), findsOneWidget);
+    expect(find.text('Uncaught TypeError: x is not a function'), findsOneWidget);
+    expect(
+      find.text('Context: service worker\nchrome-extension://$id/bg.js:7'),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const Key('rb_ext_errors_clear')));
+    await tester.pumpAndSettle();
+    expect(find.text('No errors'), findsOneWidget);
+    expect(log.errorsFor(id), isEmpty);
+
+    // Without Developer mode, no button.
+    service.devMode = false;
+    log.add(
+      id,
+      ExtensionError(message: 'e', context: '', time: DateTime.utc(2026)),
+    );
+    await _pump(tester, service, errorLog: log);
+    expect(find.byKey(const Key('rb_ext_errors_$id')), findsNothing);
+    await service.dispose();
+  });
 
   testWidgets('empty, error, null service and narrow screens', (tester) async {
     await _pump(tester, null, size: const Size(240, 400));

@@ -9,6 +9,7 @@ import '../contracts/app_keys.dart';
 import '../contracts/extension_port.dart';
 import '../contracts/models.dart';
 import '../extensions/cws_store_api.dart';
+import '../extensions/extension_error_log.dart';
 import '../extensions/extension_service.dart';
 import '../ui/extension_icon.dart';
 
@@ -23,6 +24,8 @@ class ExtensionsPage extends StatefulWidget {
     this.extensionService,
     this.subpath = '',
     this.detailsId,
+    this.errorsId,
+    this.errorLog,
     this.onNavigate,
     this.onOpenNewTab,
   });
@@ -35,6 +38,12 @@ class ExtensionsPage extends StatefulWidget {
 
   /// The extension whose details to show (`?id=`).
   final String? detailsId;
+
+  /// The extension whose errors to show (`?errors=`, Developer mode).
+  final String? errorsId;
+
+  /// Where the Errors view reads from; the service's own by default.
+  final ExtensionErrorLog? errorLog;
   final ValueChanged<String>? onNavigate;
   final ValueChanged<String>? onOpenNewTab;
 
@@ -68,6 +77,11 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
 
   ExtensionServicePort? get _service => widget.extensionService;
   bool get _devMode => _service?.developerModeFor(widget.profileId) ?? false;
+  ExtensionErrorLog? get _errorLog {
+    final service = _service;
+    return widget.errorLog ??
+        (service is ExtensionService ? service.errorLog : null);
+  }
 
   @override
   void dispose() {
@@ -267,6 +281,19 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
     if (snapshot.hasError) {
       return const Center(child: Text('Unable to load extensions.'));
     }
+    final errorsId = widget.errorsId;
+    final log = _errorLog;
+    if (errorsId != null && errorsId.isNotEmpty && log != null) {
+      final ext = extensions.where((e) => e.id == errorsId).firstOrNull;
+      if (ext != null) {
+        return _ErrorsView(
+          key: ValueKey<String>('errors_$errorsId'),
+          extension: ext,
+          log: log,
+          onBack: () => _navigate(RbRoutes.extensions),
+        );
+      }
+    }
     final detailsId = widget.detailsId;
     if (detailsId != null && detailsId.isNotEmpty) {
       final ext = extensions.where((e) => e.id == detailsId).firstOrNull;
@@ -387,8 +414,12 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
                         profileId: widget.profileId,
                         service: service,
                         developerMode: _devMode,
+                        errorLog: _errorLog,
                         onDetails: () =>
                             _navigate('${RbRoutes.extensions}?id=${ext.id}'),
+                        onErrors: () => _navigate(
+                          '${RbRoutes.extensions}?errors=${ext.id}',
+                        ),
                       ),
                     ),
                 ],
@@ -584,6 +615,8 @@ class _ExtensionCard extends StatefulWidget {
     required this.service,
     required this.developerMode,
     required this.onDetails,
+    this.errorLog,
+    this.onErrors,
   });
 
   final ExtensionRecord extension;
@@ -591,6 +624,8 @@ class _ExtensionCard extends StatefulWidget {
   final ExtensionServicePort? service;
   final bool developerMode;
   final VoidCallback onDetails;
+  final ExtensionErrorLog? errorLog;
+  final VoidCallback? onErrors;
 
   @override
   State<_ExtensionCard> createState() => _ExtensionCardState();
@@ -691,6 +726,22 @@ class _ExtensionCardState extends State<_ExtensionCard> {
                             : _remove,
                         child: const Text('Remove'),
                       ),
+                      // Chrome's Developer-mode "Errors", once there are any.
+                      if (widget.developerMode && widget.errorLog != null)
+                        ListenableBuilder(
+                          listenable: widget.errorLog!,
+                          builder: (context, _) =>
+                              widget.errorLog!.errorsFor(ext.id).isEmpty
+                              ? const SizedBox.shrink()
+                              : OutlinedButton(
+                                  key: Key('rb_ext_errors_${ext.id}'),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: theme.colorScheme.error,
+                                  ),
+                                  onPressed: widget.onErrors,
+                                  child: const Text('Errors'),
+                                ),
+                        ),
                     ],
                   ),
                 ),
@@ -1258,6 +1309,95 @@ class _ShortcutsView extends StatelessWidget {
               ),
             ),
       ],
+    );
+  }
+}
+
+/// Chrome's Errors page for one extension (Developer mode): what its
+/// service worker reported, newest first, and "Clear all".
+class _ErrorsView extends StatelessWidget {
+  const _ErrorsView({
+    super.key,
+    required this.extension,
+    required this.log,
+    required this.onBack,
+  });
+
+  final ExtensionRecord extension;
+  final ExtensionErrorLog log;
+  final VoidCallback onBack;
+
+  static String _context(String url) =>
+      url.endsWith('/_generated_background_page.html') ? 'service worker' : url;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return ListenableBuilder(
+      listenable: log,
+      builder: (context, _) {
+        final errors = log.errorsFor(extension.id).reversed.toList();
+        return ListView(
+          key: const Key('rb_ext_errors'),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                IconButton(
+                  key: const Key('rb_ext_errors_back'),
+                  tooltip: 'Back',
+                  icon: const Icon(Icons.arrow_back),
+                  onPressed: onBack,
+                ),
+                const SizedBox(width: 8),
+                ExtensionIcon(extension: extension, size: 24),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    extension.name,
+                    style: theme.textTheme.titleMedium,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                TextButton(
+                  key: const Key('rb_ext_errors_clear'),
+                  onPressed: errors.isEmpty
+                      ? null
+                      : () => log.clear(extension.id),
+                  child: const Text('Clear all'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Card.outlined(
+              margin: EdgeInsets.zero,
+              child: errors.isEmpty
+                  ? const Padding(
+                      padding: EdgeInsets.all(20),
+                      child: Text('No errors'),
+                    )
+                  : Column(
+                      children: <Widget>[
+                        for (var i = 0; i < errors.length; i++) ...<Widget>[
+                          if (i > 0) const Divider(height: 1),
+                          ListTile(
+                            leading: Icon(
+                              Icons.error_outline,
+                              color: theme.colorScheme.error,
+                            ),
+                            title: SelectableText(errors[i].message),
+                            subtitle: SelectableText(
+                              'Context: ${_context(errors[i].context)}'
+                              '${errors[i].source.isEmpty ? '' : '\n${errors[i].source}:${errors[i].line}'}',
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+            ),
+          ],
+        );
+      },
     );
   }
 }
