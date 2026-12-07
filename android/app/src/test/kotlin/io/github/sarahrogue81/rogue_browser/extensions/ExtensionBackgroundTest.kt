@@ -211,4 +211,40 @@ class ExtensionBackgroundTest {
         )
         assertFalse(reported.contains("error"))
     }
+
+    @Test
+    fun aWorkerThatCannotStartSaysWhyInTheConsole() {
+        ctx.eval("js", "var location = { href: 'chrome-extension://$ext/x', origin: 'chrome-extension://$ext' };")
+        ctx.eval(
+            "js",
+            """
+            var listeners = {};
+            window.addEventListener = function (t, f) { (listeners[t] = listeners[t] || []).push(f); };
+            window.dispatchEvent = function (e) { (listeners[e.type] || []).forEach(function (f) { f(e); }); };
+            window.Event = function (t) { this.type = t; };
+            window.console = { error: function (m) { report('console.error', m); } };
+            delete window.__rogueNative;
+            """.trimIndent(),
+        )
+        ctx.eval("js", ExtensionBackgroundSupport.preludeJs(isModule = true))
+        // The worker script fails to load; then the page finishes.
+        ctx.eval(
+            "js",
+            """
+            listeners.error.forEach(function (f) {
+              f({ target: { tagName: 'SCRIPT', src: 'chrome-extension://$ext/bg.js' } });
+              f({ target: window });
+            });
+            window.__rogueBackgroundLoaded();
+            """.trimIndent(),
+        )
+        assertEquals(
+            listOf(
+                "console.error | Service worker registration failed: the script at " +
+                    "'chrome-extension://$ext/bg.js' failed to load.",
+                "console.error | Service worker registration failed: the browser bridge is missing.",
+            ),
+            reported,
+        )
+    }
 }

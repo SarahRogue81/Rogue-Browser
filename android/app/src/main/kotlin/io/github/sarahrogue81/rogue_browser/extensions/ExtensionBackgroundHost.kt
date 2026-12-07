@@ -186,6 +186,22 @@ internal class ExtensionBackgroundHost(
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
                     request.url.toString() != url
 
+                override fun onReceivedHttpError(
+                    view: WebView,
+                    request: WebResourceRequest,
+                    errorResponse: WebResourceResponse,
+                ) {
+                    reportLoadFailure(request.url.toString(), "${errorResponse.statusCode} ${errorResponse.reasonPhrase ?: ""}".trim())
+                }
+
+                override fun onReceivedError(
+                    view: WebView,
+                    request: WebResourceRequest,
+                    error: android.webkit.WebResourceError,
+                ) {
+                    reportLoadFailure(request.url.toString(), error.description?.toString() ?: "error ${error.errorCode}")
+                }
+
                 override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                     // Like a crashed worker: start it again on its next event.
                     main.post {
@@ -202,24 +218,47 @@ internal class ExtensionBackgroundHost(
                     Log.d(TAG, "[$extensionId] ${message.message()} (${message.sourceId()}:${message.lineNumber()})")
                     // For the Errors view on the extensions page, as in Chrome:
                     // console.error, uncaught exceptions and failed loads.
-                    if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR && !destroyed) {
-                        channel.invokeMethod(
-                            "onExtensionError",
-                            mapOf(
-                                "profileId" to profileId,
-                                "extensionId" to extensionId,
-                                "message" to message.message(),
-                                "source" to message.sourceId(),
-                                "line" to message.lineNumber(),
-                                "context" to url,
-                            ),
-                        )
+                    if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                        reportError(message.message(), message.sourceId(), message.lineNumber())
                     }
                     return true
                 }
             }
             assetServer.onAppNavigation(webView, url)
             webView.loadUrl(url)
+            // A worker that never finishes starting holds its events and
+            // messages forever: say so where Chrome would.
+            main.postDelayed({
+                if (!destroyed && !ready && pages[key] === this) {
+                    reportError(
+                        "Service worker registration failed: the service worker didn't finish " +
+                            "starting within ${START_TIMEOUT_MS / 1000} seconds.",
+                        "chrome-extension://$extensionId/${config.serviceWorker}",
+                        0,
+                    )
+                }
+            }, START_TIMEOUT_MS)
+        }
+
+        /** For the Errors view on the extensions page (see ExtensionErrorLog). */
+        fun reportError(message: String, source: String, line: Int) {
+            if (destroyed) return
+            channel.invokeMethod(
+                "onExtensionError",
+                mapOf(
+                    "profileId" to profileId,
+                    "extensionId" to extensionId,
+                    "message" to message,
+                    "source" to source,
+                    "line" to line,
+                    "context" to url,
+                ),
+            )
+        }
+
+        private fun reportLoadFailure(requestUrl: String, reason: String) {
+            val what = if (requestUrl == url) "the service worker's page" else requestUrl
+            reportError("Service worker registration failed: couldn't load $what ($reason).", requestUrl, 0)
         }
 
         fun fire(name: String, argsJson: String) {
@@ -331,6 +370,7 @@ internal class ExtensionBackgroundHost(
     companion object {
         private const val TAG = "RogueExtBackground"
         private const val REPLY_TIMEOUT_MS = 5 * 60 * 1000L
+        private const val START_TIMEOUT_MS = 10_000L
 
         /** A JavaScript literal for a value from Dart (maps, lists, scalars). */
         fun jsLiteral(value: Any?): String = when (value) {

@@ -72,6 +72,14 @@ internal object ExtensionBackgroundSupport {
     fun preludeJs(isModule: Boolean): String = """
 (function () {
   var g = window;
+  // A script that fails to load (the worker, or one it imports) shows in
+  // the extension's Errors, as Chrome's "Service worker registration failed".
+  g.addEventListener('error', function (e) {
+    var el = e && e.target;
+    if (el && el !== g && el.tagName === 'SCRIPT') {
+      console.error('Service worker registration failed: the script at \'' + el.src + '\' failed to load.');
+    }
+  }, true);
   function load(url) {
     var abs = new URL(String(url), location.href).href;
     var xhr = new XMLHttpRequest();
@@ -105,7 +113,11 @@ internal object ExtensionBackgroundSupport {
       e.waitUntil = function () {};
       try { g.dispatchEvent(e); } catch (err) { console.error(err); }
     });
-    if (g.__rogueNative && typeof g.__rogueNative.backgroundReady === 'function') g.__rogueNative.backgroundReady();
+    if (g.__rogueNative && typeof g.__rogueNative.backgroundReady === 'function') {
+      g.__rogueNative.backgroundReady();
+    } else {
+      console.error('Service worker registration failed: the browser bridge is missing.');
+    }
   };
 })();
 """.trimIndent()
