@@ -97,6 +97,24 @@ class ExtensionAssetAuthorizationTest {
     }
 
     @Test
+    fun theHeadersWebViewSendsForAWorkersModuleScriptAreAllowed() {
+        // Seen on a device: LanguageTool's module worker was refused.
+        val host = Any()
+        ExtensionBackgroundSupport.registerHostView(host, ext)
+        server.navigationGuard.recordMainFrame(host, "$base/_generated_background_page.html", ext)
+        val from = DnrRequestInterceptor.initiatorFromHeaders(mapOf("Origin" to "chrome-extension://"))
+        assertTrue(allowed("background.js", initiator = from, mainFrame = false, view = host))
+        // The same from a tab showing the extension's popup.
+        server.navigationGuard.recordMainFrame(tab, "$base/popup.html", ext)
+        assertTrue(allowed("chunks/a.js", initiator = from, mainFrame = false))
+        // A frame of another extension that names itself is still refused.
+        val framed = DnrRequestInterceptor.initiatorFromHeaders(
+            mapOf("Origin" to "chrome-extension://", "Referer" to "chrome-extension://$other/frame.html"),
+        )
+        assertFalse(allowed("chunks/a.js", initiator = framed, mainFrame = false))
+    }
+
+    @Test
     fun aBackgroundHostLoadsItsOwnWorkerScripts() {
         val host = Any()
         ExtensionBackgroundSupport.registerHostView(host, ext.uppercase())

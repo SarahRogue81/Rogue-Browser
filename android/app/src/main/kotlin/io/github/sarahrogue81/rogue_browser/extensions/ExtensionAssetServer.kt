@@ -275,9 +275,10 @@ class ExtensionAssetServer internal constructor(
             }
             // The extension's own page, which may not name itself: its
             // origin is opaque in WebView, so a CORS request (a module
-            // script, import(), fetch) carries "Origin: null" and a
-            // Referer, if any, WebView doesn't make a URL of. Only a web
-            // page or another extension's page (in a frame) is refused.
+            // script, import(), fetch) carries "Origin: chrome-extension://"
+            // or "null" (see initiatorFromHeaders) and a Referer, if any,
+            // that may not be a URL. Only a web page or another extension's
+            // page (in a frame) that names itself is refused.
             val ownPage = navigationGuard.mainFrameExtensionId(viewKey) == entry.extensionId ||
                 ExtensionBackgroundSupport.hostExtensionOf(viewKey) == entry.extensionId
             if (ownPage &&

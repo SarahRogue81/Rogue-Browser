@@ -603,8 +603,20 @@ class DnrRequestInterceptor(
         /** The request's initiator: its Origin, else its Referer. */
         internal fun initiatorFromHeaders(headers: Map<String, String>?): String? {
             if (headers == null) return null
-            return headerValue(headers, "Origin")?.takeIf { it != "null" }
-                ?: headerValue(headers, "Referer")
+            return headerValue(headers, "Origin")?.takeIf { !isUnnamedOrigin(it) }
+                ?: headerValue(headers, "Referer")?.takeIf { !isUnnamedOrigin(it) }
+        }
+
+        /**
+         * An origin that names no site: "null", or the bare scheme WebView
+         * sends for its chrome-extension pages ("chrome-extension://"),
+         * whose origins are opaque to it.
+         */
+        private fun isUnnamedOrigin(value: String): Boolean {
+            val v = value.trim()
+            if (v == "null") return true
+            val sep = v.indexOf("://")
+            return sep > 0 && v.substring(sep + 3).trimEnd('/').isEmpty()
         }
 
         private fun headerValue(headers: Map<String, String>, name: String): String? =

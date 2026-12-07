@@ -320,6 +320,13 @@ class DnrRequestInterceptorTest {
         // Opaque origins (sandboxed frames, data: URLs) send "null".
         assertEquals("https://b.test/p", initiatorFromHeaders(mapOf("Origin" to "null", "Referer" to "https://b.test/p")))
         assertNull(initiatorFromHeaders(mapOf("Origin" to "null")))
+        // WebView's origin for its chrome-extension pages names no extension.
+        assertNull(initiatorFromHeaders(mapOf("Origin" to "chrome-extension://")))
+        assertEquals(
+            "chrome-extension://abc/p.html",
+            initiatorFromHeaders(mapOf("Origin" to "chrome-extension://", "Referer" to "chrome-extension://abc/p.html")),
+        )
+        assertNull(initiatorFromHeaders(mapOf("Origin" to "chrome-extension://", "Referer" to "chrome-extension://")))
         assertNull(initiatorFromHeaders(mapOf("Origin" to "  ")))
         assertNull(initiatorFromHeaders(null))
     }
