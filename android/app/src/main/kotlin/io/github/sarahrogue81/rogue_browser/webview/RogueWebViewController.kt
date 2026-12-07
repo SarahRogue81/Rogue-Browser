@@ -78,10 +78,7 @@ class RogueWebViewController(
         controlAction = { action ->
             mainHandler.post {
                 if (!disposed) {
-                    webView.evaluateJavascript(
-                        "window.__rogueMediaControl && window.__rogueMediaControl(${JSONObject.quote(action)});",
-                        null,
-                    )
+                    webView.evaluateJavascript(PageIdentity.mediaControlJs(action), null)
                 }
             }
         },
@@ -182,7 +179,10 @@ class RogueWebViewController(
             }
         }
 
-        webView.addJavascriptInterface(NativeJsBridge(), "__rogueNative")
+        webView.addJavascriptInterface(NativeJsBridge(), PageIdentity.BRIDGE_NAME)
+        // First, so the bridge is gone and window.chrome is Chrome's before
+        // any other script runs.
+        installPageIdentity()
         installContentScriptIsolation()
         installCwsShim()
 
@@ -396,7 +396,7 @@ class RogueWebViewController(
         chromeClient.dispose()
         mediaSessionCoordinator.dispose()
         webView.stopLoading()
-        webView.removeJavascriptInterface("__rogueNative")
+        webView.removeJavascriptInterface(PageIdentity.BRIDGE_NAME)
         if (contentScriptIsolation) {
             try {
                 WebViewCompat.removeWebMessageListener(webView, ContentScriptBootstrap.CHANNEL_NAME)
@@ -558,6 +558,15 @@ class RogueWebViewController(
             callers.markIsolationReady(webView)
         } catch (_: Exception) {
             // Leave content scripts off rather than run them unprotected.
+        }
+    }
+
+    /** See [PageIdentity]. */
+    private fun installPageIdentity() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        try {
+            WebViewCompat.addDocumentStartJavaScript(webView, PageIdentity.JS, setOf("*"))
+        } catch (_: Exception) {
         }
     }
 

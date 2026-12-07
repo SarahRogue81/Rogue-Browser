@@ -17,10 +17,11 @@ import org.json.JSONObject
  *    native message channel, so later changes by the page do not affect it.
  *  - It defines three non-configurable, read-only globals the page can
  *    neither replace nor shadow (a top-level `let` of the same name is a
- *    SyntaxError): `__rogueRunContentScript`, `__rogueDeliver`,
- *    `__rogueDispatch`.
+ *    SyntaxError): [RUN], [DELIVER] and [DISPATCH]. Their names are
+ *    random for each run of the app, so a page can't test for a fixed
+ *    name that marks this browser, and they aren't enumerable.
  *  - Each content script is evaluated as
- *    `__rogueRunContentScript(token, id, manifest, i18n, idle, function (chrome) {...})`.
+ *    `RUN(token, id, manifest, i18n, idle, function (chrome) {...})`.
  *    The token (see [ExtensionCallerRegistry]) appears only in that source,
  *    which the page cannot read, and every native call must carry it.
  *  - The `chrome` object, its namespaces and functions have no prototype, so
@@ -33,9 +34,10 @@ import org.json.JSONObject
  *    `catch`, `finally` and `constructor`, and results carry an own `then`,
  *    so a page-patched `Promise.prototype` or `Object.prototype.then` does
  *    not see results.
- *  - Answers and messages are delivered only through `__rogueDeliver` and
- *    `__rogueDispatch`, which need the token; the page can neither read nor
- *    forge them. `window.chrome` is not set.
+ *  - Answers and messages are delivered only through [DELIVER] and
+ *    [DISPATCH], which need the token; the page can neither read nor
+ *    forge them. The extension API is not put on `window.chrome` (which
+ *    is Chrome's page object; see PageIdentity).
  *
  * What remains: the content script's own code still uses the page's
  * built-ins and DOM, so anything it passes to them (or reads from a data
@@ -46,6 +48,22 @@ import org.json.JSONObject
 internal object ContentScriptBootstrap {
     /** Name of the WebMessageListener object the bootstrap captures. */
     const val CHANNEL_NAME = "__rogueExtChannel"
+
+    /** A global name nobody can predict, new for each run of the app. */
+    private fun randomName(): String {
+        val rng = java.security.SecureRandom()
+        val letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        return "_" + (1..16).map { letters[rng.nextInt(letters.length)] }.joinToString("")
+    }
+
+    /** Runs a content script: `RUN(token, id, manifest, i18n, idle, fn)`. */
+    val RUN: String = randomName()
+
+    /** Delivers native's answer to a content script's call. */
+    val DELIVER: String = randomName()
+
+    /** Dispatches a runtime message to a page's content scripts. */
+    val DISPATCH: String = randomName()
 
     val JS: String = """
 (function () {
@@ -79,7 +97,7 @@ internal object ContentScriptBootstrap {
   var channel = W.$CHANNEL_NAME;
   var channelPost = channel ? channel.postMessage : undefined;
 
-  if (apply(hasOwn, W, ['__rogueRunContentScript'])) return;
+  if (apply(hasOwn, W, ['$RUN'])) return;
   var i18nFactory = ${ExtensionI18nSupport.FACTORY_JS};
   var i18nDeps = {
     __proto__: null, hasOwn: hasOwn, keys: keys, create: create, apply: apply,
@@ -468,9 +486,9 @@ internal object ContentScriptBootstrap {
   function expose(name, fn) {
     defineProperty(W, name, hidden(freeze(fn)));
   }
-  expose('__rogueRunContentScript', runContentScript);
-  expose('__rogueDeliver', deliver);
-  expose('__rogueDispatch', dispatch);
+  expose('$RUN', runContentScript);
+  expose('$DELIVER', deliver);
+  expose('$DISPATCH', dispatch);
 })();
 """.trimIndent()
 
@@ -489,7 +507,7 @@ internal object ContentScriptBootstrap {
         val manifestLiteral = manifestJson.trim().ifEmpty { "{}" }
         // The body goes inside a function whose only parameter is chrome; a
         // trailing line comment in the body cannot swallow the closing brace.
-        return "__rogueRunContentScript(" +
+        return "$RUN(" +
             JSONObject.quote(token) + ", " +
             JSONObject.quote(extensionId) + ", " +
             manifestLiteral + ", " +
@@ -501,7 +519,7 @@ internal object ContentScriptBootstrap {
 
     /** Native answer to a content script's call, for `evaluateJavascript`. */
     fun buildDeliverJs(token: String, jsRequestId: String, resultJson: String?, error: String?): String =
-        "__rogueDeliver(" +
+        "$DELIVER(" +
             JSONObject.quote(token) + ", " +
             JSONObject.quote(jsRequestId) + ", " +
             (resultJson?.let { JSONObject.quote(it) } ?: "null") + ", " +
@@ -509,7 +527,7 @@ internal object ContentScriptBootstrap {
 
     /** A runtime message to an extension's content scripts, for `evaluateJavascript`. */
     fun buildDispatchJs(token: String, messageJson: String, senderJson: String): String =
-        "__rogueDispatch(" +
+        "$DISPATCH(" +
             JSONObject.quote(token) + ", " +
             JSONObject.quote(messageJson) + ", " +
             JSONObject.quote(senderJson) + ");"

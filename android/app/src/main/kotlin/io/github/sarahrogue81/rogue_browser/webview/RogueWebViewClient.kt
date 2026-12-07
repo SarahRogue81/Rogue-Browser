@@ -84,8 +84,6 @@ class RogueWebViewClient(
         val resolvedUrl = url ?: ""
         pageLifecycleHookProvider()?.onPageFinished(view, resolvedUrl, profileIdProvider())
 
-        view.evaluateJavascript(MEDIA_OBSERVER_JS, null)
-
         emitEvent(
             mapOf(
                 "type" to "onPageFinished",
@@ -149,78 +147,5 @@ class RogueWebViewClient(
             return host == "chromewebstore.google.com" ||
                 (host == "chrome.google.com" && (uri.path?.startsWith("/webstore") == true))
         }
-
-        private const val MEDIA_OBSERVER_JS = """
-            (function() {
-              if (window.__rogueMediaObserverInstalled) return;
-              window.__rogueMediaObserverInstalled = true;
-
-              function readMediaState() {
-                var els = Array.prototype.slice.call(document.querySelectorAll('video, audio'));
-                var hasAudio = false;
-                var hasVideo = false;
-                var isPlaying = false;
-                var isMuted = true;
-                els.forEach(function(el) {
-                  if (el.tagName === 'VIDEO') hasVideo = true;
-                  if (el.tagName === 'AUDIO' || el.tagName === 'VIDEO') hasAudio = true;
-                  if (!el.paused && !el.ended && el.readyState > 0) {
-                    isPlaying = true;
-                  }
-                  if (!el.muted && el.volume > 0) {
-                    isMuted = false;
-                  }
-                });
-                if (els.length === 0) isMuted = false;
-                var md = (navigator.mediaSession && navigator.mediaSession.metadata) || null;
-                var title = (md && md.title) || document.title || '';
-                var artist = (md && md.artist) || location.hostname || '';
-                var artworkUrl = (md && md.artwork && md.artwork.length > 0) ? md.artwork[0].src : null;
-                return {
-                  isPlaying: isPlaying,
-                  isMuted: isMuted,
-                  hasAudio: hasAudio,
-                  hasVideo: hasVideo,
-                  title: title,
-                  artist: artist,
-                  artworkUrl: artworkUrl
-                };
-              }
-
-              var notifyTimer = null;
-              function scheduleNotify() {
-                if (notifyTimer) clearTimeout(notifyTimer);
-                notifyTimer = setTimeout(function() {
-                  try {
-                    if (window.__rogueNative && window.__rogueNative.notifyMediaState) {
-                      window.__rogueNative.notifyMediaState(JSON.stringify(readMediaState()));
-                    }
-                  } catch (e) {}
-                }, 120);
-              }
-
-              window.__rogueMediaControl = function(action) {
-                var els = Array.prototype.slice.call(document.querySelectorAll('video, audio'));
-                els.forEach(function(el) {
-                  try {
-                    if (action === 'play') {
-                      var p = el.play();
-                      if (p && p.catch) p.catch(function(){});
-                    } else if (action === 'pause') {
-                      el.pause();
-                    } else if (action === 'stop') {
-                      el.pause();
-                      el.currentTime = 0;
-                    }
-                  } catch (e) {}
-                });
-                scheduleNotify();
-              };
-
-              ['play', 'pause', 'ended', 'volumechange', 'loadedmetadata'].forEach(function(evt) {
-                document.addEventListener(evt, scheduleNotify, true);
-              });
-            })();
-        """
     }
 }

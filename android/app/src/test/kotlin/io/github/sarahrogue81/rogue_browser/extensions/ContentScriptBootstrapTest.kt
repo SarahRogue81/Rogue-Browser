@@ -175,7 +175,7 @@ class ContentScriptBootstrapTest {
 
     @Test
     fun pageCannotReplaceShadowOrRemoveTheEntryPoints() {
-        for (name in listOf("__rogueRunContentScript", "__rogueDeliver", "__rogueDispatch")) {
+        for (name in listOf(ContentScriptBootstrap.RUN, ContentScriptBootstrap.DELIVER, ContentScriptBootstrap.DISPATCH)) {
             eval("var saved_$name = $name;")
             eval("window.$name = function () { leak('replaced'); };")
             eval("try { delete window.$name; } catch (e) {}")
@@ -271,9 +271,9 @@ class ContentScriptBootstrapTest {
         )
         val id = posted.single().getString("id")
         // The page knows the request ID scheme but not the token.
-        eval("__rogueDeliver('ffffffffffffffffffffffffffffffff', '$id', '{\"k\":\"forged\"}', null);")
-        eval("__rogueDeliver(undefined, '$id', '{\"k\":\"forged\"}', null);")
-        assertNull(eval("__rogueDispatch('nope', '{\"x\":\"forged\"}', '{}')").let { if (it.isNull) null else it })
+        eval("${ContentScriptBootstrap.DELIVER}('ffffffffffffffffffffffffffffffff', '$id', '{\"k\":\"forged\"}', null);")
+        eval("${ContentScriptBootstrap.DELIVER}(undefined, '$id', '{\"k\":\"forged\"}', null);")
+        assertNull(eval("${ContentScriptBootstrap.DISPATCH}('nope', '{\"x\":\"forged\"}', '{}')").let { if (it.isNull) null else it })
         assertTrue(reported.isEmpty())
 
         deliver(id, """{"k":"real"}""")
@@ -290,7 +290,7 @@ class ContentScriptBootstrapTest {
         // native rejects; it never gets the real port.
         eval(
             """
-            __rogueRunContentScript('page-made-up', '$ext', {}, {}, false, function (c) {
+            ${ContentScriptBootstrap.RUN}('page-made-up', '$ext', {}, {}, false, function (c) {
               c.storage.local.get('k');
             });
             """.trimIndent(),
