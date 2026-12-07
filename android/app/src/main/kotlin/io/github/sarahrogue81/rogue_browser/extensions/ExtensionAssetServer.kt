@@ -273,8 +273,15 @@ class ExtensionAssetServer internal constructor(
             if (isMainFrame && navigationGuard.isAllowedMainFrame(viewKey, requestUrl)) {
                 return true
             }
-            if (initiator == null &&
-                navigationGuard.mainFrameExtensionId(viewKey) == entry.extensionId
+            // The extension's own page, which may not name itself: its
+            // origin is opaque in WebView, so a CORS request (a module
+            // script, import(), fetch) carries "Origin: null" and a
+            // Referer, if any, WebView doesn't make a URL of. Only a web
+            // page or another extension's page (in a frame) is refused.
+            val ownPage = navigationGuard.mainFrameExtensionId(viewKey) == entry.extensionId ||
+                ExtensionBackgroundSupport.hostExtensionOf(viewKey) == entry.extensionId
+            if (ownPage &&
+                (initiator == null || !isWebOrOtherExtension(initiator.scheme))
             ) {
                 return true
             }
@@ -304,6 +311,13 @@ class ExtensionAssetServer internal constructor(
         }
         return false
     }
+
+    /** A scheme web content or another extension's page would have. */
+    private fun isWebOrOtherExtension(scheme: String?): Boolean =
+        when (scheme?.lowercase(Locale.ROOT)) {
+            "http", "https", "ws", "wss", "chrome-extension" -> true
+            else -> false
+        }
 
     private fun injectHeadShim(html: String, shimJs: String): String {
         val safeJs = shimJs.replace(Regex("</script", RegexOption.IGNORE_CASE), "<\\/script")

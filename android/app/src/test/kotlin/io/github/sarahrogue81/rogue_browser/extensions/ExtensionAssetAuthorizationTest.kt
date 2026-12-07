@@ -81,6 +81,36 @@ class ExtensionAssetAuthorizationTest {
     }
 
     @Test
+    fun anExtensionPagesCorsRequestsWorkThoughItsOriginIsOpaque() {
+        // WebView gives chrome-extension pages an opaque origin: a module
+        // script, import() or fetch() says "Origin: null" (dropped) and a
+        // Referer that isn't a web or extension URL, or none.
+        server.navigationGuard.recordMainFrame(tab, "$base/popup.html", ext)
+        assertTrue(allowed("chunks/a.js", initiator = "about:client", mainFrame = false))
+        assertTrue(allowed("chunks/a.js", initiator = "null", mainFrame = false))
+        // A web page or another extension's page framed in it still can't.
+        assertFalse(allowed("chunks/a.js", initiator = "https://evil.test/", mainFrame = false))
+        assertFalse(allowed("chunks/a.js", initiator = "chrome-extension://$other/x.html", mainFrame = false))
+        // Nor a tab that has moved on to the web.
+        server.navigationGuard.noteWebMainFrame(tab)
+        assertFalse(allowed("chunks/a.js", initiator = "about:client", mainFrame = false))
+    }
+
+    @Test
+    fun aBackgroundHostLoadsItsOwnWorkerScripts() {
+        val host = Any()
+        ExtensionBackgroundSupport.registerHostView(host, ext.uppercase())
+        // Even before (or without) its page being recorded.
+        assertTrue(allowed("background.js", initiator = "about:client", mainFrame = false, view = host))
+        assertTrue(allowed("background.js", initiator = null, mainFrame = false, view = host))
+        assertFalse(allowed("background.js", initiator = "https://evil.test/", mainFrame = false, view = host))
+        // Another extension's host gets nothing private.
+        val otherHost = Any()
+        ExtensionBackgroundSupport.registerHostView(otherHost, other)
+        assertFalse(allowed("background.js", initiator = null, mainFrame = false, view = otherHost))
+    }
+
+    @Test
     fun anotherExtensionsPageGetsNoAccess() {
         server.navigationGuard.recordMainFrame(tab, "chrome-extension://$other/page.html", other)
         assertFalse(allowed("options.html", mainFrame = false))

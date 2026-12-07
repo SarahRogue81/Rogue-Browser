@@ -10,14 +10,20 @@ internal object ExtensionBackgroundSupport {
     /** The name Chrome reserves for generated background pages. */
     const val PAGE_PATH = "_generated_background_page.html"
 
-    private val hostViews = java.util.Collections.synchronizedMap(java.util.WeakHashMap<Any, Boolean>())
+    private val hostViews = java.util.Collections.synchronizedMap(java.util.WeakHashMap<Any, String>())
 
-    /** Marks [view] as a background host, the only kind of view served [PAGE_PATH]. */
-    fun registerHostView(view: Any) {
-        hostViews[view] = true
+    /**
+     * Marks [view] as [extensionId]'s background host, the only kind of
+     * view served [PAGE_PATH]. It shows only that extension's worker page.
+     */
+    fun registerHostView(view: Any, extensionId: String) {
+        hostViews[view] = extensionId.lowercase(java.util.Locale.ROOT)
     }
 
     fun isHostView(view: Any?): Boolean = view != null && hostViews.containsKey(view)
+
+    /** The extension whose worker [view] hosts, if it is a background host. */
+    fun hostExtensionOf(view: Any?): String? = view?.let { hostViews[it] }
 
     /** The worker's script path and whether it is a module, from the manifest. */
     fun workerOf(manifestJson: String?): Pair<String, Boolean>? {

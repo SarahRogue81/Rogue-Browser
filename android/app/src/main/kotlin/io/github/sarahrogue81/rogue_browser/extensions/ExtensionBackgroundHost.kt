@@ -170,7 +170,7 @@ internal class ExtensionBackgroundHost(
         private val replies = HashMap<String, (Map<String, Any?>) -> Unit>()
 
         init {
-            ExtensionBackgroundSupport.registerHostView(webView)
+            ExtensionBackgroundSupport.registerHostView(webView, extensionId)
             webView.settings.javaScriptEnabled = true
             webView.settings.domStorageEnabled = true
             io.github.sarahrogue81.rogue_browser.webview.BrowserIdentity.apply(
@@ -191,7 +191,10 @@ internal class ExtensionBackgroundHost(
                     request: WebResourceRequest,
                     errorResponse: WebResourceResponse,
                 ) {
-                    reportLoadFailure(request.url.toString(), "${errorResponse.statusCode} ${errorResponse.reasonPhrase ?: ""}".trim())
+                    val status = "${errorResponse.statusCode} ${errorResponse.reasonPhrase ?: ""}".trim()
+                    // Who asked: what decides a 403 from the asset server.
+                    val from = DnrRequestInterceptor.initiatorFromHeaders(request.requestHeaders)
+                    reportLoadFailure(request.url.toString(), if (from != null) "$status; requested by $from" else status)
                 }
 
                 override fun onReceivedError(
