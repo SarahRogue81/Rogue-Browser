@@ -1,0 +1,321 @@
+import 'dart:convert';
+
+import 'package:flutter/widgets.dart';
+
+import 'models.dart';
+
+const String kWebViewPlatformViewType = 'rogue_browser/webview';
+
+String webViewMethodChannelName(int viewId) => 'rogue_browser/webview/$viewId';
+
+String webViewEventChannelName(int viewId) =>
+    'rogue_browser/webview/$viewId/events';
+
+enum WebViewEditCommand {
+  cut,
+  copy,
+  paste,
+  selectAll,
+}
+
+@immutable
+class WebViewCreationParams {
+  const WebViewCreationParams({
+    required this.tabId,
+    required this.profileId,
+    this.incognito = false,
+    this.initialUrl = 'about:blank',
+    this.userAgent = kDefaultDesktopUserAgent,
+    this.isPwa = false,
+  });
+
+  final String tabId;
+  final String profileId;
+  final bool incognito;
+  final String initialUrl;
+  final String userAgent;
+  final bool isPwa;
+
+  Map<String, dynamic> toCreationParams() {
+    return <String, dynamic>{
+      'tabId': tabId,
+      'profileId': profileId,
+      'incognito': incognito,
+      'initialUrl': initialUrl,
+      'userAgent': userAgent,
+      'isPwa': isPwa,
+    };
+  }
+}
+
+sealed class WebViewEvent {
+  const WebViewEvent();
+
+  factory WebViewEvent.fromMap(Map<String, dynamic> map) {
+    final type = map['type'] as String?;
+    switch (type) {
+      case 'onPageStarted':
+        return PageStartedEvent(map['url'] as String? ?? '');
+      case 'onPageFinished':
+        return PageFinishedEvent(
+          map['url'] as String? ?? '',
+          title: map['title'] as String?,
+          canGoBack: map['canGoBack'] as bool?,
+          canGoForward: map['canGoForward'] as bool?,
+        );
+      case 'onProgressChanged':
+        return ProgressChangedEvent(
+          (map['progress'] as num?)?.toInt() ?? 0,
+        );
+      case 'onTitleChanged':
+        return TitleChangedEvent(map['title'] as String? ?? '');
+      case 'onFaviconChanged':
+        return FaviconChangedEvent(
+          faviconUrl: map['faviconUrl'] as String?,
+          faviconBase64: map['faviconBase64'] as String?,
+        );
+      case 'onFindResult':
+        final rawResult = map['result'];
+        final resultMap = rawResult is Map
+            ? Map<String, dynamic>.from(rawResult)
+            : map;
+        return FindResultEvent(FindResult.fromJson(resultMap));
+      case 'onDownloadRequested':
+        return DownloadRequestedEvent(
+          url: map['url'] as String? ?? '',
+          suggestedFilename: map['suggestedFilename'] as String?,
+          mimeType: map['mimeType'] as String?,
+          contentDisposition: map['contentDisposition'] as String?,
+          contentLength: (map['contentLength'] as num?)?.toInt(),
+          userAgent: map['userAgent'] as String?,
+        );
+      case 'onCwsInstallRequested':
+        return CwsInstallRequestedEvent(
+          extensionId: map['extensionId'] as String? ?? '',
+          crxUrl: map['crxUrl'] as String?,
+          pageUrl: map['pageUrl'] as String?,
+        );
+      case 'onCwsApiCall':
+        return CwsApiCallEvent(
+          requestId: map['requestId'] as String? ?? '',
+          method: map['method'] as String? ?? '',
+          args: _parseArgs(map['args'], map['argsJson']),
+          pageUrl: map['pageUrl'] as String?,
+        );
+      case 'onExtensionApiCall':
+        return ExtensionApiCallEvent(
+          requestId: map['requestId'] as String? ?? '',
+          extensionId: map['extensionId'] as String? ?? '',
+          namespace: map['namespace'] as String? ?? '',
+          method: map['method'] as String? ?? '',
+          args: _parseArgs(map['args'], map['argsJson']),
+          pageUrl: map['pageUrl'] as String?,
+        );
+      case 'onFullscreenChanged':
+        return FullscreenChangedEvent(map['isFullscreen'] as bool? ?? false);
+      case 'onMediaStateChanged':
+        final rawState = map['state'];
+        final stateMap = rawState is Map
+            ? Map<String, dynamic>.from(rawState)
+            : map;
+        return MediaStateChangedEvent(MediaState.fromJson(stateMap));
+      default:
+        throw ArgumentError.value(type, 'type', 'Unknown WebViewEvent type');
+    }
+  }
+
+  static Map<String, dynamic> _parseArgs(dynamic args, dynamic argsJson) {
+    if (args is Map) {
+      return Map<String, dynamic>.from(args);
+    }
+    if (argsJson is String && argsJson.isNotEmpty) {
+      final decoded = jsonDecode(argsJson);
+      if (decoded is Map) {
+        return Map<String, dynamic>.from(decoded);
+      }
+    }
+    return const <String, dynamic>{};
+  }
+}
+
+final class PageStartedEvent extends WebViewEvent {
+  const PageStartedEvent(this.url);
+
+  final String url;
+}
+
+final class PageFinishedEvent extends WebViewEvent {
+  const PageFinishedEvent(
+    this.url, {
+    this.title,
+    this.canGoBack,
+    this.canGoForward,
+  });
+
+  final String url;
+  final String? title;
+  final bool? canGoBack;
+  final bool? canGoForward;
+}
+
+final class ProgressChangedEvent extends WebViewEvent {
+  const ProgressChangedEvent(this.progress);
+
+  final int progress;
+}
+
+final class TitleChangedEvent extends WebViewEvent {
+  const TitleChangedEvent(this.title);
+
+  final String title;
+}
+
+final class FaviconChangedEvent extends WebViewEvent {
+  const FaviconChangedEvent({
+    this.faviconUrl,
+    this.faviconBase64,
+  });
+
+  final String? faviconUrl;
+  final String? faviconBase64;
+}
+
+final class FindResultEvent extends WebViewEvent {
+  const FindResultEvent(this.result);
+
+  final FindResult result;
+}
+
+final class DownloadRequestedEvent extends WebViewEvent {
+  const DownloadRequestedEvent({
+    required this.url,
+    this.suggestedFilename,
+    this.mimeType,
+    this.contentDisposition,
+    this.contentLength,
+    this.userAgent,
+  });
+
+  final String url;
+  final String? suggestedFilename;
+  final String? mimeType;
+  final String? contentDisposition;
+  final int? contentLength;
+  final String? userAgent;
+}
+
+final class CwsInstallRequestedEvent extends WebViewEvent {
+  const CwsInstallRequestedEvent({
+    required this.extensionId,
+    this.crxUrl,
+    this.pageUrl,
+  });
+
+  final String extensionId;
+  final String? crxUrl;
+  final String? pageUrl;
+}
+
+/// The Chrome Web Store page called `chrome.webstorePrivate` or
+/// `chrome.management` (provided by the native store shim). Answer with
+/// [WebViewControllerPort.respondCwsCall].
+final class CwsApiCallEvent extends WebViewEvent {
+  const CwsApiCallEvent({
+    required this.requestId,
+    required this.method,
+    this.args = const <String, dynamic>{},
+    this.pageUrl,
+  });
+
+  final String requestId;
+  final String method;
+  final Map<String, dynamic> args;
+
+  /// The origin of the calling page, as WebView reports it.
+  final String? pageUrl;
+}
+
+final class ExtensionApiCallEvent extends WebViewEvent {
+  const ExtensionApiCallEvent({
+    required this.requestId,
+    required this.extensionId,
+    required this.namespace,
+    required this.method,
+    this.args = const <String, dynamic>{},
+    this.pageUrl,
+  });
+
+  final String requestId;
+  final String extensionId;
+  final String namespace;
+  final String method;
+  final Map<String, dynamic> args;
+
+  /// URL of the page that made the call, as reported by the native WebView.
+  final String? pageUrl;
+}
+
+final class FullscreenChangedEvent extends WebViewEvent {
+  const FullscreenChangedEvent(this.isFullscreen);
+
+  final bool isFullscreen;
+}
+
+final class MediaStateChangedEvent extends WebViewEvent {
+  const MediaStateChangedEvent(this.state);
+
+  final MediaState state;
+}
+
+abstract interface class WebViewControllerPort {
+  int get viewId;
+  Stream<WebViewEvent> get events;
+
+  Future<void> loadUrl(String url, {Map<String, String>? headers});
+  Future<void> reload();
+  Future<void> stopLoading();
+  Future<void> goBack();
+  Future<void> goForward();
+  Future<String?> evaluateJavascript(String script);
+  Future<void> setUserAgent(String userAgent);
+  Future<void> setProfileContext(String profileId, {bool incognito = false});
+  Future<void> findAllAsync(String query);
+  Future<void> findNext({bool forward = true});
+  Future<void> clearMatches();
+  Future<void> printPage({String? jobName});
+  Future<void> execEditCommand(WebViewEditCommand command);
+  Future<String?> saveWebArchive(String filePath);
+  Future<String?> captureHtml();
+  Future<bool> enterPip();
+  Future<void> respondExtensionMessage(
+    String requestId, {
+    dynamic result,
+    String? error,
+  });
+
+  /// Delivers a runtime message to [extensionId]'s receivers in this WebView:
+  /// its own page if one is showing, else its content scripts (through the
+  /// native bootstrap, never through a global the web page could define).
+  /// [messageJson] is the JSON-encoded message. Returns the JSON of the
+  /// synchronous response, or null.
+  Future<String?> dispatchExtensionMessage(
+    String extensionId,
+    String messageJson,
+  );
+
+  /// Answers a [CwsApiCallEvent]: [result] must be JSON-compatible.
+  Future<void> respondCwsCall(
+    String requestId, {
+    Object? result,
+    String? error,
+  });
+  Future<void> dispose();
+}
+
+abstract interface class WebViewFactory {
+  Widget buildView({
+    Key? key,
+    required WebViewCreationParams params,
+    required void Function(WebViewControllerPort controller) onControllerCreated,
+  });
+}

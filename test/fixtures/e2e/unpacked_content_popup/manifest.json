@@ -1,0 +1,39 @@
+{
+  "manifest_version": 3,
+  "name": "Rogue E2E Content & Popup",
+  "version": "1.2.0",
+  "description": "Synthetic MV3 content script (all run_at phases + exclude_matches + CSS) and popup exercising chrome.storage/runtime/tabs.",
+  "permissions": ["storage", "tabs"],
+  "host_permissions": ["<all_urls>"],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Rogue Content & Popup",
+    "default_icon": {
+      "48": "icon48.png"
+    }
+  },
+  "icons": {
+    "48": "icon48.png"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://*.example.com/*", "http://*.example.com/*"],
+      "exclude_matches": ["https://admin.example.com/*"],
+      "js": ["content_start.js"],
+      "css": ["content.css"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://*.example.com/*"],
+      "exclude_matches": ["https://admin.example.com/*"],
+      "js": ["content_end.js"],
+      "run_at": "document_end"
+    },
+    {
+      "matches": ["<all_urls>"],
+      "exclude_matches": ["https://admin.example.com/*"],
+      "js": ["content_idle.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

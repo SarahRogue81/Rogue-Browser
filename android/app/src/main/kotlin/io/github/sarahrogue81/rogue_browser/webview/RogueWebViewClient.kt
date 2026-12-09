@@ -1,0 +1,151 @@
+package io.github.sarahrogue81.rogue_browser.webview
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import io.github.sarahrogue81.rogue_browser.contracts.PageLifecycleHook
+import io.github.sarahrogue81.rogue_browser.contracts.WebRequestHook
+import java.util.regex.Pattern
+
+class RogueWebViewClient(
+    private val profileIdProvider: () -> String,
+    private val webRequestHookProvider: () -> WebRequestHook?,
+    private val pageLifecycleHookProvider: () -> PageLifecycleHook?,
+    private val emitEvent: (Map<String, Any?>) -> Unit,
+) : WebViewClient() {
+
+    override fun shouldInterceptRequest(
+        view: WebView,
+        request: WebResourceRequest,
+    ): WebResourceResponse? {
+        return webRequestHookProvider()?.intercept(view, request, profileIdProvider())
+    }
+
+    override fun shouldOverrideUrlLoading(
+        view: WebView,
+        request: WebResourceRequest,
+    ): Boolean {
+        val uri = request.url ?: return false
+        val url = uri.toString()
+
+        if (isCwsCrxUrl(url)) {
+            val extId = extractExtensionId(url) ?: ""
+            emitEvent(
+                mapOf(
+                    "type" to "onCwsInstallRequested",
+                    "extensionId" to extId,
+                    "crxUrl" to url,
+                    "pageUrl" to view.url,
+                ),
+            )
+            return true
+        }
+
+        val scheme = uri.scheme?.lowercase() ?: return false
+        if (scheme in ALLOWED_INTERNAL_SCHEMES) {
+            return false
+        }
+
+        return try {
+            val intent = if (scheme == "intent") {
+                Intent.parseUri(url, Intent.URI_INTENT_SCHEME).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            } else {
+                Intent(Intent.ACTION_VIEW, uri).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            view.context.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+        super.onPageStarted(view, url, favicon)
+        val resolvedUrl = url ?: ""
+        pageLifecycleHookProvider()?.onPageStarted(view, resolvedUrl, profileIdProvider())
+        emitEvent(
+            mapOf(
+                "type" to "onPageStarted",
+                "url" to resolvedUrl,
+            ),
+        )
+    }
+
+    override fun onPageFinished(view: WebView, url: String?) {
+        super.onPageFinished(view, url)
+        val resolvedUrl = url ?: ""
+        pageLifecycleHookProvider()?.onPageFinished(view, resolvedUrl, profileIdProvider())
+
+        emitEvent(
+            mapOf(
+                "type" to "onPageFinished",
+                "url" to resolvedUrl,
+                "title" to view.title,
+                "canGoBack" to view.canGoBack(),
+                "canGoForward" to view.canGoForward(),
+            ),
+        )
+    }
+
+    companion object {
+        private val ALLOWED_INTERNAL_SCHEMES = setOf(
+            "http",
+            "https",
+            "about",
+            "data",
+            "blob",
+            "javascript",
+            "chrome-extension",
+        )
+
+        private val CWS_ID_QUERY_PATTERN = Pattern.compile("(?:id%3D|id=)([a-p]{32})")
+        private val CWS_ID_GENERIC_PATTERN = Pattern.compile("([a-p]{32})")
+
+        fun isCwsCrxUrl(url: String): Boolean {
+            val lower = url.lowercase()
+            if (lower.contains("clients2.google.com/service/update2/crx")) {
+                return true
+            }
+            val uri = try {
+                Uri.parse(url)
+            } catch (_: Exception) {
+                return false
+            }
+            val host = uri.host?.lowercase() ?: ""
+            val path = uri.path?.lowercase() ?: ""
+            return (host.contains("chromewebstore.google.com") || host.contains("chrome.google.com")) &&
+                path.endsWith(".crx")
+        }
+
+        fun extractExtensionId(url: String): String? {
+            val queryMatcher = CWS_ID_QUERY_PATTERN.matcher(url)
+            if (queryMatcher.find()) {
+                return queryMatcher.group(1)
+            }
+            val genericMatcher = CWS_ID_GENERIC_PATTERN.matcher(url)
+            if (genericMatcher.find()) {
+                return genericMatcher.group(1)
+            }
+            return null
+        }
+
+        internal fun isCwsWebPage(url: String): Boolean {
+            val uri = try {
+                Uri.parse(url)
+            } catch (_: Exception) {
+                return false
+            }
+            val host = uri.host?.lowercase() ?: return false
+            return host == "chromewebstore.google.com" ||
+                (host == "chrome.google.com" && (uri.path?.startsWith("/webstore") == true))
+        }
+    }
+}

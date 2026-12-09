@@ -1,0 +1,2486 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart' show FlutterError, visibleForTesting;
+import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
+
+import '../contracts/extension_port.dart';
+import '../contracts/models.dart';
+import '../contracts/persistence_port.dart';
+import '../contracts/platform_port.dart';
+import '../contracts/webview_port.dart';
+import 'chrome_api_js.dart';
+import 'crx3_parser.dart';
+import 'cws_store_api.dart';
+import 'dnr_compiler.dart';
+import 'extension_alarms.dart';
+import 'extension_error_log.dart';
+import 'extension_i18n.dart';
+import 'mv3_manifest.dart';
+
+/// Optional delegate invoked by [ExtensionService] for `chrome.tabs.*` calls.
+///
+/// M6 wires this to M4's `TabManager`; pure-Dart unit tests can omit it or pass
+/// a fake implementation without depending on `lib/src/state/`.
+abstract interface class ExtensionTabDelegate {
+  Future<List<Map<String, dynamic>>> queryTabs(
+    String profileId,
+    Map<String, dynamic> queryInfo,
+  );
+
+  Future<Map<String, dynamic>> createTab(
+    String profileId,
+    Map<String, dynamic> createProperties,
+  );
+
+  Future<Map<String, dynamic>?> updateTab(
+    String profileId,
+    int? tabId,
+    Map<String, dynamic> updateProperties,
+  );
+
+  Future<Map<String, dynamic>?> getCurrentTab(String profileId);
+
+  Future<dynamic> sendTabMessage(
+    String profileId,
+    int tabId,
+    dynamic message,
+    String extensionId,
+  );
+
+  /// The tab with the app's tab ID [appTabId] as a `tabs.Tab`, or null.
+  Future<Map<String, dynamic>?> describeTab(String profileId, String appTabId);
+
+  /// Closes the tab with extension tab ID [tabId]; false if there is none.
+  Future<bool> removeTab(String profileId, int tabId);
+}
+
+/// An error a `chrome.*` call reports to the extension; [message] is what
+/// it sees as `chrome.runtime.lastError.message` (or the rejection).
+class ExtensionApiException implements Exception {
+  const ExtensionApiException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// Chrome's errors for a runtime message nobody received or answered.
+const String kNoReceiverError =
+    'Could not establish connection. Receiving end does not exist.';
+const String kPortClosedError =
+    'The message port closed before a response was received.';
+
+typedef CrxBytesDownloader = Future<Uint8List> Function(Uri uri);
+typedef RuntimeMessageHandler = Future<dynamic> Function(
+  String extensionId,
+  String profileId,
+  dynamic message,
+);
+
+/// Pure-Dart implementation of [ExtensionServicePort] managing CRX3 unpacking,
+/// MV3 manifest validation, DNR rule compilation, per-profile extension state,
+/// `chrome.*` API dispatch, and native channel synchronization.
+class ExtensionService implements ExtensionServicePort {
+  ExtensionService({
+    required this._persistenceStore,
+    required this._platformPort,
+    MethodChannel? extensionsChannel,
+    CrxBytesDownloader? crxDownloader,
+    this._tabDelegate,
+    this._onRuntimeMessage,
+    String Function()? uiLanguage,
+    this._hostBackgrounds = true,
+  })  : _uiLanguage = uiLanguage ?? _deviceUiLanguage,
+        _extensionsChannel =
+            extensionsChannel ?? const MethodChannel(kExtensionsMethodChannel),
+        _crxDownloader = crxDownloader ?? _defaultHttpDownload;
+
+  static const String registryStorageKey = 'extensions_registry';
+  static const String defaultCwsProdVersion = '136.0.7103.0';
+
+  final PersistenceStore _persistenceStore;
+  final PlatformIntegrationPort _platformPort;
+  final MethodChannel _extensionsChannel;
+  final CrxBytesDownloader _crxDownloader;
+  final ExtensionTabDelegate? _tabDelegate;
+  final RuntimeMessageHandler? _onRuntimeMessage;
+
+  /// The browser's UI language ("en-GB"), which extensions are localized to.
+  final String Function() _uiLanguage;
+
+  static String _deviceUiLanguage() =>
+      ui.PlatformDispatcher.instance.locale.toLanguageTag();
+
+  final StreamController<List<ExtensionRecord>> _extensionsController =
+      StreamController<List<ExtensionRecord>>.broadcast();
+
+  final List<ExtensionRecord> _installed = <ExtensionRecord>[];
+  final Map<String, List<CompiledDnrRule>> _compiledDnrByExt =
+      <String, List<CompiledDnrRule>>{};
+  final Map<String, Mv3Manifest> _manifestsByExt = <String, Mv3Manifest>{};
+  final Map<String, String> _rawManifestJsonByExt = <String, String>{};
+  final Map<String, ExtensionI18n> _i18nByExt = <String, ExtensionI18n>{};
+
+  /// Whether this engine runs extensions' background service workers (the
+  /// browser does; an installed web app's engine does not).
+  final bool _hostBackgrounds;
+
+  /// Errors the extensions' service workers reported (the Errors view in
+  /// Developer mode).
+  final ExtensionErrorLog errorLog = ExtensionErrorLog();
+
+  /// runtime.onInstalled to deliver to each profile's worker: extension ID
+  /// to the event's arguments and the profiles that already got it.
+  final Map<String, ({String argsJson, Set<String> delivered})>
+      _installEvents = <String, ({String argsJson, Set<String> delivered})>{};
+
+  /// Profiles whose workers have had runtime.onStartup.
+  final Set<String> _startedProfiles = <String>{};
+
+  /// chrome.storage.session: in memory, "ext/profile" → items.
+  final Map<String, Map<String, dynamic>> _sessionStorage =
+      <String, Map<String, dynamic>>{};
+
+  /// chrome.contextMenus items, "ext/profile" → id → properties. Kept for
+  /// the menu UI; not shown yet.
+  final Map<String, Map<String, Map<String, dynamic>>> _contextMenus =
+      <String, Map<String, Map<String, dynamic>>>{};
+
+  late final ExtensionAlarms _alarms = ExtensionAlarms(
+    store: _persistenceStore,
+    onAlarm: (profileId, extensionId, alarm) => unawaited(
+      _invokeChannel('fireBackgroundEvent', <String, dynamic>{
+        'profileId': profileId,
+        'extensionId': extensionId,
+        'name': 'alarms.onAlarm',
+        'argsJson': jsonEncode(<Object?>[alarm]),
+      }),
+    ),
+  );
+
+  bool _initialized = false;
+
+  static const String uiPrefsStorageKey = 'extensions_ui_prefs';
+  static const String runtimeGrantsStorageKey = 'extensions_runtime_grants';
+
+  /// Per profile: "Pin new extensions to toolbar" (default on) and
+  /// "Developer mode" (default off), from the Extensions page.
+  final Map<String, bool> _pinNew = <String, bool>{};
+  final Map<String, bool> _developerMode = <String, bool>{};
+
+  /// Optional permissions the user granted through permissions.request:
+  /// "ext/profile" → {permissions, origins}.
+  final Map<String, ({List<String> permissions, List<String> origins})>
+      _runtimeGrants =
+      <String, ({List<String> permissions, List<String> origins})>{};
+
+  /// Asks the user to grant [warnings] to [extension] (Chrome's
+  /// permissions.request prompt); set by the browser UI. Without it,
+  /// requests for new permissions are refused.
+  Future<bool> Function(ExtensionRecord extension, List<String> warnings)?
+      permissionPrompt;
+
+  final StreamController<ExtensionRecord> _newInstalls =
+      StreamController<ExtensionRecord>.broadcast();
+
+  /// Extensions just installed (not updated), for the "added" bubble.
+  Stream<ExtensionRecord> get newInstalls => _newInstalls.stream;
+
+  @override
+  Stream<List<ExtensionRecord>> get extensionsStream =>
+      _extensionsController.stream;
+
+  @override
+  List<ExtensionRecord> get installedExtensions =>
+      List<ExtensionRecord>.unmodifiable(_installed);
+
+  /// Compiled DNR rules currently loaded for [extensionId].
+  List<CompiledDnrRule> compiledDnrRulesFor(String extensionId) =>
+      List<CompiledDnrRule>.unmodifiable(
+        _compiledDnrByExt[extensionId] ?? const <CompiledDnrRule>[],
+      );
+
+  /// Parsed MV3 manifest for [extensionId], if loaded.
+  Mv3Manifest? manifestFor(String extensionId) => _manifestsByExt[extensionId];
+
+  /// Builds the official Chrome Web Store CRX3 download URI for [extensionId].
+  static Uri buildCwsDownloadUri(
+    String extensionId, {
+    String prodVersion = defaultCwsProdVersion,
+  }) {
+    if (!Crx3Parser.isValidExtensionId(extensionId)) {
+      throw ArgumentError.value(
+        extensionId,
+        'extensionId',
+        'Must be a 32-character lowercase [a-p] extension ID',
+      );
+    }
+    return Uri.https(
+      'clients2.google.com',
+      '/service/update2/crx',
+      <String, String>{
+        'response': 'redirect',
+        'prodversion': prodVersion,
+        'acceptformat': 'crx2,crx3',
+        'x': 'id=$extensionId&installsource=ondemand&uc',
+      },
+    );
+  }
+
+  @override
+  Future<void> initialize() async {
+    if (_initialized) {
+      return;
+    }
+    _installed.clear();
+    _compiledDnrByExt.clear();
+    _manifestsByExt.clear();
+    _rawManifestJsonByExt.clear();
+    _i18nByExt.clear();
+
+    final saved = await _persistenceStore.readJson(registryStorageKey);
+    final rawList = saved?['extensions'];
+    if (rawList is List) {
+      for (final item in rawList) {
+        if (item is! Map) continue;
+        try {
+          final record = ExtensionRecord.fromJson(
+            Map<String, dynamic>.from(item),
+          );
+          _installed.add(await _hydrateExtensionMetadataFromDisk(record));
+        } catch (_) {
+          // Skip corrupt persisted entry without failing startup.
+        }
+      }
+    }
+
+    final prefs = await _persistenceStore.readJson(uiPrefsStorageKey);
+    void loadBools(Object? raw, Map<String, bool> into) {
+      into.clear();
+      if (raw is Map) {
+        raw.forEach((k, v) {
+          if (v is bool) into['$k'] = v;
+        });
+      }
+    }
+
+    loadBools(prefs?['pinNew'], _pinNew);
+    loadBools(prefs?['developerMode'], _developerMode);
+    _runtimeGrants.clear();
+    final grants = await _persistenceStore.readJson(runtimeGrantsStorageKey);
+    grants?.forEach((key, value) {
+      if (value is Map) {
+        _runtimeGrants[key] = (
+          permissions: <String>[
+            for (final p in value['permissions'] as List? ?? const <Object?>[])
+              '$p',
+          ],
+          origins: <String>[
+            for (final o in value['origins'] as List? ?? const <Object?>[]) '$o',
+          ],
+        );
+      }
+    });
+
+    _initialized = true;
+    _emitExtensions();
+
+    if (_hostBackgrounds) {
+      try {
+        _extensionsChannel.setMethodCallHandler(_onNativeCall);
+      } catch (_) {
+        // No Flutter binding (host unit tests).
+      }
+    }
+
+    for (final record in _installed) {
+      await _registerExtensionAssetsNative(record);
+    }
+  }
+
+  @override
+  Future<ExtensionInstallResult> installFromCrxBytes(
+    Uint8List crxBytes, {
+    String? extensionIdHint,
+    String? profileId,
+  }) => _installCrx(
+    crxBytes,
+    extensionIdHint: extensionIdHint,
+    profileId: profileId,
+  );
+
+  /// With [approvedManifestJson] (a Chrome Web Store install the user has
+  /// accepted), the package must be [extensionIdHint] and ask for nothing
+  /// beyond that manifest, as in Chrome.
+  Future<ExtensionInstallResult> _installCrx(
+    Uint8List crxBytes, {
+    String? extensionIdHint,
+    String? profileId,
+    String? approvedManifestJson,
+  }) async {
+    if (!_initialized) {
+      await initialize();
+    }
+
+    try {
+      final dirs = await _platformPort.getAppDirectories();
+      final extensionsRoot = Directory(dirs.extensionsDir);
+      if (!await extensionsRoot.exists()) {
+        await extensionsRoot.create(recursive: true);
+      }
+
+      final pkg = Crx3Parser.parseBytes(
+        crxBytes,
+        extensionIdHint: extensionIdHint,
+      );
+
+      final manifestBytes = pkg.entries['manifest.json'];
+      if (manifestBytes == null) {
+        return const ExtensionInstallResult(
+          success: false,
+          errorMessage: 'CRX3 archive is missing manifest.json',
+        );
+      }
+
+      final packageManifestText = utf8.decode(manifestBytes);
+      final packageManifest = Mv3Manifest.parseJsonString(packageManifestText);
+      final i18n = ExtensionI18n.load(
+        manifest: packageManifest.rawJson,
+        extensionId: pkg.extensionId,
+        uiLanguage: _uiLanguage(),
+        readFile: (path) {
+          final bytes = pkg.entries[path];
+          return bytes == null ? null : utf8.decode(bytes);
+        },
+        hasLocalesDir: pkg.entries.keys.any((k) => k.startsWith('_locales/')),
+      );
+      final rawManifestText = jsonEncode(
+        i18n.localizeManifest(packageManifest.rawJson),
+      );
+      final manifest = Mv3Manifest.parseJsonString(rawManifestText);
+
+      if (approvedManifestJson != null) {
+        if (pkg.extensionId != extensionIdHint) {
+          return ExtensionInstallResult(
+            success: false,
+            errorMessage:
+                'The downloaded package is ${pkg.extensionId}, not '
+                '$extensionIdHint',
+          );
+        }
+        final excess = CwsStoreApi.manifestExcess(
+          packageManifest,
+          Mv3Manifest.parseJsonString(approvedManifestJson),
+        );
+        if (excess != null) {
+          return ExtensionInstallResult(
+            success: false,
+            errorMessage:
+                'Manifest file is invalid: the package asks for $excess, '
+                'which was not approved',
+          );
+        }
+      }
+
+      // Compile DNR rulesets before committing to registry so invalid rules fail cleanly.
+      final compiledRules = <CompiledDnrRule>[];
+      for (final ruleFile in manifest.enabledDnrRuleFiles) {
+        final ruleBytes = pkg.entries[ruleFile];
+        if (ruleBytes == null) {
+          return ExtensionInstallResult(
+            success: false,
+            errorMessage: 'Missing DNR ruleset file "$ruleFile"',
+          );
+        }
+        compiledRules.addAll(
+          DnrCompiler.compileJsonStringLenient(
+            utf8.decode(ruleBytes),
+            extensionId: pkg.extensionId,
+          ).rules,
+        );
+      }
+
+      final targetDir = Directory(p.join(extensionsRoot.path, pkg.extensionId));
+      if (await targetDir.exists()) {
+        await targetDir.delete(recursive: true);
+      }
+      final unpacked = await Crx3Parser.unpackToDirectory(
+        crxBytes,
+        targetDir,
+        extensionIdHint: pkg.extensionId,
+      );
+
+      final existingIdx = _installed.indexWhere((e) => e.id == pkg.extensionId);
+      final existing = existingIdx >= 0 ? _installed[existingIdx] : null;
+
+      final enabledByProfile = Map<String, bool>.from(
+        existing?.enabledByProfile ?? const <String, bool>{},
+      );
+      if (profileId != null && profileId.isNotEmpty) {
+        enabledByProfile[profileId] = true;
+      }
+
+      final pinnedByProfile = Map<String, bool>.from(
+        existing?.pinnedByProfile ?? const <String, bool>{},
+      );
+      if (existing == null) {
+        final pinProfile =
+            (profileId == null || profileId.isEmpty) ? 'default' : profileId;
+        if (pinNewExtensionsFor(pinProfile)) pinnedByProfile[pinProfile] = true;
+      }
+
+      final record = manifest.toExtensionRecord(
+        id: pkg.extensionId,
+        installPath: unpacked.installPath,
+        installedAt: DateTime.now().toUtc(),
+        enabledByProfile: enabledByProfile,
+        pinnedByProfile: pinnedByProfile,
+        fullAccessByProfile:
+            existing?.fullAccessByProfile ?? const <String, bool>{},
+        grantedHostsByProfile:
+            existing?.grantedHostsByProfile ?? const <String, List<String>>{},
+      );
+
+      if (existingIdx >= 0) {
+        _installed[existingIdx] = record;
+      } else {
+        _installed.add(record);
+      }
+
+      _compiledDnrByExt[record.id] =
+          List<CompiledDnrRule>.unmodifiable(compiledRules);
+      _manifestsByExt[record.id] = manifest;
+      _rawManifestJsonByExt[record.id] = rawManifestText;
+      _i18nByExt[record.id] = i18n;
+      _installEvents[record.id] = (
+        argsJson: jsonEncode(<Object?>[
+          if (existing == null)
+            <String, dynamic>{'reason': 'install'}
+          else
+            <String, dynamic>{
+              'reason': 'update',
+              'previousVersion': existing.version,
+            },
+        ]),
+        delivered: <String>{},
+      );
+
+      await _persistRegistry();
+      _emitExtensions();
+
+      await _registerExtensionAssetsNative(record);
+      await syncNative(profileId ?? 'default');
+
+      if (existing == null && !_newInstalls.isClosed) _newInstalls.add(record);
+      return ExtensionInstallResult(success: true, extension: record);
+    } on FormatException catch (e) {
+      return ExtensionInstallResult(
+        success: false,
+        errorMessage: e.message,
+      );
+    } on FileSystemException catch (e) {
+      return ExtensionInstallResult(
+        success: false,
+        errorMessage: e.message,
+      );
+    } catch (e) {
+      return ExtensionInstallResult(
+        success: false,
+        errorMessage: e.toString(),
+      );
+    }
+  }
+
+  @override
+  Future<ExtensionInstallResult> installFromCws({
+    required String extensionId,
+    String? crxUrl,
+    String? profileId,
+    String? approvedManifestJson,
+  }) async {
+    final trimmedUrl = crxUrl?.trim() ?? '';
+    if (extensionId.isNotEmpty && !Crx3Parser.isValidExtensionId(extensionId)) {
+      return ExtensionInstallResult(
+        success: false,
+        errorMessage:
+            'Invalid Chrome Web Store extension ID "$extensionId" (expected 32 chars [a-p])',
+      );
+    }
+    if (approvedManifestJson != null &&
+        (extensionId.isEmpty || trimmedUrl.isNotEmpty)) {
+      return const ExtensionInstallResult(
+        success: false,
+        errorMessage: 'An approved install is downloaded by extension ID',
+      );
+    }
+    if (extensionId.isEmpty && trimmedUrl.isEmpty) {
+      return const ExtensionInstallResult(
+        success: false,
+        errorMessage: 'Chrome Web Store install requires extensionId or crxUrl',
+      );
+    }
+
+    try {
+      final uri = trimmedUrl.isNotEmpty
+          ? Uri.parse(trimmedUrl)
+          : buildCwsDownloadUri(extensionId);
+      final crxBytes = await _crxDownloader(uri);
+      if (crxBytes.isEmpty) {
+        return const ExtensionInstallResult(
+          success: false,
+          errorMessage: 'Downloaded CRX3 payload is empty',
+        );
+      }
+      return await _installCrx(
+        crxBytes,
+        extensionIdHint: extensionId.isEmpty ? null : extensionId,
+        profileId: profileId,
+        approvedManifestJson: approvedManifestJson,
+      );
+    } catch (e) {
+      return ExtensionInstallResult(
+        success: false,
+        errorMessage: 'Failed to download extension "$extensionId": $e',
+      );
+    }
+  }
+
+  @override
+  Future<void> uninstall(String extensionId) async {
+    if (!_initialized) {
+      await initialize();
+    }
+
+    final idx = _installed.indexWhere((e) => e.id == extensionId);
+    if (idx < 0) {
+      return;
+    }
+
+    final removed = _installed.removeAt(idx);
+    _compiledDnrByExt.remove(extensionId);
+    _manifestsByExt.remove(extensionId);
+    _rawManifestJsonByExt.remove(extensionId);
+    _i18nByExt.remove(extensionId);
+
+    final dir = Directory(removed.installPath);
+    if (await dir.exists()) {
+      await dir.delete(recursive: true);
+    }
+
+    final storageKeys = await _persistenceStore.listKeys(
+      prefix: 'ext_storage_${extensionId}_',
+    );
+    for (final key in storageKeys) {
+      await _persistenceStore.deleteKey(key);
+    }
+    await _alarms.removeExtension(extensionId);
+    _installEvents.remove(extensionId);
+    errorLog.clear(extensionId);
+    _sessionStorage.removeWhere((k, _) => k.startsWith('$extensionId/'));
+    _contextMenus.removeWhere((k, _) => k.startsWith('$extensionId/'));
+    _clickGrants.removeWhere((k, _) => k.startsWith('$extensionId/'));
+    if (_runtimeGrants.keys.any((k) => k.startsWith('$extensionId/'))) {
+      _runtimeGrants.removeWhere((k, _) => k.startsWith('$extensionId/'));
+      await _saveRuntimeGrants();
+    }
+
+    // runtime.setUninstallURL: Chrome opens it once the extension is gone.
+    final uninstallUrlKey = _uninstallUrlKey(extensionId);
+    final uninstallUrl =
+        (await _persistenceStore.readJson(uninstallUrlKey))?['url'];
+    await _persistenceStore.deleteKey(uninstallUrlKey);
+
+    await _persistRegistry();
+    _emitExtensions();
+
+    await _invokeChannel('unregisterExtension', <String, dynamic>{
+      'extensionId': extensionId,
+    });
+
+    if (uninstallUrl is String && uninstallUrl.isNotEmpty) {
+      final profileId = removed.enabledByProfile.entries
+              .where((e) => e.value)
+              .map((e) => e.key)
+              .firstOrNull ??
+          'default';
+      try {
+        await _tabDelegate?.createTab(
+          profileId,
+          <String, dynamic>{'url': uninstallUrl, 'active': true},
+        );
+      } catch (_) {
+        // The browser UI may be gone.
+      }
+    }
+  }
+
+  static String _uninstallUrlKey(String extensionId) =>
+      'ext_uninstall_url_$extensionId';
+
+  @override
+  Future<void> setEnabled({
+    required String extensionId,
+    required String profileId,
+    required bool enabled,
+  }) async {
+    await _updateRecord(extensionId, (record) {
+      final updated = Map<String, bool>.from(record.enabledByProfile);
+      updated[profileId] = enabled;
+      return record.copyWith(enabledByProfile: updated);
+    });
+    await syncNative(profileId);
+  }
+
+  @override
+  Future<void> setPinned({
+    required String extensionId,
+    required String profileId,
+    required bool pinned,
+  }) async {
+    await _updateRecord(extensionId, (record) {
+      final updated = Map<String, bool>.from(record.pinnedByProfile);
+      updated[profileId] = pinned;
+      return record.copyWith(pinnedByProfile: updated);
+    });
+  }
+
+  @override
+  Future<void> setFullAccess({
+    required String extensionId,
+    required String profileId,
+    required bool fullAccess,
+  }) async {
+    final record = _findRecord(extensionId);
+    if (record == null) {
+      throw StateError('Extension "$extensionId" is not installed');
+    }
+    // Off: the specific sites it asked for, as Chrome's "On specific sites".
+    await setSiteAccess(
+      extensionId: extensionId,
+      profileId: profileId,
+      access: fullAccess ? SiteAccess.onAllSites : SiteAccess.onSpecificSites,
+      allowedSites: fullAccess
+          ? null
+          : (ExtensionRecord.withoutAllSites(record.requestedHostPatterns)),
+    );
+  }
+
+  @override
+  Future<void> setSiteAccess({
+    required String extensionId,
+    required String profileId,
+    required SiteAccess access,
+    List<String>? allowedSites,
+  }) async {
+    await _updateRecord(extensionId, (record) {
+      final full = Map<String, bool>.from(record.fullAccessByProfile);
+      final granted =
+          Map<String, List<String>>.from(record.grantedHostsByProfile);
+      switch (access) {
+        case SiteAccess.onAllSites:
+          full[profileId] = true;
+          granted.remove(profileId);
+        case SiteAccess.onSpecificSites:
+          final sites = allowedSites ?? record.allowedSitesFor(profileId);
+          full[profileId] = false;
+          granted[profileId] = <String>[
+            for (final site in sites)
+              if (MatchPattern.isValid(site)) site,
+          ];
+        case SiteAccess.onClick:
+          full[profileId] = false;
+          granted.remove(profileId);
+      }
+      return record.copyWith(
+        fullAccessByProfile: full,
+        grantedHostsByProfile: granted,
+      );
+    });
+    await syncNative(profileId);
+  }
+
+  @override
+  bool pinNewExtensionsFor(String profileId) => _pinNew[profileId] ?? true;
+
+  @override
+  bool developerModeFor(String profileId) =>
+      _developerMode[profileId] ?? false;
+
+  @override
+  Future<void> setPinNewExtensions(String profileId, bool value) async {
+    _pinNew[profileId] = value;
+    await _saveUiPrefs();
+  }
+
+  @override
+  Future<void> setDeveloperMode(String profileId, bool value) async {
+    _developerMode[profileId] = value;
+    await _saveUiPrefs();
+  }
+
+  Future<void> _saveUiPrefs() async {
+    await _persistenceStore.writeJson(uiPrefsStorageKey, <String, dynamic>{
+      'pinNew': _pinNew,
+      'developerMode': _developerMode,
+    });
+    _emitExtensions();
+  }
+
+  Future<void> _saveRuntimeGrants() =>
+      _persistenceStore.writeJson(runtimeGrantsStorageKey, <String, dynamic>{
+        for (final e in _runtimeGrants.entries)
+          e.key: <String, dynamic>{
+            'permissions': e.value.permissions,
+            'origins': e.value.origins,
+          },
+      });
+
+  List<String> _optionalPermissionsFor(String extensionId, String profileId) =>
+      _runtimeGrants['$extensionId/$profileId']?.permissions ??
+      const <String>[];
+
+  List<String> _optionalOriginsFor(String extensionId, String profileId) =>
+      _runtimeGrants['$extensionId/$profileId']?.origins ?? const <String>[];
+
+  /// The API permissions [record] has in [profileId]: required, plus
+  /// optional ones granted at runtime.
+  List<String> effectivePermissionsFor(ExtensionRecord record, String profileId) =>
+      <String>{
+        ...record.permissions,
+        ..._optionalPermissionsFor(record.id, profileId),
+      }.toList(growable: false);
+
+  /// The extension's own context-menu items for its toolbar icon (contexts
+  /// "action" or "all"), as Chrome adds them to the icon's menu.
+  List<Map<String, dynamic>> actionMenuItemsFor(
+    String extensionId,
+    String profileId,
+  ) =>
+      contextMenuItemsFor(extensionId, profileId).where((item) {
+        final contexts = item['contexts'];
+        final list = contexts is List
+            ? contexts.map((c) => '$c').toList()
+            : contexts is String
+                ? <String>[contexts]
+                : const <String>['page'];
+        return (list.contains('action') || list.contains('all')) &&
+            item['visible'] != false &&
+            item['type'] != 'separator';
+      }).toList(growable: false);
+
+  /// The user clicked the toolbar icon of an extension without a popup:
+  /// Chrome fires action.onClicked with the tab.
+  Future<void> clickAction({
+    required String extensionId,
+    required String profileId,
+    String? appTabId,
+  }) async {
+    final ext = _findRecord(extensionId);
+    if (ext == null) return;
+    var tab = appTabId == null
+        ? null
+        : await _tabDelegate?.describeTab(profileId, appTabId);
+    if (tab != null) {
+      tab = Map<String, dynamic>.from(
+        _redactTabsResult(ext, profileId, tab) as Map,
+      );
+    }
+    await _invokeChannel('fireBackgroundEvent', <String, dynamic>{
+      'profileId': profileId,
+      'extensionId': extensionId,
+      'name': 'action.onClicked',
+      'argsJson': jsonEncode(<Object?>[tab ?? <String, dynamic>{}]),
+    });
+  }
+
+  /// The user chose [item] in the toolbar icon's menu, on the tab with the
+  /// app's ID [appTabId].
+  Future<void> clickActionMenuItem({
+    required String extensionId,
+    required String profileId,
+    required Map<String, dynamic> item,
+    String? appTabId,
+  }) async {
+    final ext = _findRecord(extensionId);
+    var tab = appTabId == null
+        ? null
+        : await _tabDelegate?.describeTab(profileId, appTabId);
+    if (tab != null && ext != null) {
+      tab = Map<String, dynamic>.from(
+        _redactTabsResult(ext, profileId, tab) as Map,
+      );
+    }
+    await _invokeChannel('fireBackgroundEvent', <String, dynamic>{
+        'profileId': profileId,
+        'extensionId': extensionId,
+        'name': 'contextMenus.onClicked',
+        'argsJson': jsonEncode(<Object?>[
+          <String, dynamic>{
+            'menuItemId': item['id'],
+            if (item['parentId'] != null) 'parentMenuItemId': item['parentId'],
+            'editable': false,
+            if (tab?['url'] != null) 'pageUrl': tab!['url'],
+          },
+          ?tab,
+        ]),
+      });
+  }
+
+  @override
+  List<ExtensionRecord> getActiveExtensions({
+    required String profileId,
+    String? url,
+  }) {
+    final enabled = _installed
+        .where((ext) => ext.isEnabledFor(profileId))
+        .toList(growable: false);
+    if (url == null || url.isEmpty) {
+      return enabled;
+    }
+
+    final uri = Uri.tryParse(url);
+    if (uri == null || !uri.hasScheme) {
+      return const <ExtensionRecord>[];
+    }
+
+    final scheme = uri.scheme.toLowerCase();
+    if (scheme == 'rb' ||
+        scheme == 'chrome' ||
+        scheme == 'about' ||
+        scheme == 'data' ||
+        scheme == 'javascript') {
+      return const <ExtensionRecord>[];
+    }
+
+    return enabled
+        .where((ext) => _extensionMatchesUrl(ext, profileId, uri))
+        .toList(growable: false);
+  }
+
+  @override
+  List<ExtensionRecord> getPinnedExtensions(String profileId) {
+    return _installed
+        .where(
+          (ext) => ext.isEnabledFor(profileId) && ext.isPinnedFor(profileId),
+        )
+        .toList(growable: false);
+  }
+
+  @override
+  List<ExtensionRecord> getFullAccessExtensions(String profileId) {
+    return _installed
+        .where(
+          (ext) =>
+              ext.isEnabledFor(profileId) && ext.hasFullAccessFor(profileId),
+        )
+        .toList(growable: false);
+  }
+
+  @override
+  Future<dynamic> handleJsApiCall({
+    required String extensionId,
+    required String profileId,
+    required String namespace,
+    required String method,
+    Map<String, dynamic> args = const <String, dynamic>{},
+    String? callerUrl,
+    String? callerTabId,
+  }) =>
+      _dispatchApiCall(
+        extensionId: extensionId,
+        profileId: profileId,
+        namespace: namespace,
+        method: method,
+        args: args,
+        callerUrl: callerUrl,
+        callerTabId: callerTabId,
+        fromBackground: false,
+      );
+
+  /// A call from an extension's background worker (ExtensionBackgroundHost).
+  Future<dynamic> _onNativeCall(MethodCall call) async {
+    if (call.method == 'onExtensionError') {
+      final a = Map<String, dynamic>.from(call.arguments as Map);
+      final id = a['extensionId'] as String? ?? '';
+      if (_findRecord(id) == null) return null;
+      errorLog.add(
+        id,
+        ExtensionError(
+          message: a['message'] as String? ?? '',
+          context: a['context'] as String? ?? '',
+          source: a['source'] as String? ?? '',
+          line: (a['line'] as num?)?.toInt() ?? 0,
+          time: DateTime.now(),
+        ),
+      );
+      return null;
+    }
+    if (call.method != 'onBackgroundApiCall') {
+      throw MissingPluginException();
+    }
+    final a = Map<String, dynamic>.from(call.arguments as Map);
+    var args = <String, dynamic>{};
+    try {
+      final decoded = jsonDecode(a['argsJson'] as String? ?? '{}');
+      if (decoded is Map) args = Map<String, dynamic>.from(decoded);
+    } on FormatException {
+      // Keep the empty arguments.
+    }
+    try {
+      return await _dispatchApiCall(
+        extensionId: a['extensionId'] as String? ?? '',
+        profileId: a['profileId'] as String? ?? 'default',
+        namespace: a['namespace'] as String? ?? '',
+        method: a['method'] as String? ?? '',
+        args: args,
+        callerUrl: a['pageUrl'] as String?,
+        callerTabId: null,
+        fromBackground: true,
+      );
+    } catch (e) {
+      throw PlatformException(code: 'extension_api', message: e.toString());
+    }
+  }
+
+  /// Calls from a background worker, for tests.
+  @visibleForTesting
+  Future<dynamic> handleBackgroundApiCall({
+    required String extensionId,
+    required String profileId,
+    required String namespace,
+    required String method,
+    Map<String, dynamic> args = const <String, dynamic>{},
+  }) =>
+      _dispatchApiCall(
+        extensionId: extensionId,
+        profileId: profileId,
+        namespace: namespace,
+        method: method,
+        args: args,
+        callerUrl: 'chrome-extension://$extensionId/'
+            '_generated_background_page.html',
+        callerTabId: null,
+        fromBackground: true,
+      );
+
+  Future<dynamic> _dispatchApiCall({
+    required String extensionId,
+    required String profileId,
+    required String namespace,
+    required String method,
+    required Map<String, dynamic> args,
+    required String? callerUrl,
+    required String? callerTabId,
+    required bool fromBackground,
+  }) async {
+    final record = _findRecord(extensionId);
+    if (record == null) {
+      throw StateError('Extension "$extensionId" is not installed');
+    }
+    if (!record.isEnabledFor(profileId)) {
+      throw StateError(
+        'Extension "$extensionId" is disabled for profile "$profileId"',
+      );
+    }
+    if (callerUrl != null && !_callerMayActAs(record, profileId, callerUrl)) {
+      throw StateError(
+        'Extension "$extensionId" is not active on this page',
+      );
+    }
+    // Matches Chrome: a call from a web page comes from a content script,
+    // and content scripts only get chrome.storage and chrome.runtime.
+    if (callerUrl != null &&
+        !_isExtensionPageUrl(callerUrl) &&
+        !_contentScriptNamespaces.contains(namespace)) {
+      throw StateError(
+        'chrome.$namespace is not available in content scripts',
+      );
+    }
+
+    if (!_namespaceAvailable(record, profileId, namespace)) {
+      throw ExtensionApiException(
+        'chrome.$namespace is not available: check the extension\'s '
+        'permissions',
+      );
+    }
+
+    switch (namespace) {
+      case 'storage':
+        // Matches Chrome: chrome.storage is undefined without "storage".
+        if (!record.permissions.contains('storage')) {
+          throw StateError(
+            'chrome.storage requires the "storage" permission in manifest.json',
+          );
+        }
+        return _handleStorageCall(extensionId, profileId, method, args);
+      case 'runtime':
+        return _handleRuntimeCall(
+          record,
+          profileId,
+          method,
+          args,
+          callerUrl: callerUrl,
+          callerTabId: callerTabId,
+          fromBackground: fromBackground,
+        );
+      case 'tabs':
+        final result = await _handleTabsCall(record, profileId, method, args);
+        if (method == 'sendMessage') return result;
+        return _redactTabsResult(record, profileId, result);
+      case 'alarms':
+        return _handleAlarmsCall(record, profileId, method, _positional(args));
+      case 'management':
+        return _handleManagementCall(record, method, _positional(args));
+      case 'permissions':
+        return _handlePermissionsCall(
+          record,
+          profileId,
+          method,
+          _positional(args),
+          fromBackground: fromBackground,
+        );
+      case 'action':
+        if (method == 'getUserSettings') {
+          return <String, dynamic>{'isOnToolbar': record.isPinnedFor(profileId)};
+        }
+        throw _notSupportedYet(namespace, method);
+      case 'windows':
+        return _handleWindowsCall(record, profileId, method, _positional(args));
+      case 'extension':
+        if (method == 'isAllowedIncognitoAccess' ||
+            method == 'isAllowedFileSchemeAccess') {
+          return false;
+        }
+        throw _notSupportedYet(namespace, method);
+      case 'contextMenus':
+        return _handleContextMenusCall(
+          record,
+          profileId,
+          method,
+          _positional(args),
+        );
+      default:
+        if (_namespacePermissions.containsKey(namespace) ||
+            _namespaceManifestKeys.containsKey(namespace)) {
+          throw _notSupportedYet(namespace, method);
+        }
+        throw UnsupportedError('Unsupported chrome.$namespace API namespace');
+    }
+  }
+
+  static ExtensionApiException _notSupportedYet(String ns, String method) =>
+      ExtensionApiException(
+        'chrome.$ns.$method is not supported yet in Rogue Browser.',
+      );
+
+  /// Arguments of the calls the extension-page shim passes through as-is.
+  static List<dynamic> _positional(Map<String, dynamic> args) {
+    final list = args['args'];
+    return list is List ? list : const <dynamic>[];
+  }
+
+  /// Namespaces Chrome exposes only with one of these permissions.
+  static const Map<String, List<String>> _namespacePermissions =
+      <String, List<String>>{
+    'alarms': <String>['alarms'],
+    'contextMenus': <String>['contextMenus'],
+    'cookies': <String>['cookies'],
+    'declarativeNetRequest': <String>[
+      'declarativeNetRequest',
+      'declarativeNetRequestWithHostAccess',
+    ],
+    'identity': <String>['identity'],
+    'idle': <String>['idle'],
+    'notifications': <String>['notifications'],
+    'offscreen': <String>['offscreen'],
+    'scripting': <String>['scripting'],
+    'sidePanel': <String>['sidePanel'],
+    'webNavigation': <String>['webNavigation'],
+  };
+
+  /// Namespaces Chrome exposes only with this manifest key.
+  static const Map<String, String> _namespaceManifestKeys = <String, String>{
+    'action': 'action',
+    'commands': 'commands',
+  };
+
+  bool _namespaceAvailable(
+    ExtensionRecord record,
+    String profileId,
+    String namespace,
+  ) {
+    final perms = _namespacePermissions[namespace];
+    final have = effectivePermissionsFor(record, profileId);
+    if (perms != null && !perms.any(have.contains)) {
+      return false;
+    }
+    final key = _namespaceManifestKeys[namespace];
+    if (key != null) {
+      final raw = _manifestJsonOf(record);
+      if (raw[key] == null) return false;
+    }
+    return true;
+  }
+
+  Map<String, dynamic> _manifestJsonOf(ExtensionRecord record) {
+    final manifest = _manifestsByExt[record.id];
+    if (manifest != null) return manifest.rawJson;
+    final rawText = _rawManifestJsonByExt[record.id];
+    if (rawText != null) {
+      try {
+        final decoded = jsonDecode(rawText);
+        if (decoded is Map) return Map<String, dynamic>.from(decoded);
+      } on FormatException {
+        // Fall through.
+      }
+    }
+    return const <String, dynamic>{};
+  }
+
+  Future<dynamic> _handleAlarmsCall(
+    ExtensionRecord record,
+    String profileId,
+    String method,
+    List<dynamic> args,
+  ) async {
+    final name = args.isNotEmpty && args[0] is String ? args[0] as String : '';
+    switch (method) {
+      case 'create':
+        await _alarms.create(profileId, record.id, args);
+        return null;
+      case 'get':
+        return _alarms.get(profileId, record.id, name);
+      case 'getAll':
+        return _alarms.getAll(profileId, record.id);
+      case 'clear':
+        return _alarms.clear(profileId, record.id, name);
+      case 'clearAll':
+        return _alarms.clearAll(profileId, record.id);
+      default:
+        throw _notSupportedYet('alarms', method);
+    }
+  }
+
+  Future<dynamic> _handleManagementCall(
+    ExtensionRecord record,
+    String method,
+    List<dynamic> args,
+  ) async {
+    switch (method) {
+      case 'getSelf':
+        return _extensionInfo(record);
+      case 'uninstallSelf':
+        // Without a confirmation UI, as Chrome does when
+        // showConfirmDialog is false.
+        unawaited(Future<void>(() => uninstall(record.id)));
+        return null;
+      default:
+        throw _notSupportedYet('management', method);
+    }
+  }
+
+  /// `management.ExtensionInfo` for [record].
+  Map<String, dynamic> _extensionInfo(ExtensionRecord record) {
+    final raw = _manifestJsonOf(record);
+    final options = raw['options_ui'] is Map
+        ? (raw['options_ui'] as Map)['page']
+        : raw['options_page'];
+    final icons = <Map<String, dynamic>>[];
+    final rawIcons = raw['icons'];
+    if (rawIcons is Map) {
+      for (final e in rawIcons.entries) {
+        final size = int.tryParse('${e.key}');
+        final url = e.value is String
+            ? resolveExtensionAssetUrl(record.id, e.value as String)
+            : null;
+        if (size != null && url != null) {
+          icons.add(<String, dynamic>{'size': size, 'url': url});
+        }
+      }
+      icons.sort((a, b) => (a['size'] as int).compareTo(b['size'] as int));
+    }
+    return <String, dynamic>{
+      'id': record.id,
+      'name': record.name,
+      'shortName': raw['short_name'] is String ? raw['short_name'] : record.name,
+      'description': record.description,
+      'version': record.version,
+      if (raw['version_name'] is String) 'versionName': raw['version_name'],
+      'mayDisable': true,
+      'enabled': true,
+      'isApp': false,
+      'type': 'extension',
+      'offlineEnabled': raw['offline_enabled'] == true,
+      'optionsUrl': options is String
+          ? (resolveExtensionAssetUrl(record.id, options) ?? '')
+          : '',
+      if (raw['homepage_url'] is String) 'homepageUrl': raw['homepage_url'],
+      'hostPermissions': record.hostPermissions,
+      'permissions': record.permissions,
+      'installType': 'normal',
+      'icons': icons,
+    };
+  }
+
+  Future<dynamic> _handlePermissionsCall(
+    ExtensionRecord record,
+    String profileId,
+    String method,
+    List<dynamic> args, {
+    required bool fromBackground,
+  }) async {
+    final query = args.isNotEmpty && args[0] is Map
+        ? Map<String, dynamic>.from(args[0] as Map)
+        : const <String, dynamic>{};
+    final perms = <String>[
+      for (final p in query['permissions'] as List? ?? const <Object?>[]) '$p',
+    ];
+    final origins = <String>[
+      for (final o in query['origins'] as List? ?? const <Object?>[]) '$o',
+    ];
+    final wanted = <MatchPattern>[];
+    for (final origin in origins) {
+      try {
+        wanted.add(MatchPattern.parse(origin));
+      } on Mv3ManifestException {
+        throw ExtensionApiException('Invalid value for origin pattern $origin');
+      }
+    }
+    final grantedPerms = _optionalPermissionsFor(record.id, profileId);
+    final grantedOrigins = _optionalOriginsFor(record.id, profileId);
+    bool coveredBy(Iterable<String> patterns, MatchPattern p) => patterns.any(
+          (g) => MatchPattern.isValid(g) && MatchPattern.parse(g).contains(p),
+        );
+    bool hasOrigin(MatchPattern p) =>
+        coveredBy(record.hostPermissions, p) || coveredBy(grantedOrigins, p);
+    bool hasPermission(String p) =>
+        record.permissions.contains(p) || grantedPerms.contains(p);
+    bool containsAll() => perms.every(hasPermission) && wanted.every(hasOrigin);
+
+    final raw = _manifestJsonOf(record);
+    final optionalPerms = <String>[
+      for (final p in raw['optional_permissions'] as List? ?? const <Object?>[])
+        '$p',
+    ];
+    final optionalHosts = <String>[
+      for (final p
+          in raw['optional_host_permissions'] as List? ?? const <Object?>[])
+        '$p',
+    ];
+
+    switch (method) {
+      case 'getAll':
+        return <String, dynamic>{
+          'permissions': <String>{...record.permissions, ...grantedPerms}
+              .toList(),
+          'origins': <String>{...record.hostPermissions, ...grantedOrigins}
+              .toList(),
+        };
+      case 'contains':
+        return containsAll();
+      case 'request':
+        if (containsAll()) return true;
+        if (fromBackground) {
+          throw const ExtensionApiException(
+            'This function must be called during a user gesture',
+          );
+        }
+        final newPerms = perms.where((p) => !hasPermission(p)).toList();
+        final newOrigins = <String>[
+          for (var i = 0; i < origins.length; i++)
+            if (!hasOrigin(wanted[i])) origins[i],
+        ];
+        final allDeclared = newPerms.every(optionalPerms.contains) &&
+            newOrigins.every(
+              (o) => coveredBy(optionalHosts, MatchPattern.parse(o)),
+            );
+        if (!allDeclared) {
+          throw const ExtensionApiException(
+            'Only permissions specified in the manifest may be requested.',
+          );
+        }
+        final prompt = permissionPrompt;
+        if (prompt == null) return false;
+        final warnings = CwsStoreApi.warningsFor(
+          permissions: newPerms,
+          hostPatterns: newOrigins,
+        );
+        if (!await prompt(record, warnings)) return false;
+        _runtimeGrants['${record.id}/$profileId'] = (
+          permissions: <String>{...grantedPerms, ...newPerms}.toList(),
+          origins: <String>{...grantedOrigins, ...newOrigins}.toList(),
+        );
+        await _saveRuntimeGrants();
+        await _firePermissionsEvent(
+          record.id,
+          profileId,
+          'permissions.onAdded',
+          newPerms,
+          newOrigins,
+        );
+        await syncNative(profileId);
+        return true;
+      case 'remove':
+        if (perms.any(record.permissions.contains) ||
+            origins.any(record.hostPermissions.contains)) {
+          throw const ExtensionApiException(
+            'You cannot remove required permissions.',
+          );
+        }
+        final removedPerms = perms.where(grantedPerms.contains).toList();
+        final removedOrigins = origins.where(grantedOrigins.contains).toList();
+        if (removedPerms.isNotEmpty || removedOrigins.isNotEmpty) {
+          _runtimeGrants['${record.id}/$profileId'] = (
+            permissions:
+                grantedPerms.where((p) => !removedPerms.contains(p)).toList(),
+            origins:
+                grantedOrigins.where((o) => !removedOrigins.contains(o)).toList(),
+          );
+          await _saveRuntimeGrants();
+          await _firePermissionsEvent(
+            record.id,
+            profileId,
+            'permissions.onRemoved',
+            removedPerms,
+            removedOrigins,
+          );
+          await syncNative(profileId);
+        }
+        return true;
+      default:
+        throw _notSupportedYet('permissions', method);
+    }
+  }
+
+  Future<void> _firePermissionsEvent(
+    String extensionId,
+    String profileId,
+    String name,
+    List<String> permissions,
+    List<String> origins,
+  ) =>
+      _invokeChannel('fireBackgroundEvent', <String, dynamic>{
+        'profileId': profileId,
+        'extensionId': extensionId,
+        'name': name,
+        'argsJson': jsonEncode(<Object?>[
+          <String, dynamic>{'permissions': permissions, 'origins': origins},
+        ]),
+      });
+
+  /// The one window the app has, as a `windows.Window`.
+  Future<Map<String, dynamic>> _windowObject(
+    ExtensionRecord record,
+    String profileId, {
+    bool populate = false,
+  }) async {
+    final window = <String, dynamic>{
+      'id': 1,
+      'focused': true,
+      'top': 0,
+      'left': 0,
+      'width': 1280,
+      'height': 800,
+      'incognito': false,
+      'type': 'normal',
+      'state': 'maximized',
+      'alwaysOnTop': false,
+    };
+    if (populate && _tabDelegate != null) {
+      window['tabs'] = _redactTabsResult(
+        record,
+        profileId,
+        await _tabDelegate.queryTabs(profileId, const <String, dynamic>{}),
+      );
+    }
+    return window;
+  }
+
+  Future<dynamic> _handleWindowsCall(
+    ExtensionRecord record,
+    String profileId,
+    String method,
+    List<dynamic> args,
+  ) async {
+    bool populate(Object? info) => info is Map && info['populate'] == true;
+    switch (method) {
+      case 'getAll':
+        return <Object?>[
+          await _windowObject(
+            record,
+            profileId,
+            populate: populate(args.isNotEmpty ? args[0] : null),
+          ),
+        ];
+      case 'getCurrent':
+      case 'getLastFocused':
+        return _windowObject(
+          record,
+          profileId,
+          populate: populate(args.isNotEmpty ? args[0] : null),
+        );
+      case 'get':
+        final id = args.isNotEmpty ? args[0] : null;
+        if (id != 1 && id != -2) {
+          throw ExtensionApiException('No window with id: $id.');
+        }
+        return _windowObject(
+          record,
+          profileId,
+          populate: populate(args.length > 1 ? args[1] : null),
+        );
+      case 'update':
+        return _windowObject(record, profileId);
+      case 'create':
+        // There is one window: its URLs open as tabs in it.
+        final data = args.isNotEmpty && args[0] is Map
+            ? args[0] as Map
+            : const <String, dynamic>{};
+        final rawUrl = data['url'];
+        final urls = rawUrl is List
+            ? rawUrl.map((u) => '$u').toList()
+            : rawUrl is String
+                ? <String>[rawUrl]
+                : <String>[];
+        final tabs = <Map<String, dynamic>>[];
+        for (final url in urls) {
+          final target = Uri.tryParse(url)?.hasScheme == true
+              ? url
+              : (resolveExtensionAssetUrl(record.id, url) ?? url);
+          final tab = await _tabDelegate?.createTab(
+            profileId,
+            <String, dynamic>{'url': target, 'active': data['focused'] != false},
+          );
+          if (tab != null) tabs.add(tab);
+        }
+        return <String, dynamic>{
+          ...await _windowObject(record, profileId),
+          'tabs': _redactTabsResult(record, profileId, tabs),
+        };
+      default:
+        throw _notSupportedYet('windows', method);
+    }
+  }
+
+  Future<dynamic> _handleContextMenusCall(
+    ExtensionRecord record,
+    String profileId,
+    String method,
+    List<dynamic> args,
+  ) async {
+    final items = _contextMenus.putIfAbsent(
+      '${record.id}/$profileId',
+      () => <String, Map<String, dynamic>>{},
+    );
+    final id = args.isNotEmpty ? args[0] : null;
+    switch (method) {
+      case 'create':
+        final props = id is Map
+            ? Map<String, dynamic>.from(id)
+            : <String, dynamic>{};
+        final key = '${props['id']}';
+        if (items.containsKey(key)) {
+          throw ExtensionApiException(
+            'Cannot create item with duplicate id $key',
+          );
+        }
+        items[key] = props;
+        return null;
+      case 'update':
+        final item = items['$id'];
+        if (item == null) {
+          throw ExtensionApiException('Cannot find menu item with id $id');
+        }
+        if (args.length > 1 && args[1] is Map) {
+          item.addAll(Map<String, dynamic>.from(args[1] as Map));
+        }
+        return null;
+      case 'remove':
+        if (items.remove('$id') == null) {
+          throw ExtensionApiException('Cannot find menu item with id $id');
+        }
+        return null;
+      case 'removeAll':
+        items.clear();
+        return null;
+      default:
+        throw _notSupportedYet('contextMenus', method);
+    }
+  }
+
+  /// The context-menu items [extensionId] created in [profileId].
+  List<Map<String, dynamic>> contextMenuItemsFor(
+    String extensionId,
+    String profileId,
+  ) =>
+      List<Map<String, dynamic>>.unmodifiable(
+        _contextMenus['$extensionId/$profileId']?.values ??
+            const <Map<String, dynamic>>[],
+      );
+
+  /// Convenience helper connecting a [WebViewControllerPort]'s
+  /// [ExtensionApiCallEvent] back to [respondExtensionMessage].
+  Future<void> handleWebViewApiCall(
+    WebViewControllerPort controller,
+    ExtensionApiCallEvent event, {
+    required String profileId,
+  }) async {
+    try {
+      final result = await handleJsApiCall(
+        extensionId: event.extensionId,
+        profileId: profileId,
+        namespace: event.namespace,
+        method: event.method,
+        args: event.args,
+        callerUrl: event.pageUrl,
+      );
+      await controller.respondExtensionMessage(
+        event.requestId,
+        result: result,
+      );
+    } catch (e) {
+      await controller.respondExtensionMessage(
+        event.requestId,
+        error: e.toString(),
+      );
+    }
+  }
+
+  @override
+  Future<void> syncNative(String profileId) async {
+    final activeForProfile = _installed
+        .where((ext) => ext.isEnabledFor(profileId))
+        .toList(growable: false);
+    final profileStarting =
+        _hostBackgrounds && _startedProfiles.add(profileId);
+
+    final serializedExtensions = <Map<String, dynamic>>[];
+    for (final ext in activeForProfile) {
+      final manifest = _manifestsByExt[ext.id];
+      final manifestJson = _rawManifestJsonByExt[ext.id] ??
+          jsonEncode(<String, dynamic>{
+            'manifest_version': ext.manifestVersion,
+            'name': ext.name,
+            'version': ext.version,
+            'description': ext.description,
+            'permissions': ext.permissions,
+            'host_permissions': ext.hostPermissions,
+          });
+      final rules = _compiledDnrByExt[ext.id] ?? const <CompiledDnrRule>[];
+
+      serializedExtensions.add(<String, dynamic>{
+        'id': ext.id,
+        'name': ext.name,
+        'version': ext.version,
+        'installPath': ext.installPath,
+        'hasFullAccess': ext.hasFullAccessFor(profileId),
+        'manifestJson': manifestJson,
+        'i18nJson': _i18nByExt[ext.id]?.toNativeJson(),
+        'webAccessibleResources': (manifest?.webAccessibleResources ??
+                const <Mv3WebAccessibleResource>[])
+            .map((w) => w.toJson())
+            .toList(growable: false),
+        'contentScripts': _effectiveContentScripts(ext, profileId)
+            .map((cs) => cs.toJson())
+            .toList(growable: false),
+        'dnrRules': DnrCompiler.toNativeRulesPayload(rules),
+        if (_hostBackgrounds)
+          'backgroundEvents': _backgroundEventsFor(
+            ext.id,
+            profileId,
+            profileStarting: profileStarting,
+          ),
+      });
+    }
+
+    if (_hostBackgrounds) {
+      await _alarms.syncActive(
+        profileId,
+        activeForProfile
+            .where((e) => e.backgroundServiceWorker != null)
+            .map((e) => e.id),
+      );
+    }
+
+    await _invokeChannel('syncProfileExtensions', <String, dynamic>{
+      'profileId': profileId,
+      'hostBackgrounds': _hostBackgrounds,
+      'extensions': serializedExtensions,
+      'cwsInterceptorJs': ChromeApiJs.buildCwsInterceptorJs(),
+    });
+  }
+
+  /// The lifecycle events [extensionId]'s worker in [profileId] is due:
+  /// runtime.onInstalled once after an install or update, otherwise
+  /// runtime.onStartup when the profile starts.
+  List<Map<String, String>> _backgroundEventsFor(
+    String extensionId,
+    String profileId, {
+    required bool profileStarting,
+  }) {
+    final install = _installEvents[extensionId];
+    if (install != null && install.delivered.add(profileId)) {
+      return <Map<String, String>>[
+        <String, String>{
+          'name': 'runtime.onInstalled',
+          'argsJson': install.argsJson,
+        },
+      ];
+    }
+    if (profileStarting) {
+      return <Map<String, String>>[
+        <String, String>{'name': 'runtime.onStartup', 'argsJson': '[]'},
+      ];
+    }
+    return const <Map<String, String>>[];
+  }
+
+  @override
+  String? resolveExtensionAssetUrl(String extensionId, String relativePath) {
+    final record = _findRecord(extensionId);
+    if (record == null) {
+      return null;
+    }
+    var trimmed = relativePath.trim();
+    while (trimmed.startsWith('/')) {
+      trimmed = trimmed.substring(1);
+    }
+    try {
+      final clean = Crx3Parser.sanitizeArchiveEntryPath(trimmed);
+      return 'chrome-extension://$extensionId/$clean';
+    } on Crx3ParseException {
+      return null;
+    }
+  }
+
+  /// Releases internal stream resources when the service is torn down.
+  Future<void> dispose() async {
+    _alarms.dispose();
+    errorLog.dispose();
+    await _newInstalls.close();
+    await _extensionsController.close();
+  }
+
+  ExtensionRecord? _findRecord(String extensionId) {
+    for (final ext in _installed) {
+      if (ext.id == extensionId) return ext;
+    }
+    return null;
+  }
+
+  bool _extensionMatchesUrl(
+    ExtensionRecord ext,
+    String profileId,
+    Uri uri,
+  ) {
+    if (!_siteAllowed(ext, profileId, uri)) return false;
+    // Asked for by a host permission, a runtime grant, or a content script
+    // that is not excluded here.
+    if (_matchesAny(ext.hostPermissions, uri) ||
+        _matchesAny(_optionalOriginsFor(ext.id, profileId), uri) ||
+        _tabGrantAllows(ext.id, profileId, uri)) {
+      return true;
+    }
+    for (final script in ext.contentScripts) {
+      if (!_matchesAny(script.matches, uri)) continue;
+      if (!_matchesAny(script.excludeMatches, uri)) return true;
+    }
+    return false;
+  }
+
+  static bool _matchesAny(Iterable<String> patterns, Uri uri) => patterns.any(
+        (p) => MatchPattern.isValid(p) && MatchPattern.parse(p).matchesUri(uri),
+      );
+
+  /// Whether [ext] may read and change [uri] in [profileId], as Chrome's
+  /// runtime host permissions decide: the extension must have asked for the
+  /// site (or been granted it at runtime), and the user's site access
+  /// setting must allow it there.
+  bool _siteAllowed(ExtensionRecord ext, String profileId, Uri uri) {
+    if (_matchesAny(_optionalOriginsFor(ext.id, profileId), uri)) return true;
+    if (_tabGrantAllows(ext.id, profileId, uri)) return true;
+    if (!_matchesAny(ext.requestedHostPatterns, uri)) return false;
+    switch (ext.siteAccessFor(profileId)) {
+      case SiteAccess.onAllSites:
+        return true;
+      case SiteAccess.onSpecificSites:
+        return _matchesAny(ext.allowedSitesFor(profileId), uri);
+      case SiteAccess.onClick:
+        return false;
+    }
+  }
+
+  /// "When you click the extension": a click grants the site it was
+  /// clicked on until the browser restarts. "ext/profile" → origins.
+  final Map<String, Set<String>> _clickGrants = <String, Set<String>>{};
+
+  bool _tabGrantAllows(String extensionId, String profileId, Uri uri) {
+    final origins = _clickGrants['$extensionId/$profileId'];
+    return origins != null && origins.contains(_originOf(uri.toString()));
+  }
+
+  /// The user clicked [extensionId]'s toolbar icon on [url]: as in Chrome,
+  /// with site access "on click" that lets it run there.
+  /// Returns whether this granted something new (the page needs a reload).
+  Future<bool> grantOnClick({
+    required String extensionId,
+    required String profileId,
+    required String url,
+  }) async {
+    final ext = _findRecord(extensionId);
+    final uri = Uri.tryParse(url);
+    final origin = _originOf(url);
+    if (ext == null || uri == null || origin == null) return false;
+    if (_siteAllowed(ext, profileId, uri)) return false;
+    if (!_matchesAny(ext.requestedHostPatterns, uri)) return false;
+    final added = _clickGrants
+        .putIfAbsent('$extensionId/$profileId', () => <String>{})
+        .add(origin);
+    if (added) await syncNative(profileId);
+    return added;
+  }
+
+  Future<void> _updateRecord(
+    String extensionId,
+    ExtensionRecord Function(ExtensionRecord current) updater,
+  ) async {
+    if (!_initialized) {
+      await initialize();
+    }
+    final idx = _installed.indexWhere((e) => e.id == extensionId);
+    if (idx < 0) {
+      throw StateError('Extension "$extensionId" is not installed');
+    }
+    _installed[idx] = updater(_installed[idx]);
+    await _persistRegistry();
+    _emitExtensions();
+  }
+
+  /// Loads [record]'s manifest from disk, localized to the current UI
+  /// language (as Chrome does at each start), and returns the record with
+  /// its localized name and description.
+  Future<ExtensionRecord> _hydrateExtensionMetadataFromDisk(
+    ExtensionRecord record,
+  ) async {
+    final manifestFile = File(p.join(record.installPath, 'manifest.json'));
+    if (!await manifestFile.exists()) {
+      return record;
+    }
+    final packageText = await manifestFile.readAsString();
+    var rawText = packageText;
+    final packageJson = Mv3Manifest.parseJsonString(packageText).rawJson;
+    try {
+      final i18n = ExtensionI18n.load(
+        manifest: packageJson,
+        extensionId: record.id,
+        uiLanguage: _uiLanguage(),
+        readFile: (path) {
+          final f = File(p.joinAll(<String>[record.installPath, ...path.split('/')]));
+          return f.existsSync() ? f.readAsStringSync() : null;
+        },
+        hasLocalesDir: Directory(p.join(record.installPath, '_locales')).existsSync(),
+      );
+      _i18nByExt[record.id] = i18n;
+      rawText = jsonEncode(i18n.localizeManifest(packageJson));
+    } on FormatException {
+      // Installed before localization was checked: keep it, unlocalized.
+    }
+    final manifest = Mv3Manifest.parseJsonString(rawText);
+
+    final compiledRules = <CompiledDnrRule>[];
+    for (final ruleFile in manifest.enabledDnrRuleFiles) {
+      final clean = Crx3Parser.sanitizeArchiveEntryPath(ruleFile);
+      final file = File(p.joinAll(<String>[record.installPath, ...clean.split('/')]));
+      if (await file.exists()) {
+        compiledRules.addAll(
+          DnrCompiler.compileJsonStringLenient(
+            await file.readAsString(),
+            extensionId: record.id,
+          ).rules,
+        );
+      }
+    }
+    _rawManifestJsonByExt[record.id] = rawText;
+    _manifestsByExt[record.id] = manifest;
+    _compiledDnrByExt[record.id] =
+        List<CompiledDnrRule>.unmodifiable(compiledRules);
+    return record.copyWith(
+      name: manifest.name,
+      description: manifest.description,
+    );
+  }
+
+  Future<void> _registerExtensionAssetsNative(ExtensionRecord record) async {
+    final manifest = _manifestsByExt[record.id];
+    await _invokeChannel('registerExtensionAssets', <String, dynamic>{
+      'extensionId': record.id,
+      'installPath': record.installPath,
+      'manifestJson': _rawManifestJsonByExt[record.id],
+      'i18nJson': _i18nByExt[record.id]?.toNativeJson(),
+      'webAccessibleResources': (manifest?.webAccessibleResources ??
+              const <Mv3WebAccessibleResource>[])
+          .map((w) => w.toJson())
+          .toList(growable: false),
+    });
+  }
+
+  dynamic _handleSessionStorage(
+    String extensionId,
+    String profileId,
+    String op,
+    Map<String, dynamic> args,
+  ) {
+    final data = _sessionStorage.putIfAbsent(
+      '$extensionId/$profileId',
+      () => <String, dynamic>{},
+    );
+    switch (op) {
+      case 'get':
+        final keys = args['keys'];
+        if (keys == null) return Map<String, dynamic>.from(data);
+        if (keys is String) {
+          return <String, dynamic>{if (data.containsKey(keys)) keys: data[keys]};
+        }
+        if (keys is List) {
+          return <String, dynamic>{
+            for (final k in keys)
+              if (data.containsKey('$k')) '$k': data['$k'],
+          };
+        }
+        if (keys is Map) {
+          return <String, dynamic>{
+            for (final e in keys.entries)
+              '${e.key}': data.containsKey('${e.key}')
+                  ? data['${e.key}']
+                  : e.value,
+          };
+        }
+        throw ArgumentError.value(keys, 'keys', 'Unsupported storage.get keys');
+      case 'set':
+        final items = args['items'];
+        if (items is Map) {
+          items.forEach((k, v) => data['$k'] = v);
+        }
+        return null;
+      case 'remove':
+        final keys = args['keys'];
+        if (keys is String) data.remove(keys);
+        if (keys is List) {
+          for (final k in keys) {
+            data.remove('$k');
+          }
+        }
+        return null;
+      case 'clear':
+        data.clear();
+        return null;
+      default:
+        throw UnsupportedError('Unsupported chrome.storage.session.$op');
+    }
+  }
+
+  Future<dynamic> _handleStorageCall(
+    String extensionId,
+    String profileId,
+    String method,
+    Map<String, dynamic> args,
+  ) async {
+    var area = args['area'] as String? ?? 'local';
+    var op = method;
+    final dotIndex = method.indexOf('.');
+    if (dotIndex > 0) {
+      area = method.substring(0, dotIndex);
+      op = method.substring(dotIndex + 1);
+    }
+    if (area == 'managed') {
+      // No enterprise policy: an empty, read-only area.
+      if (op == 'get') return <String, dynamic>{};
+      if (op == 'getBytesInUse') return 0;
+      throw const ExtensionApiException('This is a read-only store.');
+    }
+    if (area == 'session') {
+      return _handleSessionStorage(extensionId, profileId, op, args);
+    }
+    if (area != 'local' && area != 'sync') {
+      throw ArgumentError.value(area, 'area', 'Unsupported chrome.storage area');
+    }
+    final storageKey = 'ext_storage_${extensionId}_${profileId}_$area';
+    final stored = await _persistenceStore.readJson(storageKey);
+    final rawData = stored?['data'];
+    final data = rawData is Map
+        ? Map<String, dynamic>.from(rawData)
+        : <String, dynamic>{};
+
+    switch (op) {
+      case 'get':
+        final keys = args['keys'];
+        if (keys == null) {
+          return Map<String, dynamic>.from(data);
+        }
+        if (keys is String) {
+          return <String, dynamic>{
+            if (data.containsKey(keys)) keys: data[keys],
+          };
+        }
+        if (keys is List) {
+          final out = <String, dynamic>{};
+          for (final k in keys) {
+            final keyStr = k.toString();
+            if (data.containsKey(keyStr)) {
+              out[keyStr] = data[keyStr];
+            }
+          }
+          return out;
+        }
+        if (keys is Map) {
+          final out = <String, dynamic>{};
+          for (final entry in keys.entries) {
+            final keyStr = entry.key.toString();
+            out[keyStr] = data.containsKey(keyStr) ? data[keyStr] : entry.value;
+          }
+          return out;
+        }
+        throw ArgumentError.value(keys, 'keys', 'Unsupported storage.get keys');
+
+      case 'set':
+        final rawItems = args['items'];
+        final Map<String, dynamic> items;
+        if (rawItems is Map) {
+          items = Map<String, dynamic>.from(rawItems);
+        } else if (rawItems == null) {
+          items = Map<String, dynamic>.from(args)..remove('area');
+        } else {
+          throw ArgumentError.value(
+            rawItems,
+            'items',
+            'storage.set requires a map',
+          );
+        }
+        for (final entry in items.entries) {
+          data[entry.key] = entry.value;
+        }
+        await _persistenceStore.writeJson(
+          storageKey,
+          <String, dynamic>{'data': data},
+        );
+        return null;
+
+      case 'remove':
+        final keys = args['keys'];
+        if (keys is String) {
+          data.remove(keys);
+        } else if (keys is List) {
+          for (final k in keys) {
+            data.remove(k.toString());
+          }
+        } else if (keys != null) {
+          throw ArgumentError.value(
+            keys,
+            'keys',
+            'storage.remove requires string or list of strings',
+          );
+        }
+        await _persistenceStore.writeJson(
+          storageKey,
+          <String, dynamic>{'data': data},
+        );
+        return null;
+
+      case 'clear':
+        await _persistenceStore.writeJson(
+          storageKey,
+          <String, dynamic>{'data': <String, dynamic>{}},
+        );
+        return null;
+
+      default:
+        throw UnsupportedError('Unsupported chrome.storage.$method');
+    }
+  }
+
+  Future<dynamic> _handleRuntimeCall(
+    ExtensionRecord record,
+    String profileId,
+    String method,
+    Map<String, dynamic> args, {
+    String? callerUrl,
+    String? callerTabId,
+    bool fromBackground = false,
+  }) async {
+    switch (method) {
+      case 'getManifest':
+        final manifest = _manifestsByExt[record.id];
+        if (manifest != null) {
+          return Map<String, dynamic>.from(manifest.rawJson);
+        }
+        final rawText = _rawManifestJsonByExt[record.id];
+        if (rawText != null) {
+          final decoded = jsonDecode(rawText);
+          if (decoded is Map) {
+            return Map<String, dynamic>.from(decoded);
+          }
+        }
+        return <String, dynamic>{
+          'manifest_version': record.manifestVersion,
+          'name': record.name,
+          'version': record.version,
+          'description': record.description,
+          'permissions': record.permissions,
+          'host_permissions': record.hostPermissions,
+        };
+
+      case 'getURL':
+        final path = args['path'] as String? ?? '';
+        return resolveExtensionAssetUrl(record.id, path);
+
+      case 'sendMessage':
+        return _sendRuntimeMessage(
+          record,
+          profileId,
+          args,
+          callerUrl: callerUrl,
+          callerTabId: callerTabId,
+          fromBackground: fromBackground,
+        );
+
+      case 'setUninstallURL':
+        final positional = _positional(args);
+        final url = positional.isNotEmpty ? '${positional[0] ?? ''}' : '';
+        if (url.length > 1023) {
+          throw const ExtensionApiException(
+            'URL length must not exceed 1023 characters.',
+          );
+        }
+        final uri = Uri.tryParse(url);
+        if (url.isNotEmpty &&
+            (uri == null ||
+                !(uri.isScheme('http') || uri.isScheme('https')) ||
+                uri.host.isEmpty)) {
+          throw ExtensionApiException('Invalid URL: "$url".');
+        }
+        await _persistenceStore.writeJson(
+          _uninstallUrlKey(record.id),
+          <String, dynamic>{'url': url},
+        );
+        return null;
+
+      case 'reload':
+        await _invokeChannel('reloadBackground', <String, dynamic>{
+          'profileId': profileId,
+          'extensionId': record.id,
+        });
+        return null;
+
+      case 'getPlatformInfo':
+        // As the user agent reports (desktop Linux).
+        return <String, dynamic>{
+          'os': 'linux',
+          'arch': 'x86-64',
+          'nacl_arch': 'x86-64',
+        };
+
+      case 'openOptionsPage':
+        final optionsUrl = _extensionInfo(record)['optionsUrl'] as String;
+        if (optionsUrl.isEmpty) {
+          throw const ExtensionApiException('Could not create an options page.');
+        }
+        await _tabDelegate?.createTab(
+          profileId,
+          <String, dynamic>{'url': optionsUrl, 'active': true},
+        );
+        return null;
+
+      case 'requestUpdateCheck':
+        return <String, dynamic>{'status': 'no_update'};
+
+      case 'getContexts':
+        return const <dynamic>[];
+
+      case 'sendNativeMessage':
+        throw const ExtensionApiException(
+          'Specified native messaging host not found.',
+        );
+
+      default:
+        throw UnsupportedError('Unsupported chrome.runtime.$method');
+    }
+  }
+
+  /// `runtime.sendMessage`: to the extension's background worker, answered
+  /// with Chrome's one-time message rules.
+  Future<dynamic> _sendRuntimeMessage(
+    ExtensionRecord record,
+    String profileId,
+    Map<String, dynamic> args, {
+    required String? callerUrl,
+    required String? callerTabId,
+    required bool fromBackground,
+  }) async {
+    final message = args['message'];
+    final target = args['targetExtensionId'];
+    if (target is String && target.isNotEmpty && target != record.id) {
+      // Other extensions only through externally_connectable, which no
+      // extension here declares for another yet.
+      throw const ExtensionApiException(kNoReceiverError);
+    }
+    if (fromBackground) {
+      // A worker does not receive its own messages; other extension pages
+      // (popups) would.
+      if (_onRuntimeMessage != null) {
+        return _onRuntimeMessage(record.id, profileId, message);
+      }
+      throw const ExtensionApiException(kNoReceiverError);
+    }
+
+    final sender = <String, dynamic>{'id': record.id};
+    if (callerUrl != null) {
+      sender['url'] = callerUrl;
+      final origin = _originOf(callerUrl);
+      if (origin != null) sender['origin'] = origin;
+    }
+    if (callerTabId != null && _tabDelegate != null) {
+      final tab = await _tabDelegate.describeTab(profileId, callerTabId);
+      if (tab != null) {
+        sender['tab'] = tab;
+        sender['frameId'] = 0;
+      }
+    }
+    sender['documentLifecycle'] = 'active';
+
+    final String messageJson;
+    try {
+      messageJson = jsonEncode(message);
+    } on JsonUnsupportedObjectError {
+      throw const ExtensionApiException('Could not serialize message.');
+    }
+    final reply = await _invokeChannelForResult(
+      'dispatchBackgroundMessage',
+      <String, dynamic>{
+        'profileId': profileId,
+        'extensionId': record.id,
+        'messageJson': messageJson,
+        'senderJson': jsonEncode(sender),
+      },
+    );
+    final kind = reply is Map ? reply['kind'] : null;
+    switch (kind) {
+      case 'response':
+        return jsonDecode((reply as Map)['valueJson'] as String? ?? 'null');
+      case 'noResponse':
+        throw const ExtensionApiException(kPortClosedError);
+      case 'error':
+        throw ExtensionApiException('${(reply as Map)['message']}');
+      default:
+        if (_onRuntimeMessage != null) {
+          return _onRuntimeMessage(record.id, profileId, message);
+        }
+        throw const ExtensionApiException(kNoReceiverError);
+    }
+  }
+
+  /// "scheme://host[:port]" of [url], as Chrome reports a sender's origin.
+  static String? _originOf(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri == null || !uri.hasScheme || uri.host.isEmpty) return null;
+    return '${uri.scheme}://${uri.host}${uri.hasPort ? ':${uri.port}' : ''}';
+  }
+
+  Future<dynamic> _handleTabsCall(
+    ExtensionRecord record,
+    String profileId,
+    String method,
+    Map<String, dynamic> args,
+  ) async {
+    switch (method) {
+      case 'query':
+        final queryInfoRaw = args['queryInfo'];
+        final queryInfo = queryInfoRaw is Map
+            ? Map<String, dynamic>.from(queryInfoRaw)
+            : Map<String, dynamic>.from(args);
+        if (_tabDelegate != null) {
+          return _tabDelegate.queryTabs(profileId, queryInfo);
+        }
+        return const <Map<String, dynamic>>[];
+
+      case 'create':
+        final createRaw = args['createProperties'];
+        final createProps = createRaw is Map
+            ? Map<String, dynamic>.from(createRaw)
+            : Map<String, dynamic>.from(args);
+        if (_tabDelegate != null) {
+          return _tabDelegate.createTab(profileId, createProps);
+        }
+        return <String, dynamic>{
+          'id': 1,
+          'url': createProps['url'] ?? 'about:blank',
+          'active': createProps['active'] ?? true,
+        };
+
+      case 'update':
+        final tabId = (args['tabId'] as num?)?.toInt();
+        final updateRaw = args['updateProperties'];
+        final updateProps = updateRaw is Map
+            ? Map<String, dynamic>.from(updateRaw)
+            : (Map<String, dynamic>.from(args)..remove('tabId'));
+        if (_tabDelegate != null) {
+          return _tabDelegate.updateTab(profileId, tabId, updateProps);
+        }
+        return null;
+
+      case 'getCurrent':
+        if (_tabDelegate != null) {
+          return _tabDelegate.getCurrentTab(profileId);
+        }
+        return null;
+
+      case 'sendMessage':
+        final tabId = (args['tabId'] as num?)?.toInt();
+        if (tabId == null) {
+          throw ArgumentError('chrome.tabs.sendMessage requires a numeric tabId');
+        }
+        if (_tabDelegate != null) {
+          return _tabDelegate.sendTabMessage(
+            profileId,
+            tabId,
+            args['message'],
+            record.id,
+          );
+        }
+        return null;
+
+      case 'get':
+        final positional = _positional(args);
+        final id = positional.isNotEmpty ? positional[0] : args['tabId'];
+        final tabs = await _tabDelegate?.queryTabs(
+              profileId,
+              const <String, dynamic>{},
+            ) ??
+            const <Map<String, dynamic>>[];
+        for (final tab in tabs) {
+          if (tab['id'] == id) return tab;
+        }
+        throw ExtensionApiException('No tab with id: $id.');
+
+      case 'remove':
+        final positional = _positional(args);
+        final raw = positional.isNotEmpty ? positional[0] : args['tabIds'];
+        final ids = raw is List ? raw : <dynamic>[raw];
+        for (final id in ids) {
+          final ok = id is num &&
+              _tabDelegate != null &&
+              await _tabDelegate.removeTab(profileId, id.toInt());
+          if (!ok) throw ExtensionApiException('No tab with id: $id.');
+        }
+        return null;
+
+      case 'detectLanguage':
+        return 'und';
+
+      case 'duplicate':
+      case 'reload':
+      case 'highlight':
+      case 'move':
+      case 'discard':
+      case 'goBack':
+      case 'goForward':
+      case 'captureVisibleTab':
+      case 'getZoom':
+      case 'setZoom':
+      case 'group':
+      case 'ungroup':
+      case 'connect':
+        throw _notSupportedYet('tabs', method);
+
+      default:
+        throw UnsupportedError('Unsupported chrome.tabs.$method');
+    }
+  }
+
+  /// Tab fields Chrome only exposes with the "tabs" permission or host
+  /// access to the tab's URL.
+  static const List<String> _sensitiveTabFields = <String>[
+    'url',
+    'pendingUrl',
+    'title',
+    'favIconUrl',
+  ];
+
+  /// Strips [_sensitiveTabFields] from tab objects in [result] unless
+  /// [record] may see them, mirroring Chrome's chrome.tabs behaviour.
+  dynamic _redactTabsResult(
+    ExtensionRecord record,
+    String profileId,
+    dynamic result,
+  ) {
+    if (record.permissions.contains('tabs')) return result;
+    Map<String, dynamic> redact(Map<Object?, Object?> tab) {
+      final copy = Map<String, dynamic>.from(tab);
+      final url = copy['url'] ?? copy['pendingUrl'];
+      final uri = url is String ? Uri.tryParse(url) : null;
+      if (uri != null && _hasHostAccess(record, profileId, uri)) return copy;
+      _sensitiveTabFields.forEach(copy.remove);
+      return copy;
+    }
+
+    if (result is Map) return redact(result);
+    if (result is List) {
+      return result
+          .map((t) => t is Map ? redact(t) : t)
+          .toList(growable: false);
+    }
+    return result;
+  }
+
+  /// The content scripts that may actually run for [profileId].
+  ///
+  /// As with Chrome's withheld host permissions, a script runs only where
+  /// site access allows: everywhere it matches with "on all sites"; with
+  /// "on specific sites" (or "on click"), its match patterns are narrowed
+  /// to the allowed sites (and sites granted by a click or at runtime) they
+  /// cover. Scripts left with no match patterns are dropped.
+  List<ExtensionContentScript> _effectiveContentScripts(
+    ExtensionRecord ext,
+    String profileId,
+  ) {
+    final access = ext.siteAccessFor(profileId);
+    if (access == SiteAccess.onAllSites) return ext.contentScripts;
+    final allowed = <MatchPattern>[
+      for (final g in <String>[
+        if (access == SiteAccess.onSpecificSites) ...ext.allowedSitesFor(profileId),
+        ..._optionalOriginsFor(ext.id, profileId),
+        for (final origin in _clickGrants['${ext.id}/$profileId'] ?? const <String>{})
+          '$origin/*',
+      ])
+        if (MatchPattern.isValid(g)) MatchPattern.parse(g),
+    ];
+    final effective = <ExtensionContentScript>[];
+    for (final script in ext.contentScripts) {
+      final matches = <String>[];
+      for (final pattern in script.matches) {
+        if (!MatchPattern.isValid(pattern)) continue;
+        final parsed = MatchPattern.parse(pattern);
+        if (allowed.any((g) => g.contains(parsed))) {
+          if (!matches.contains(pattern)) matches.add(pattern);
+          continue;
+        }
+        for (final g in allowed) {
+          if (parsed.contains(g) && !matches.contains(g.raw)) matches.add(g.raw);
+        }
+      }
+      if (matches.isEmpty) continue;
+      effective.add(script.copyWith(matches: matches));
+    }
+    return effective;
+  }
+
+  static const Set<String> _contentScriptNamespaces = <String>{
+    'storage',
+    'runtime',
+  };
+
+  static bool _isExtensionPageUrl(String url) =>
+      Uri.tryParse(url.trim())?.scheme.toLowerCase() == 'chrome-extension';
+
+  /// Whether a bridge call made from the page at [callerUrl] may act as [ext].
+  ///
+  /// The native bridge is visible to every page and the caller names the
+  /// extension itself, so without this check any website could use an
+  /// installed extension's storage or tabs access. An extension page may only
+  /// act as its own extension; a web page only as an extension whose content
+  /// scripts run on it.
+  bool _callerMayActAs(ExtensionRecord ext, String profileId, String callerUrl) {
+    final uri = Uri.tryParse(callerUrl.trim());
+    if (uri == null || uri.scheme.isEmpty) return false;
+    if (uri.scheme.toLowerCase() == 'chrome-extension') {
+      return uri.host.toLowerCase() == ext.id.toLowerCase();
+    }
+    bool matchesAny(List<String> patterns) => patterns.any(
+          (pattern) =>
+              MatchPattern.isValid(pattern) &&
+              MatchPattern.parse(pattern).matchesUri(uri),
+        );
+    return _effectiveContentScripts(ext, profileId).any(
+      (script) =>
+          matchesAny(script.matches) && !matchesAny(script.excludeMatches),
+    );
+  }
+
+  bool _hasHostAccess(ExtensionRecord ext, String profileId, Uri uri) =>
+      _siteAllowed(ext, profileId, uri);
+
+  Future<void> _persistRegistry() async {
+    await _persistenceStore.writeJson(
+      registryStorageKey,
+      <String, dynamic>{
+        'extensions': _installed.map((e) => e.toJson()).toList(growable: false),
+      },
+    );
+  }
+
+  void _emitExtensions() {
+    if (!_extensionsController.isClosed) {
+      _extensionsController.add(installedExtensions);
+    }
+  }
+
+  /// Like [_invokeChannel], returning native's answer (null without one).
+  Future<dynamic> _invokeChannelForResult(
+    String method,
+    Map<String, dynamic> arguments,
+  ) async {
+    try {
+      return await _extensionsChannel.invokeMethod<dynamic>(method, arguments);
+    } on MissingPluginException {
+      return null;
+    } on FlutterError catch (e) {
+      if (!e.message.contains('Binding has not yet been initialized')) {
+        rethrow;
+      }
+      return null;
+    }
+  }
+
+  Future<void> _invokeChannel(
+    String method,
+    Map<String, dynamic> arguments,
+  ) async {
+    try {
+      await _extensionsChannel.invokeMethod<dynamic>(method, arguments);
+    } on MissingPluginException {
+      // Host unit tests or environments without an Android MethodChannel handler.
+    } on FlutterError catch (e) {
+      if (!e.message.contains('Binding has not yet been initialized')) {
+        rethrow;
+      }
+    }
+  }
+
+  static Future<Uint8List> _defaultHttpDownload(Uri uri) async {
+    final client = HttpClient();
+    try {
+      final request = await client.getUrl(uri);
+      request.followRedirects = true;
+      request.maxRedirects = 8;
+      final response = await request.close();
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw HttpException(
+          'HTTP ${response.statusCode} downloading CRX3 package',
+          uri: uri,
+        );
+      }
+      final builder = BytesBuilder(copy: false);
+      await for (final chunk in response) {
+        builder.add(chunk);
+      }
+      return builder.takeBytes();
+    } finally {
+      client.close(force: true);
+    }
+  }
+}

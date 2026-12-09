@@ -1,0 +1,278 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:rogue_browser/src/contracts/app_keys.dart';
+import 'package:rogue_browser/src/contracts/models.dart';
+import 'package:rogue_browser/src/contracts/webview_port.dart';
+import 'package:rogue_browser/src/state/tab_manager.dart';
+
+void main() {
+  test('create, select, close, and auto-create new tab on last close', () {
+    final manager = TabManager();
+    final t1 = manager.createTab(url: 'https://example.com');
+    final t2 = manager.createTab(url: 'https://dart.dev');
+
+    expect(manager.activeProfileTabs.length, 2);
+    expect(manager.activeTabId, t2.id);
+
+    manager.selectTab(t1.id);
+    expect(manager.activeTabId, t1.id);
+
+    manager.closeTab(t1.id);
+    expect(manager.activeProfileTabs.length, 1);
+    expect(manager.activeTabId, t2.id);
+
+    // Closing the final tab automatically creates a fresh rb://newtab.
+    manager.closeTab(t2.id);
+    expect(manager.activeProfileTabs.length, 1);
+    expect(manager.activeTab?.url, RbRoutes.newTab);
+  });
+
+  test('pinned tabs stay left and reorderTab is clamped within partition', () {
+    final manager = TabManager();
+    final u1 = manager.createTab(url: 'https://u1.example');
+    final u2 = manager.createTab(url: 'https://u2.example');
+    final p1 = manager.createTab(url: 'https://p1.example', isPinned: true);
+
+    expect(manager.activeProfileTabs.map((t) => t.id).toList(), <String>[
+      p1.id,
+      u1.id,
+      u2.id,
+    ]);
+
+    manager.setPinned(u2.id, true);
+    expect(manager.activeProfileTabs.map((t) => t.id).toList(), <String>[
+      p1.id,
+      u2.id,
+      u1.id,
+    ]);
+
+    // Attempt to drag unpinned u1 (index 2) into pinned slot 0 -> clamped to index 2.
+    manager.reorderTab(2, 0);
+    expect(manager.activeProfileTabs.map((t) => t.id).toList(), <String>[
+      p1.id,
+      u2.id,
+      u1.id,
+    ]);
+
+    // Reorder pinned tab p1 (index 0) after u2 (index 2) -> stays in pinned partition.
+    manager.reorderTab(0, 2);
+    expect(manager.activeProfileTabs.map((t) => t.id).toList(), <String>[
+      u2.id,
+      p1.id,
+      u1.id,
+    ]);
+  });
+
+  test('closed-tab LIFO stack restores normal tabs and ignores incognito tabs', () {
+    final manager = TabManager(autoCreateNewTabOnLastClose: false);
+    final normal1 = manager.createTab(url: 'https://one.example');
+    final normal2 = manager.createTab(url: 'https://two.example');
+    final incog = manager.createTab(
+      url: 'https://secret.example',
+      isIncognito: true,
+    );
+
+    manager.closeTab(incog.id);
+    expect(manager.canReopenClosedTab(), isFalse);
+    expect(manager.closedTabsFor('default'), isEmpty);
+
+    manager.closeTab(normal1.id);
+    manager.closeTab(normal2.id);
+    expect(manager.canReopenClosedTab(), isTrue);
+
+    final reopened2 = manager.reopenLastClosedTab();
+    expect(reopened2?.url, 'https://two.example');
+
+    final reopened1 = manager.reopenLastClosedTab();
+    expect(reopened1?.url, 'https://one.example');
+    expect(manager.canReopenClosedTab(), isFalse);
+
+    // closeAllIncognitoTabs closes incognito tabs without pushing to stack.
+    manager.createTab(url: 'https://incog2.example', isIncognito: true);
+    manager.closeAllIncognitoTabs();
+    expect(manager.activeProfileTabs.any((t) => t.isIncognito), isFalse);
+    expect(manager.canReopenClosedTab(), isFalse);
+  });
+
+  test('profile tab isolation and switchProfile', () {
+    final manager = TabManager();
+    manager.createTab(url: 'https://default.example');
+    manager.switchProfile('work');
+    expect(manager.activeProfileId, 'work');
+    expect(manager.activeProfileTabs.length, 1);
+    expect(manager.activeTab?.url, RbRoutes.newTab);
+
+    manager.createTab(url: 'https://work.example');
+    expect(manager.tabsFor('default').length, 1);
+    expect(manager.tabsFor('work').length, 2);
+
+    manager.removeProfileTabs('work');
+    expect(manager.tabsFor('work'), isEmpty);
+  });
+
+  test('handleWebViewEvent normalizes chrome://, updates loading, and gates onPageCommitted', () {
+    final committed = <BrowserTab>[];
+    final manager = TabManager(onPageCommitted: committed.add);
+    final normalTab = manager.createTab(url: RbRoutes.newTab);
+    final incogTab = manager.createTab(
+      url: RbRoutes.newTab,
+      isIncognito: true,
+    );
+
+    manager.attachWebView(normalTab.id, 42);
+    expect(manager.tabById(normalTab.id)?.webViewId, 42);
+
+    manager.handleWebViewEvent(
+      normalTab.id,
+      const PageStartedEvent('chrome://settings/downloads'),
+    );
+    expect(
+      manager.tabById(normalTab.id)?.url,
+      RbRoutes.settingsDownloads,
+    );
+
+    manager.handleWebViewEvent(
+      normalTab.id,
+      const PageStartedEvent('https://example.com'),
+    );
+    expect(manager.tabById(normalTab.id)?.isLoading, isTrue);
+
+    manager.handleWebViewEvent(normalTab.id, const ProgressChangedEvent(60));
+    expect(manager.tabById(normalTab.id)?.progress, closeTo(0.6, 0.001));
+
+    manager.handleWebViewEvent(
+      normalTab.id,
+      const PageFinishedEvent(
+        'https://example.com',
+        title: 'Example Domain',
+        canGoBack: true,
+        canGoForward: false,
+      ),
+    );
+    final finished = manager.tabById(normalTab.id)!;
+    expect(finished.isLoading, isFalse);
+    expect(finished.title, 'Example Domain');
+    expect(finished.canGoBack, isTrue);
+    expect(committed.length, 1);
+
+    // Incognito finished navigation must NOT invoke onPageCommitted.
+    manager.handleWebViewEvent(
+      incogTab.id,
+      const PageFinishedEvent('https://private.example', title: 'Private'),
+    );
+    expect(committed.length, 1);
+
+    // Uppercase HTTPS:// / HTTP:// schemes still invoke onPageCommitted.
+    manager.handleWebViewEvent(
+      normalTab.id,
+      const PageFinishedEvent('HTTPS://EXAMPLE.COM/', title: 'Upper HTTPS'),
+    );
+    expect(committed.length, 2);
+    expect(committed.last.url, 'HTTPS://EXAMPLE.COM/');
+
+    manager.handleWebViewEvent(
+      normalTab.id,
+      const PageFinishedEvent('HTTP://EXAMPLE.ORG/page', title: 'Upper HTTP'),
+    );
+    expect(committed.length, 3);
+    expect(committed.last.url, 'HTTP://EXAMPLE.ORG/page');
+  });
+
+  test('resolveOmniboxInput handles internal, chrome redirect, web URLs, localhost, IPv4, and search', () {
+    expect(
+      TabManager.resolveOmniboxInput('   ').resolvedUrl,
+      RbRoutes.newTab,
+    );
+
+    final chromeRedirect = TabManager.resolveOmniboxInput(
+      'chrome://settings/downloads?a=1',
+    );
+    expect(chromeRedirect.type, OmniboxResolutionType.internalUrl);
+    expect(chromeRedirect.wasRedirectedFromChrome, isTrue);
+    expect(chromeRedirect.resolvedUrl, 'rb://settings/downloads?a=1');
+
+    expect(
+      TabManager.resolveOmniboxInput('https://flutter.dev').resolvedUrl,
+      'https://flutter.dev',
+    );
+    expect(
+      TabManager.resolveOmniboxInput('localhost:3000/app').resolvedUrl,
+      'http://localhost:3000/app',
+    );
+    expect(
+      TabManager.resolveOmniboxInput('127.0.0.1:8080/test').resolvedUrl,
+      'http://127.0.0.1:8080/test',
+    );
+    expect(
+      TabManager.resolveOmniboxInput('example.com/docs').resolvedUrl,
+      'https://example.com/docs',
+    );
+
+    final search = TabManager.resolveOmniboxInput('flutter webview');
+    expect(search.type, OmniboxResolutionType.searchQuery);
+    expect(
+      search.resolvedUrl,
+      'https://www.google.com/search?q=flutter+webview',
+    );
+
+    final singleWord = TabManager.resolveOmniboxInput('weather');
+    expect(singleWord.type, OmniboxResolutionType.searchQuery);
+    expect(singleWord.resolvedUrl, 'https://www.google.com/search?q=weather');
+  });
+
+  test('resolveOmniboxInput resolves bare IPv6 literals and rejects malformed brackets', () {
+    final loopback = TabManager.resolveOmniboxInput('[::1]');
+    expect(loopback.type, OmniboxResolutionType.webUrl);
+    expect(loopback.resolvedUrl, 'http://[::1]');
+
+    final loopbackPort = TabManager.resolveOmniboxInput('[::1]:8080');
+    expect(loopbackPort.type, OmniboxResolutionType.webUrl);
+    expect(loopbackPort.resolvedUrl, 'http://[::1]:8080');
+
+    final v6 = TabManager.resolveOmniboxInput('[2001:db8::1]');
+    expect(v6.type, OmniboxResolutionType.webUrl);
+    expect(v6.resolvedUrl, 'http://[2001:db8::1]');
+
+    final v6PortPath = TabManager.resolveOmniboxInput('[2001:db8::1]:8443/path');
+    expect(v6PortPath.type, OmniboxResolutionType.webUrl);
+    expect(v6PortPath.resolvedUrl, 'http://[2001:db8::1]:8443/path');
+
+    for (final invalid in <String>[
+      '[not ipv6',
+      '[not-ipv6]',
+      '[]',
+      '[::1',
+      '[::1]:',
+      '[::1]:99999',
+      '[::1]:+80',
+      '[::1]extra',
+    ]) {
+      final res = TabManager.resolveOmniboxInput(invalid);
+      expect(
+        res.type,
+        OmniboxResolutionType.searchQuery,
+        reason: 'Expected $invalid to fall back to searchQuery',
+      );
+    }
+  });
+
+  test('buildSiteInfo classifies internal, https, http, and about:blank', () {
+    final rbInfo = TabManager.buildSiteInfo(
+      const BrowserTab(id: '1', profileId: 'default', url: RbRoutes.settings, title: 'Settings'),
+    );
+    expect(rbInfo.isInternal, isTrue);
+    expect(rbInfo.isSecure, isTrue);
+
+    final httpsInfo = TabManager.buildSiteInfo(
+      const BrowserTab(id: '2', profileId: 'default', url: 'https://example.com/a', title: 'Ex'),
+    );
+    expect(httpsInfo.isInternal, isFalse);
+    expect(httpsInfo.isSecure, isTrue);
+    expect(httpsInfo.host, 'example.com');
+
+    final httpInfo = TabManager.buildSiteInfo(
+      const BrowserTab(id: '3', profileId: 'default', url: 'http://example.com', title: 'Ex'),
+    );
+    expect(httpInfo.isSecure, isFalse);
+    expect(httpInfo.securityLabel, 'Not secure');
+  });
+}

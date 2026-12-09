@@ -1,0 +1,73 @@
+{
+  "description": "Chrome match-pattern cases shared by the Dart MatchPattern tests (test/unit/extensions/match_pattern_parity_test.dart) and the Kotlin ExtensionPatternMatcher tests (android/app/src/test). Both must give `expected` for every case.",
+  "cases": [
+    {"pattern": "<all_urls>", "url": "https://a.com/", "expected": true},
+    {"pattern": "<all_urls>", "url": "http://a.com/x?y=1", "expected": true},
+    {"pattern": "<all_urls>", "url": "ftp://a.com/", "expected": true},
+    {"pattern": "<all_urls>", "url": "file:///sdcard/a.html", "expected": true},
+    {"pattern": "<all_urls>", "url": "chrome-extension://abcdefghijklmnopabcdefghijklmnop/popup.html", "expected": false},
+    {"pattern": "<all_urls>", "url": "rb://newtab", "expected": false},
+    {"pattern": "<all_urls>", "url": "javascript:alert(1)", "expected": false},
+    {"pattern": "<all_urls>", "url": "data:text/html,hi", "expected": false},
+    {"pattern": "<all_urls>", "url": "not a url", "expected": false},
+
+    {"pattern": "*://*/*", "url": "http://a.com/", "expected": true},
+    {"pattern": "*://*/*", "url": "https://a.com/deep/path", "expected": true},
+    {"pattern": "*://*/*", "url": "ftp://a.com/", "expected": false},
+    {"pattern": "*://*/*", "url": "file:///sdcard/a.html", "expected": false},
+
+    {"pattern": "https://*.example.com/*", "url": "https://example.com/", "expected": true},
+    {"pattern": "https://*.example.com/*", "url": "https://a.b.example.com/x", "expected": true},
+    {"pattern": "https://*.example.com/*", "url": "https://badexample.com/", "expected": false},
+    {"pattern": "https://*.example.com/*", "url": "https://example.com.evil.test/", "expected": false},
+    {"pattern": "https://*.example.com/*", "url": "http://example.com/", "expected": false},
+
+    {"pattern": "https://example.com/*", "url": "https://EXAMPLE.com/Path", "expected": true},
+    {"pattern": "https://example.com/*", "url": "https://example.com:8443/x", "expected": true},
+    {"pattern": "https://example.com/*", "url": "https://example.com", "expected": true},
+    {"pattern": "https://example.com/", "url": "https://example.com", "expected": true},
+    {"pattern": "https://example.com/foo*", "url": "https://example.com/Foo", "expected": false},
+
+    {"pattern": "https://example.com/*", "url": "https://example.com@evil.test/", "expected": false},
+    {"pattern": "https://evil.test/*", "url": "https://example.com@evil.test/", "expected": true},
+    {"pattern": "https://example.com/*", "url": "https://user:pw@example.com/x", "expected": true},
+
+    {"pattern": "https://example.com/a", "url": "https://example.com/a#frag", "expected": true},
+    {"pattern": "https://example.com/a", "url": "https://example.com/a?x=1", "expected": false},
+    {"pattern": "https://example.com/*?x=1", "url": "https://example.com/a?x=1", "expected": true},
+    {"pattern": "https://example.com/a.b", "url": "https://example.com/aXb", "expected": false},
+    {"pattern": "https://example.com/a/b", "url": "https://example.com/a%2Fb", "expected": false},
+    {"pattern": "https://example.com/a%2Fb", "url": "https://example.com/a%2Fb", "expected": true},
+
+    {"pattern": "http://[::1]/*", "url": "http://[::1]:8080/x", "expected": true},
+    {"pattern": "http://[::1]/*", "url": "http://[::2]/x", "expected": false},
+
+    {"pattern": "http://localhost:8000/*/webextension/premium-announcement*", "url": "http://localhost:8000/a/webextension/premium-announcement.html", "expected": true},
+    {"pattern": "http://localhost:8000/*", "url": "http://localhost:8000/x", "expected": true},
+    {"pattern": "http://localhost:8000/*", "url": "http://localhost:8001/x", "expected": false},
+    {"pattern": "http://localhost:8000/*", "url": "http://localhost/x", "expected": false},
+    {"pattern": "http://localhost:8000/*", "url": "https://localhost:8000/x", "expected": false},
+    {"pattern": "http://localhost/*", "url": "http://localhost:8000/x", "expected": true},
+    {"pattern": "http://localhost:*/*", "url": "http://localhost:9/x", "expected": true},
+    {"pattern": "http://localhost:*/*", "url": "http://localhost/x", "expected": true},
+    {"pattern": "http://a.com:80/*", "url": "http://a.com/x", "expected": true},
+    {"pattern": "https://a.com:443/*", "url": "https://a.com/x", "expected": true},
+    {"pattern": "https://a.com:443/*", "url": "https://a.com:8443/x", "expected": false},
+    {"pattern": "*://*:8080/*", "url": "https://b.com:8080/", "expected": true},
+    {"pattern": "*://*:8080/*", "url": "https://b.com/", "expected": false},
+    {"pattern": "http://*:*/*", "url": "http://b.com:1/", "expected": true},
+    {"pattern": "https://*.a.com:8443/*", "url": "https://x.a.com:8443/", "expected": true},
+    {"pattern": "http://[::1]:8080/*", "url": "http://[::1]:8080/x", "expected": true},
+    {"pattern": "http://[::1]:8080/*", "url": "http://[::1]/x", "expected": false},
+    {"pattern": "http://a.com:/*", "url": "http://a.com/", "expected": false},
+    {"pattern": "http://a.com:abc/*", "url": "http://a.com/", "expected": false},
+    {"pattern": "http://a.com:99999/*", "url": "http://a.com:99999/", "expected": false},
+    {"pattern": "http://a:b:80/*", "url": "http://a/", "expected": false},
+
+    {"pattern": "file:///*", "url": "file:///sdcard/a.html", "expected": true},
+    {"pattern": "file:///*", "url": "https://a.com/", "expected": false},
+
+    {"pattern": "https://admin.example.com/*", "url": "https://admin.example.com/", "expected": true},
+    {"pattern": "https://admin.example.com/*", "url": "https://www.admin.example.com/", "expected": false}
+  ]
+}
