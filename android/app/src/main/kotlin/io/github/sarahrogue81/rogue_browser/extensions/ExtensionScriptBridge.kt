@@ -197,6 +197,7 @@ class ExtensionScriptBridge internal constructor(
                             scriptBody = jsBody,
                             idleCallback = idleCallback,
                             i18nJson = ext.i18nJson,
+                            scriptPath = jsFile,
                         )
                         evaluateOnMain(webView, wrapped)
                     }

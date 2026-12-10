@@ -26,6 +26,10 @@ private object SharedExtensionRuntime {
     val dnrInterceptor = DnrRequestInterceptor(assetServer = assetServer)
     val scriptBridge = ExtensionScriptBridge()
     val backgroundHost = ExtensionBackgroundHost(assetServer)
+
+    init {
+        io.github.sarahrogue81.rogue_browser.extensions.ContentScriptModuleLoader.assetServer = assetServer
+    }
 }
 
 class RogueBrowserPlugin :

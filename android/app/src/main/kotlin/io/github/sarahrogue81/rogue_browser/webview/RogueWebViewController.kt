@@ -25,6 +25,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import io.github.sarahrogue81.rogue_browser.contracts.PageLifecycleHook
 import io.github.sarahrogue81.rogue_browser.extensions.ContentScriptBootstrap
+import io.github.sarahrogue81.rogue_browser.extensions.ContentScriptModuleLoader
 import io.github.sarahrogue81.rogue_browser.extensions.CwsInstallShim
 import io.github.sarahrogue81.rogue_browser.extensions.ExtensionCallerRegistry
 import io.github.sarahrogue81.rogue_browser.contracts.WebRequestHook
@@ -56,8 +57,23 @@ class RogueWebViewController(
 ) : PlatformView, MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val moduleExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val methodChannel = MethodChannel(messenger, "rogue_browser/webview/$viewId")
     private val eventChannel = EventChannel(messenger, "rogue_browser/webview/$viewId/events")
+
+    // Declared before init, which installs content-script isolation and the
+    // Chrome Web Store shim: an initializer further down would run after
+    // init, leaving callers null there and resetting these flags.
+    private val callers = ExtensionCallerRegistry.shared
+    private var contentScriptIsolation = false
+    private var cwsShimInstalled = false
+
+    /** Chrome Web Store calls waiting for Dart, by the request ID Dart sees. */
+    private val pendingCwsCalls = object : LinkedHashMap<String, Pair<String, JavaScriptReplyProxy>>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<String, JavaScriptReplyProxy>>?) =
+            size > 64
+    }
+    private var cwsCallSeq = 0
 
     @Volatile
     private var profileId: String = initialProfileId
@@ -387,6 +403,7 @@ class RogueWebViewController(
     override fun dispose() {
         if (disposed) return
         disposed = true
+        moduleExecutor.shutdownNow()
         methodChannel.setMethodCallHandler(null)
         eventChannel.setStreamHandler(null)
         mainHandler.post {
@@ -528,9 +545,6 @@ class RogueWebViewController(
         }
     }
 
-    private val callers = ExtensionCallerRegistry.shared
-    private var contentScriptIsolation = false
-
     /**
      * Content scripts share the page's JavaScript world; this is what keeps
      * their `chrome` API away from the page (see [ContentScriptBootstrap]).
@@ -570,14 +584,6 @@ class RogueWebViewController(
         }
     }
 
-    private var cwsShimInstalled = false
-
-    /** Chrome Web Store calls waiting for Dart, by the request ID Dart sees. */
-    private val pendingCwsCalls = object : LinkedHashMap<String, Pair<String, JavaScriptReplyProxy>>() {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<String, JavaScriptReplyProxy>>?) =
-            size > 64
-    }
-    private var cwsCallSeq = 0
 
     /**
      * Gives the Chrome Web Store the `chrome.webstorePrivate` and
@@ -664,6 +670,10 @@ class RogueWebViewController(
         // Content scripts only run in the top frame of the page they were
         // injected into; a token used anywhere else was stolen.
         if (!isMainFrame || !ExtensionCallerRegistry.isSameOrigin(caller.pageUrl, sourceOrigin)) return
+        if (msg.optString("ns") == ContentScriptBootstrap.MODULE_NAMESPACE) {
+            loadContentScriptModule(caller, msg.optString("id"), msg.optString("a", "{}"))
+            return
+        }
         emitExtensionApiCall(
             caller = caller,
             jsRequestId = msg.optString("id"),
@@ -671,6 +681,36 @@ class RogueWebViewController(
             method = msg.optString("m"),
             argsJson = msg.optString("a", "{}"),
         )
+    }
+
+    /**
+     * A module a content script imports: read and transformed off the main
+     * thread (content.js bundles run to megabytes), then defined in the page
+     * for that content script before its load is answered.
+     */
+    private fun loadContentScriptModule(caller: ExtensionCallerRegistry.Caller, jsRequestId: String, argsJson: String) {
+        val url = try {
+            JSONObject(argsJson).optString("url")
+        } catch (_: Exception) {
+            ""
+        }
+        moduleExecutor.execute {
+            val result = ContentScriptModuleLoader.load(caller.token, caller.extensionId, caller.pageUrl, url)
+            mainHandler.post {
+                if (disposed) return@post
+                val error = when (result) {
+                    is ContentScriptModuleLoader.Result.Defined -> {
+                        webView.evaluateJavascript(result.defineJs, null)
+                        null
+                    }
+                    is ContentScriptModuleLoader.Result.Failed -> result.error
+                }
+                webView.evaluateJavascript(
+                    ContentScriptBootstrap.buildDeliverJs(caller.token, jsRequestId, if (error == null) "null" else null, error),
+                    null,
+                )
+            }
+        }
     }
 
     private fun emitExtensionApiCall(
