@@ -18,7 +18,7 @@ As of 2026-12-09. Written at the end of the Claude Code session on the Google Cl
 The merge of PR #5 ran `release.yml` ([run 48334900642](https://github.com/SarahRogue81/Rogue-Browser/actions/runs/48334900642)), which failed at **Set up Android SDK 37**: `android-actions/setup-android@v4` got its `packages` as a multi-line block and passed it to `sdkmanager` as one package name. Nothing was published.
 
 Fixed on branch `ci-release-workflow` (2026-12-09):
-- No SDK install step: the `ubuntu-latest` image already has `platform-tools`, `platforms;android-37.0` and `build-tools;37.0.0` in `$ANDROID_HOME`, so `setup-android` (and the deprecated `sdkmanager` it runs) is gone. A **Check Android SDK 37** step fails clearly if the image ever drops them. Gradle fetches NDK 28.2 (Flutter's default) during the build, as it does locally. `checkout` and `setup-java` are on v7 and v6 (Node 24). The workflow handles no zip files; it only publishes the raw APK.
+- No SDK install step: the `ubuntu-latest` image already has `platform-tools`, `platforms;android-37.0` and `build-tools;37.0.0` in `$ANDROID_HOME`, so `setup-android` (and the deprecated `sdkmanager` it runs) is gone. A **Check Android SDK 37** step fails clearly if the image ever drops them. The app pins **NDK r30 (`30.0.16248370`, the stable LTS)** in `android/app/build.gradle.kts` instead of Flutter's default 28.2; the image ships it too, so CI downloads no NDK, and the check step confirms it. `checkout` and `setup-java` are on v7 and v6 (Node 24). The workflow handles no zip files; it only publishes the raw APK.
 - It no longer runs on pushes to `main`. It runs on pull requests, on `v*` tags and by hand, and **only a pushed `v*` tag uploads** `Rogue-Browser-release.apk` to the `latest` release. There's no plan to release for a while.
 - The keystore step also writes `android/key.properties` from the secrets before the tests, because two packaging tests require that file, and the cleanup step deletes it.
 
@@ -26,7 +26,7 @@ It needs the secrets `ROGUE_KEYSTORE_BASE64`, `ROGUE_STORE_PASSWORD`, `ROGUE_KEY
 
 ## Setting up the local machine
 
-- **Flutter 3.50.1** (stable, Dart 3.14.0), **JDK 21**, Android **SDK 37** with build-tools 37.0.0.
+- **Flutter 3.50.1** (stable, Dart 3.14.0), **JDK 21**, Android **SDK 37** with build-tools 37.0.0, and **NDK 30.0.16248370** (r30 LTS; install with `android sdk install ndk/30.0.16248370`).
 - `compileSdk`, `minSdk` and `targetSdk` are all 37: **the app only installs on Android 17 (API 37)**.
 - `androidx.webkit` 1.14.0. The content-script isolation needs the WebView features `DOCUMENT_START_SCRIPT` and `WEB_MESSAGE_LISTENER`; without them content scripts are switched off.
 - **Release signing:** `android/key.properties` (git-ignored) holds `storePassword`, `keyPassword`, `keyAlias=upload` and `storeFile`. On the VM, `storeFile` is `/home/sarah_rogue16/upload-keystore.jks`. Copy the keystore and `key.properties` to the local machine and fix the path. Without them the release build and the APK-packaging tests fail.

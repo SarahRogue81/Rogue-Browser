@@ -30,11 +30,11 @@ jobs:
       - name: Check Android SDK 37
         # The ubuntu-latest image ships the Android SDK in $ANDROID_HOME with
         # these packages, so nothing is downloaded or installed here (and the
-        # deprecated sdkmanager isn't needed). Gradle fetches the NDK version
-        # Flutter asks for during the build, as it does on a developer machine.
+        # deprecated sdkmanager isn't needed). That includes NDK r30
+        # (30.0.16248370), which android/app/build.gradle.kts pins.
         run: |
           : "${ANDROID_HOME:?ANDROID_HOME is not set on this runner}"
-          for pkg in 'platform-tools' 'platforms;android-37.0' 'build-tools;37.0.0'; do
+          for pkg in 'platform-tools' 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;30.0.16248370'; do
             if [ ! -f "$ANDROID_HOME/${pkg//;//}/package.xml" ]; then
               echo "::error::$pkg is missing from the runner image's Android SDK"
               exit 1
