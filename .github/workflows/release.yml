@@ -27,12 +27,20 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Set up Android SDK 37
-        uses: android-actions/setup-android@v4
-        with:
-          # One line, space-separated: a multi-line block reaches sdkmanager
-          # as a single package name. The action installs cmdline-tools itself.
-          packages: 'platform-tools platforms;android-37.0 build-tools;37.0.0'
+      - name: Check Android SDK 37
+        # The ubuntu-latest image ships the Android SDK in $ANDROID_HOME with
+        # these packages, so nothing is downloaded or installed here (and the
+        # deprecated sdkmanager isn't needed). Gradle fetches the NDK version
+        # Flutter asks for during the build, as it does on a developer machine.
+        run: |
+          : "${ANDROID_HOME:?ANDROID_HOME is not set on this runner}"
+          for pkg in 'platform-tools' 'platforms;android-37.0' 'build-tools;37.0.0'; do
+            if [ ! -f "$ANDROID_HOME/${pkg//;//}/package.xml" ]; then
+              echo "::error::$pkg is missing from the runner image's Android SDK"
+              exit 1
+            fi
+            echo "found $pkg"
+          done
 
       - name: Set up Flutter 3.50.1
         uses: subosito/flutter-action@v2

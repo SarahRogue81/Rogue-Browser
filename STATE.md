@@ -18,7 +18,7 @@ As of 2026-12-09. Written at the end of the Claude Code session on the Google Cl
 The merge of PR #5 ran `release.yml` ([run 48334900642](https://github.com/SarahRogue81/Rogue-Browser/actions/runs/48334900642)), which failed at **Set up Android SDK 37**: `android-actions/setup-android@v4` got its `packages` as a multi-line block and passed it to `sdkmanager` as one package name. Nothing was published.
 
 Fixed on branch `ci-release-workflow` (2026-12-09):
-- `packages` is one space-separated line (`cmdline-tools` is installed by the action itself).
+- No SDK install step: the `ubuntu-latest` image already has `platform-tools`, `platforms;android-37.0` and `build-tools;37.0.0` in `$ANDROID_HOME`, so `setup-android` (and the deprecated `sdkmanager` it runs) is gone. A **Check Android SDK 37** step fails clearly if the image ever drops them. Gradle fetches NDK 28.2 (Flutter's default) during the build, as it does locally. `checkout` and `setup-java` are on v7 and v6 (Node 24). The workflow handles no zip files; it only publishes the raw APK.
 - It no longer runs on pushes to `main`. It runs on pull requests, on `v*` tags and by hand, and **only a pushed `v*` tag uploads** `Rogue-Browser-release.apk` to the `latest` release. There's no plan to release for a while.
 - The keystore step also writes `android/key.properties` from the secrets before the tests, because two packaging tests require that file, and the cleanup step deletes it.
 
