@@ -64,9 +64,9 @@ void main() {
       tester,
       const HttpAuthRequestEvent(
         requestId: 'r',
-        host: 'example.com',
+        host: 'sarah-rogue.me',
         realm: '',
-        origin: 'https://example.com',
+        origin: 'https://sarah-rogue.me',
       ),
     );
     expect(find.byKey(const Key('rb_http_auth_not_private')), findsNothing);
@@ -76,8 +76,8 @@ void main() {
   });
 
   test('not private: anything but https and loopback', () {
-    expect(httpAuthConnectionIsNotPrivate('http://example.com'), isTrue);
-    expect(httpAuthConnectionIsNotPrivate('https://example.com'), isFalse);
+    expect(httpAuthConnectionIsNotPrivate('http://sarah-rogue.me'), isTrue);
+    expect(httpAuthConnectionIsNotPrivate('https://sarah-rogue.me'), isFalse);
     expect(httpAuthConnectionIsNotPrivate('http://localhost:8765'), isFalse);
     expect(httpAuthConnectionIsNotPrivate('http://127.0.0.1'), isFalse);
     expect(httpAuthConnectionIsNotPrivate(null), isFalse);

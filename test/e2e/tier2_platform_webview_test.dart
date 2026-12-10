@@ -581,7 +581,7 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        const insecureUrl = 'http://drm.example.com/stream';
+        const insecureUrl = 'http://drm.sarah-rogue.me/stream';
         await rig.enterOmniboxText(tester, insecureUrl);
         final controller = rig.activeWebView;
         expect(controller, isNotNull);
@@ -602,7 +602,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byKey(AppKeys.siteInfoPopover), findsOneWidget);
-        expect(find.textContaining('drm.example.com'), findsWidgets);
+        expect(find.textContaining('drm.sarah-rogue.me'), findsWidgets);
         expect(
           find.descendant(
             matchRoot: true,
@@ -621,7 +621,7 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        const meetUrl = 'https://meet.example.com/room';
+        const meetUrl = 'https://meet.sarah-rogue.me/room';
         await rig.enterOmniboxText(tester, meetUrl);
         final controller = rig.activeWebView;
         expect(controller, isNotNull);
@@ -651,7 +651,7 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        await rig.enterOmniboxText(tester, 'https://example.com/');
+        await rig.enterOmniboxText(tester, 'https://sarah-rogue.me/');
         final controller = rig.activeWebView;
         expect(controller, isNotNull);
         expect(
@@ -686,7 +686,7 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        const articleUrl = 'https://example.com/article';
+        const articleUrl = 'https://sarah-rogue.me/article';
         await rig.enterOmniboxText(tester, articleUrl);
         final controller = rig.activeWebView;
         expect(controller, isNotNull);
@@ -712,7 +712,7 @@ void main() {
         expect(idleMediaState.isInPip, isFalse);
         expect(find.byKey(AppKeys.browserShell), findsOneWidget);
         expect(find.byKey(AppKeys.browserToolbar), findsOneWidget);
-        expect(_omniboxText(tester), contains('example.com/article'));
+        expect(_omniboxText(tester), contains('sarah-rogue.me/article'));
         expect(tester.takeException(), isNull);
         rig.expectNoOverflow(tester);
       },
@@ -725,12 +725,12 @@ void main() {
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
         final tab1Id = _discoverTabIds(tester).first;
-        await rig.enterOmniboxText(tester, 'https://video.example.com/watch');
+        await rig.enterOmniboxText(tester, 'https://video.sarah-rogue.me/watch');
 
         await tester.tap(find.byKey(AppKeys.newTabButton));
         await tester.pumpAndSettle();
         final tab2Id = _discoverTabIds(tester).firstWhere((id) => id != tab1Id);
-        await rig.enterOmniboxText(tester, 'https://docs.example.com/');
+        await rig.enterOmniboxText(tester, 'https://docs.sarah-rogue.me/');
 
         await tester.tap(find.byKey(AppKeys.tabItem(tab1Id)));
         await tester.pumpAndSettle();
@@ -799,7 +799,7 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        await rig.enterOmniboxText(tester, 'https://example.com/sample.html');
+        await rig.enterOmniboxText(tester, 'https://sarah-rogue.me/sample.html');
         final controller = rig.activeWebView;
         expect(controller, isNotNull);
 
@@ -831,7 +831,7 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        await rig.enterOmniboxText(tester, 'https://example.com/sample.html');
+        await rig.enterOmniboxText(tester, 'https://sarah-rogue.me/sample.html');
         final controller = rig.activeWebView;
         expect(controller, isNotNull);
 
@@ -961,7 +961,7 @@ void main() {
         await tester.pumpAndSettle();
         final tab2Id = _discoverTabIds(tester).firstWhere((id) => id != tab1Id);
 
-        await rig.enterOmniboxText(tester, 'https://example.com/report');
+        await rig.enterOmniboxText(tester, 'https://sarah-rogue.me/report');
         final tab2Controller =
             rig.webViewFactory.controllerForTab(tab2Id) ?? rig.activeWebView;
         expect(tab2Controller, isNotNull);
@@ -992,7 +992,7 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        await rig.enterOmniboxText(tester, 'https://example.com/editor');
+        await rig.enterOmniboxText(tester, 'https://sarah-rogue.me/editor');
         final controller = rig.activeWebView;
         expect(controller, isNotNull);
         expect(rig.platformPort.clipboardText, isNull);

@@ -257,13 +257,13 @@ void main() {
           isTrue,
         );
 
-        await rig.enterOmniboxText(tester, 'https://example.com/files');
+        await rig.enterOmniboxText(tester, 'https://sarah-rogue.me/files');
         final controller = rig.activeWebView!;
 
         // 1. User cancels ACTION_CREATE_DOCUMENT.
         rig.downloadPort.nextSaveFileUri = null;
         controller.emitDownloadRequested(
-          url: 'https://example.com/cancel.pdf',
+          url: 'https://sarah-rogue.me/cancel.pdf',
           suggestedFilename: 'cancel.pdf',
           mimeType: 'application/pdf',
           contentLength: 1024,
@@ -276,7 +276,7 @@ void main() {
         // 2. User confirms ACTION_CREATE_DOCUMENT with a target URI.
         rig.downloadPort.nextSaveFileUri = 'content://com.android.externalstorage.documents/document/picked.pdf';
         controller.emitDownloadRequested(
-          url: 'https://example.com/picked.pdf',
+          url: 'https://sarah-rogue.me/picked.pdf',
           suggestedFilename: 'picked.pdf',
           mimeType: 'application/pdf',
           contentLength: 2048,
@@ -300,9 +300,9 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        await rig.enterOmniboxText(tester, 'https://example.com/files');
+        await rig.enterOmniboxText(tester, 'https://sarah-rogue.me/files');
         rig.activeWebView!.emitDownloadRequested(
-          url: 'https://example.com/broken.zip',
+          url: 'https://sarah-rogue.me/broken.zip',
           suggestedFilename: 'broken.zip',
           mimeType: 'application/zip',
           contentLength: 4096,
@@ -422,9 +422,9 @@ void main() {
           isFalse,
         );
 
-        await rig.enterOmniboxText(tester, 'https://example.com/files');
+        await rig.enterOmniboxText(tester, 'https://sarah-rogue.me/files');
         rig.activeWebView!.emitDownloadRequested(
-          url: 'https://example.com/silent.bin',
+          url: 'https://sarah-rogue.me/silent.bin',
           suggestedFilename: 'silent.bin',
           mimeType: 'application/octet-stream',
           contentLength: 512,
@@ -454,7 +454,7 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        await rig.enterOmniboxText(tester, 'https://example.com/fail-save');
+        await rig.enterOmniboxText(tester, 'https://sarah-rogue.me/fail-save');
         final controller = rig.activeWebView!;
         controller.onSaveWebArchive = (_) async => null;
         controller.captureHtmlResponse = null;
@@ -499,7 +499,7 @@ void main() {
             viewportSize: ViewportPresets.desktop,
           );
 
-          const appUrl = 'https://example.com/app';
+          const appUrl = 'https://sarah-rogue.me/app';
           await rig.enterOmniboxText(tester, appUrl);
           rig.activeWebView!.emitPageFinished(appUrl, title: 'App Title');
           await tester.pumpAndSettle();
@@ -533,7 +533,7 @@ void main() {
             viewportSize: ViewportPresets.desktop,
           );
 
-          const pwaUrl = 'https://pwa.example.com/reject';
+          const pwaUrl = 'https://pwa.sarah-rogue.me/reject';
           await rig.enterOmniboxText(tester, pwaUrl);
           rig.activeWebView!.emitPageFinished(pwaUrl, title: 'Reject PWA');
           await tester.pumpAndSettle();
@@ -596,7 +596,7 @@ void main() {
             viewportSize: ViewportPresets.desktop,
           );
 
-          const pwaUrl = 'https://dup.example.com/app';
+          const pwaUrl = 'https://dup.sarah-rogue.me/app';
           await rig.enterOmniboxText(tester, pwaUrl);
           rig.activeWebView!.emitPageFinished(pwaUrl, title: 'Dup App');
           await tester.pumpAndSettle();
@@ -638,7 +638,7 @@ void main() {
 
           final longTitle = 'R' * 300;
           const complexUrl =
-              'https://example.com/find?q=rogue%20browser&tab=1#top';
+              'https://sarah-rogue.me/find?q=rogue%20browser&tab=1#top';
           await rig.enterOmniboxText(tester, complexUrl);
           rig.activeWebView!.emitPageFinished(complexUrl, title: longTitle);
           await tester.pumpAndSettle();
@@ -865,7 +865,7 @@ void main() {
 
   group('A7: Content Scripts, chrome.* Bridges, Popups, DNR & Per-Profile Perms (Tier 2)', () {
     testWidgets(
-      'T2-A7-01 (F3.4): exclude_matches prevents script/CSS injection on admin.example.com while injecting on app.example.com',
+      'T2-A7-01 (F3.4): exclude_matches prevents script/CSS injection on admin.sarah-rogue.me while injecting on app.sarah-rogue.me',
       (tester) async {
         final rig = await E2ETestRig.create(useFakeExtensionService: false);
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
@@ -878,28 +878,28 @@ void main() {
 
         // Injection (and match/exclude evaluation) runs natively from the
         // synced payload; every content script must carry the admin exclusion
-        // so the native bridge skips admin.example.com, while the script
-        // matches still cover app.example.com.
+        // so the native bridge skips admin.sarah-rogue.me, while the script
+        // matches still cover app.sarah-rogue.me.
         final scripts = rig.syncedContentScripts('default', extId);
         expect(scripts, hasLength(3));
         for (final script in scripts) {
           expect(
             (script['excludeMatches'] as List).cast<String>(),
-            contains('https://admin.example.com/*'),
-            reason: 'runAt=${script['runAt']} must exclude admin.example.com',
+            contains('https://admin.sarah-rogue.me/*'),
+            reason: 'runAt=${script['runAt']} must exclude admin.sarah-rogue.me',
           );
         }
         final allMatches = scripts
             .expand((s) => (s['matches'] as List).cast<String>())
             .toSet();
-        expect(allMatches, contains('https://*.example.com/*'));
+        expect(allMatches, contains('https://*.sarah-rogue.me/*'));
         final cssScripts = scripts
             .where((s) => (s['cssFiles'] as List).isNotEmpty)
             .toList();
         expect(cssScripts, hasLength(1));
         expect(
           (cssScripts.single['excludeMatches'] as List).cast<String>(),
-          contains('https://admin.example.com/*'),
+          contains('https://admin.sarah-rogue.me/*'),
         );
         final source = rig.syncedInjectionSource('default', extId);
         expect(source, contains('#rogue-e2e-banner'));
@@ -909,8 +909,8 @@ void main() {
 
         // Navigation to both hosts still works with the extension installed.
         for (final url in const <String>[
-          'https://admin.example.com/panel',
-          'https://app.example.com/panel',
+          'https://admin.sarah-rogue.me/panel',
+          'https://app.sarah-rogue.me/panel',
         ]) {
           await rig.enterOmniboxText(tester, url);
           final controller = rig.activeWebView!;
@@ -939,7 +939,7 @@ void main() {
         // Pre-condition: DNR rules must be synced before any revocation/disablement.
         expect(
           jsonEncode(rig.channelMocks.lastSyncedPayloadsByProfile['default']),
-          contains('ads.example.com'),
+          contains('ads.sarah-rogue.me'),
         );
 
         await rig.openExtensionsPage(tester);
@@ -1002,7 +1002,7 @@ void main() {
         final latestPayload = jsonEncode(
           rig.channelMocks.lastSyncedPayloadsByProfile['default'],
         );
-        expect(latestPayload, isNot(contains('ads.example.com')));
+        expect(latestPayload, isNot(contains('ads.sarah-rogue.me')));
       },
     );
 
@@ -1023,9 +1023,9 @@ void main() {
           'valid_content_popup.crx',
         );
 
-        await rig.enterOmniboxText(tester, 'https://example.com/api');
+        await rig.enterOmniboxText(tester, 'https://sarah-rogue.me/api');
         final controller = rig.activeWebView!;
-        controller.emitPageFinished('https://example.com/api', title: 'API');
+        controller.emitPageFinished('https://sarah-rogue.me/api', title: 'API');
         await tester.pumpAndSettle();
 
         controller.emitExtensionApiCall(
@@ -1128,7 +1128,7 @@ void main() {
                 'priority': 1,
                 'action': <String, Object?>{'type': 'block'},
                 'condition': <String, Object?>{
-                  'urlFilter': '||ads.example.com^',
+                  'urlFilter': '||ads.sarah-rogue.me^',
                   'resourceTypes': <String>['script'],
                 },
               },
@@ -1157,7 +1157,7 @@ void main() {
         expect(syncCalls, isNotEmpty);
 
         final encoded = jsonEncode(syncCalls.last.arguments);
-        expect(encoded, contains('||ads.example.com^'));
+        expect(encoded, contains('||ads.sarah-rogue.me^'));
         expect(encoded, contains('script'));
         expect(encoded, isNot(contains('bogus_invalid_action')));
       },

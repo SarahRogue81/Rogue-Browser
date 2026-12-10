@@ -4,7 +4,7 @@
     "priority": 1,
     "action": { "type": "block" },
     "condition": {
-      "urlFilter": "||ads.example.com^",
+      "urlFilter": "||ads.sarah-rogue.me^",
       "resourceTypes": ["script", "image", "xmlhttprequest"]
     }
   },

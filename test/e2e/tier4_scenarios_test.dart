@@ -394,7 +394,7 @@ void main() {
         expect(tabIdsAfterSecond.length, greaterThanOrEqualTo(2));
         final sampleTabId = tabIdsAfterSecond.last;
 
-        const sampleUrl = 'https://example.com/sample';
+        const sampleUrl = 'https://sarah-rogue.me/sample';
         await rig.enterOmniboxText(tester, sampleUrl);
         final sampleController = rig.activeWebView;
         expect(sampleController, isNotNull);
@@ -423,9 +423,9 @@ void main() {
         // 5. Open incognito tab, browse private URL, and close it
         await tester.tap(find.byKey(AppKeys.incognitoButton));
         await tester.pumpAndSettle();
-        await rig.enterOmniboxText(tester, 'https://private.example.com');
+        await rig.enterOmniboxText(tester, 'https://private.sarah-rogue.me');
         rig.activeWebView?.emitPageFinished(
-          'https://private.example.com',
+          'https://private.sarah-rogue.me',
           title: 'Private Page',
         );
         await tester.pumpAndSettle();
@@ -495,8 +495,8 @@ void main() {
 
         await rig.enterOmniboxText(tester, RbRoutes.history);
         expect(find.byKey(AppKeys.historyPage), findsOneWidget);
-        expect(find.textContaining('example.com/sample'), findsWidgets);
-        expect(find.textContaining('private.example.com'), findsNothing);
+        expect(find.textContaining('sarah-rogue.me/sample'), findsWidgets);
+        expect(find.textContaining('private.sarah-rogue.me'), findsNothing);
 
         await rig.enterOmniboxText(tester, RbRoutes.downloads);
         expect(find.byKey(AppKeys.downloadsPage), findsOneWidget);
@@ -530,7 +530,7 @@ void main() {
         final syncedInitial = jsonEncode(
           rig.channelMocks.lastSyncedPayloadsByProfile['default'],
         );
-        expect(syncedInitial, contains('ads.example.com'));
+        expect(syncedInitial, contains('ads.sarah-rogue.me'));
         expect(syncedInitial, contains('tracking.example.net'));
         expect(syncedInitial, contains('https://clean.example.org/stub.js'));
         expect(syncedInitial, contains('/blocked.html'));
@@ -560,7 +560,7 @@ void main() {
         await tester.pumpAndSettle();
 
         // Load matching page and verify content script injection + chrome.* APIs.
-        const pageUrl = 'https://www.example.com/page';
+        const pageUrl = 'https://www.sarah-rogue.me/page';
         await rig.enterOmniboxText(tester, pageUrl);
         final pageController = rig.activeWebView;
         expect(pageController, isNotNull);
@@ -669,7 +669,7 @@ void main() {
         final syncedAfterDisable = jsonEncode(
           rig.channelMocks.lastSyncedPayloadsByProfile['default'],
         );
-        expect(syncedAfterDisable, isNot(contains('ads.example.com')));
+        expect(syncedAfterDisable, isNot(contains('ads.sarah-rogue.me')));
 
         final contentCard = find.ancestor(
           of: find.textContaining('Rogue E2E Content & Popup'),
@@ -745,7 +745,7 @@ void main() {
           findsOneWidget,
         );
 
-        const workUrl = 'https://work.example.com/portal';
+        const workUrl = 'https://work.sarah-rogue.me/portal';
         await rig.enterOmniboxText(tester, workUrl);
         final workController = rig.activeWebView;
         expect(workController, isNotNull);
@@ -756,7 +756,7 @@ void main() {
         await tester.pumpAndSettle();
 
         workController.emitDownloadRequested(
-          url: 'https://work.example.com/work-report.pdf',
+          url: 'https://work.sarah-rogue.me/work-report.pdf',
           suggestedFilename: 'work-report.pdf',
           mimeType: 'application/pdf',
           contentLength: 1024,
@@ -774,7 +774,7 @@ void main() {
         await _installCrxViaCws(tester, rig, 'valid_dnr_blocker.crx');
         expect(
           jsonEncode(rig.channelMocks.lastSyncedPayloadsByProfile[workId]),
-          contains('ads.example.com'),
+          contains('ads.sarah-rogue.me'),
         );
 
         // 2. Create "Personal" profile and verify complete isolation.
@@ -805,7 +805,7 @@ void main() {
         );
 
         await rig.enterOmniboxText(tester, RbRoutes.history);
-        expect(find.textContaining('work.example.com'), findsNothing);
+        expect(find.textContaining('work.sarah-rogue.me'), findsNothing);
 
         await rig.enterOmniboxText(tester, RbRoutes.downloads);
         expect(find.textContaining('work-report.pdf'), findsNothing);
@@ -817,7 +817,7 @@ void main() {
                   .last
                   .arguments,
         );
-        expect(personalSyncPayload, isNot(contains('ads.example.com')));
+        expect(personalSyncPayload, isNot(contains('ads.sarah-rogue.me')));
 
         // 3. Simulate restart using the same PersistenceStore.
         await tester.pumpWidget(const SizedBox.shrink());
@@ -853,7 +853,7 @@ void main() {
 
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        const pwaUrl = 'https://notes.example.com/app';
+        const pwaUrl = 'https://notes.sarah-rogue.me/app';
         await rig.enterOmniboxText(tester, pwaUrl);
         rig.activeWebView!.emitPageFinished(pwaUrl, title: 'Rogue Notes');
         await tester.pumpAndSettle();
@@ -922,7 +922,7 @@ void main() {
         await tester.tap(find.byKey(AppKeys.pwaMenuAppInfo));
         await tester.pumpAndSettle();
         expect(find.textContaining('Rogue Notes PWA'), findsWidgets);
-        expect(find.textContaining('notes.example.com'), findsWidgets);
+        expect(find.textContaining('notes.sarah-rogue.me'), findsWidgets);
         final dismissBtn = find.text('Close').evaluate().isNotEmpty
             ? find.text('Close').last
             : find.text('OK').last;
@@ -1014,7 +1014,7 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        const mediaUrl = 'https://media.example.com/stream';
+        const mediaUrl = 'https://media.sarah-rogue.me/stream';
         await rig.enterOmniboxText(tester, mediaUrl);
         final controller = rig.activeWebView;
         expect(controller, isNotNull);
@@ -1050,7 +1050,7 @@ void main() {
         await tester.tap(find.byKey(AppKeys.siteInfoButton));
         await tester.pumpAndSettle();
         expect(find.byKey(AppKeys.siteInfoPopover), findsOneWidget);
-        expect(find.textContaining('media.example.com'), findsWidgets);
+        expect(find.textContaining('media.sarah-rogue.me'), findsWidgets);
         await tester.tapAt(const Offset(10, 10));
         await tester.pumpAndSettle();
 
@@ -1233,7 +1233,7 @@ void main() {
       expect(
         const RoguePwaApp(
           appId: 'audit',
-          initialUrl: 'https://example.com',
+          initialUrl: 'https://sarah-rogue.me',
           title: 'Audit',
           profileId: 'default',
         ),

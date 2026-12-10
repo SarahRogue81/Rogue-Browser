@@ -1061,7 +1061,7 @@ class _SiteAccessEditor extends StatelessWidget {
     }
   }
 
-  /// "https://example.com" or "example.com" → "https://example.com/*".
+  /// "https://sarah-rogue.me" or "sarah-rogue.me" → "https://sarah-rogue.me/*".
   static String? patternForSite(String input) {
     var text = input.trim();
     if (text.isEmpty) return null;
@@ -1196,7 +1196,7 @@ class _AddSiteDialogState extends State<_AddSiteDialog> {
         autofocus: true,
         decoration: const InputDecoration(
           labelText: 'Site',
-          hintText: 'https://www.example.com',
+          hintText: 'https://www.sarah-rogue.me',
         ),
         onSubmitted: (v) => Navigator.of(context).pop(v),
       ),

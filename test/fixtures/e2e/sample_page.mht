@@ -1,5 +1,5 @@
 From: <Saved by Blink>
-Snapshot-Content-Location: https://example.com/sample_page.html
+Snapshot-Content-Location: https://sarah-rogue.me/sample_page.html
 Subject: Rogue Browser Sample Page
 Date: Mon, 30 Nov 2026 18:00:00 -0000
 MIME-Version: 1.0
@@ -10,19 +10,19 @@ Content-Type: multipart/related;
 ------=_NextPart_000_0000_ROGUEE2E
 Content-Type: text/html; charset="utf-8"
 Content-Transfer-Encoding: quoted-printable
-Content-Location: https://example.com/sample_page.html
+Content-Location: https://sarah-rogue.me/sample_page.html
 
 <!DOCTYPE html><html lang=3D"en"><head><meta charset=3D"utf-8"><title>Rogue=
  Browser Sample Page</title><link rel=3D"stylesheet" href=3D"https://exampl=
 e.com/sample.css"></head><body><h1>Rogue Browser E2E Test Document</h1><p>W=
 elcome to the rogue test page archived in MHTML.</p><div id=3D"rogue-e2e-ba=
-nner">Archived banner</div><img src=3D"https://example.com/dot.png" alt=3D"=
-dot"><a href=3D"https://example.com/next">Next Page</a></body></html>
+nner">Archived banner</div><img src=3D"https://sarah-rogue.me/dot.png" alt=3D"=
+dot"><a href=3D"https://sarah-rogue.me/next">Next Page</a></body></html>
 
 ------=_NextPart_000_0000_ROGUEE2E
 Content-Type: text/css; charset="utf-8"
 Content-Transfer-Encoding: quoted-printable
-Content-Location: https://example.com/sample.css
+Content-Location: https://sarah-rogue.me/sample.css
 
 body { font-family: sans-serif; color: #202124; }
 #rogue-e2e-banner { border: 1px solid #dadce0; padding: 12px; }
@@ -30,7 +30,7 @@ body { font-family: sans-serif; color: #202124; }
 ------=_NextPart_000_0000_ROGUEE2E
 Content-Type: image/png
 Content-Transfer-Encoding: base64
-Content-Location: https://example.com/dot.png
+Content-Location: https://sarah-rogue.me/dot.png
 
 iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmM
 IQAAAABJRU5ErkJggg==

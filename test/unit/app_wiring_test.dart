@@ -255,7 +255,7 @@ void main() {
       'assigns deterministic positive integer IDs and serializes full tab shape',
       () async {
         final t1 = tabManager.createTab(
-          url: 'https://example.com',
+          url: 'https://sarah-rogue.me',
           title: 'Example',
           profileId: 'default',
         );
@@ -290,7 +290,7 @@ void main() {
       'queryTabs filters by active, pinned, incognito, status, index, currentWindow, and url match patterns',
       () async {
         final t1 = tabManager.createTab(
-          url: 'https://docs.example.com/guide',
+          url: 'https://docs.sarah-rogue.me/guide',
           title: 'Docs',
           profileId: 'default',
         );
@@ -321,10 +321,10 @@ void main() {
         );
 
         final patternMatch = await delegate.queryTabs('default', const {
-          'url': 'https://*.example.com/*',
+          'url': 'https://*.sarah-rogue.me/*',
         });
         expect(patternMatch, hasLength(1));
-        expect(patternMatch.single['url'], equals('https://docs.example.com/guide'));
+        expect(patternMatch.single['url'], equals('https://docs.sarah-rogue.me/guide'));
 
         final listPatternMatch = await delegate.queryTabs('default', const {
           'url': <String>['https://invalid.test/*', 'https://news.ycombinator.com/*'],
@@ -397,7 +397,7 @@ void main() {
         expect(await delegate.getCurrentTab('default'), isNull);
 
         final created = await delegate.createTab('default', const {
-          'url': 'https://example.com',
+          'url': 'https://sarah-rogue.me',
         });
         final tabIdInt = created['id'] as int;
         final browserTab = tabManager.activeTab!;

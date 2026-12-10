@@ -93,7 +93,7 @@ void main() {
       final item = await platform.startDownload(
         downloadId: 'dl-1',
         profileId: 'default',
-        url: 'https://example.com/archive.zip',
+        url: 'https://sarah-rogue.me/archive.zip',
         fileName: 'archive.zip',
         mimeType: 'application/zip',
         treeUri: picked!.treeUri,
@@ -151,7 +151,7 @@ void main() {
         () => platform.startDownload(
           downloadId: 'dl-2',
           profileId: 'default',
-          url: 'https://example.com/a.bin',
+          url: 'https://sarah-rogue.me/a.bin',
           fileName: 'a.bin',
           mimeType: 'application/octet-stream',
         ),

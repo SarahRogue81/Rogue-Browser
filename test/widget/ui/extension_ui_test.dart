@@ -200,7 +200,7 @@ void main() {
     expect(service.pinned.single, isFalse);
 
     // An extension that didn't ask for this site can't be given it here.
-    await open(_ext(hosts: const <String>['https://example.com/*']));
+    await open(_ext(hosts: const <String>['https://sarah-rogue.me/*']));
     expect(find.text("Can't read or change site's data"), findsOneWidget);
     expect(find.text('This can read and change site data'), findsNothing);
     expect(tester.takeException(), isNull);

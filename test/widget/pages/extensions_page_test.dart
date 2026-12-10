@@ -187,7 +187,7 @@ class _FakeExtensionService implements ExtensionServicePort {
 ExtensionRecord _record({
   String id = 'abcdefghijklmnopabcdefghijklmnop',
   String name = 'Sample Blocker',
-  List<String> hosts = const <String>['https://example.com/*'],
+  List<String> hosts = const <String>['https://sarah-rogue.me/*'],
   String description = 'Blocks samples',
 }) => ExtensionRecord(
   id: id,
@@ -376,12 +376,12 @@ void main() {
     expect(service.siteAccessCalls, isEmpty);
     await tester.enterText(
       find.byKey(const Key('rb_ext_add_site_field')),
-      'example.com',
+      'sarah-rogue.me',
     );
     await tester.tap(find.byKey(const Key('rb_ext_add_site_confirm')));
     await tester.pumpAndSettle();
     expect(service.siteAccessCalls.last.$1, SiteAccess.onSpecificSites);
-    expect(service.siteAccessCalls.last.$2, <String>['https://example.com/*']);
+    expect(service.siteAccessCalls.last.$2, <String>['https://sarah-rogue.me/*']);
     expect(find.text('Add a new page'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('rb_ext_add_site')));

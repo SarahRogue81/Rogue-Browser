@@ -200,7 +200,7 @@ void main() {
     await tester.pumpWidget(
       RoguePwaApp(
         appId: 'pwa_1',
-        initialUrl: 'https://example.com',
+        initialUrl: 'https://sarah-rogue.me',
         title: 'Example App',
         profileId: 'default',
         persistenceStore: InMemoryPersistenceStore(),
@@ -217,6 +217,6 @@ void main() {
     expect(find.byKey(AppKeys.pwaExtensionsButton), findsOneWidget);
     expect(find.byKey(AppKeys.pwaMenuButton), findsOneWidget);
     expect(find.text('Example App'), findsOneWidget);
-    expect(find.text('https://example.com'), findsOneWidget);
+    expect(find.text('https://sarah-rogue.me'), findsOneWidget);
   });
 }

@@ -78,13 +78,13 @@ void main() {
       final tab = BrowserTab(
         id: 't1',
         profileId: 'p1',
-        url: 'https://example.com',
+        url: 'https://sarah-rogue.me',
         title: 'Example',
         isPinned: true,
         isLoading: true,
         progress: 0.5,
         canGoBack: true,
-        faviconUrl: 'https://example.com/favicon.ico',
+        faviconUrl: 'https://sarah-rogue.me/favicon.ico',
         lastAccessedAt: now,
         webViewId: 42,
       );
@@ -107,7 +107,7 @@ void main() {
         id: 'b1',
         profileId: 'p1',
         title: 'Docs',
-        url: 'https://docs.example.com',
+        url: 'https://docs.sarah-rogue.me',
         folderId: 'f1',
         createdAt: now,
       );
@@ -116,7 +116,7 @@ void main() {
       final history = HistoryEntry(
         id: 'h1',
         profileId: 'p1',
-        url: 'https://news.example.com',
+        url: 'https://news.sarah-rogue.me',
         title: 'News',
         visitedAt: now,
         visitCount: 3,
@@ -126,7 +126,7 @@ void main() {
       final download = DownloadItem(
         id: 'd1',
         profileId: 'p1',
-        url: 'https://example.com/file.pdf',
+        url: 'https://sarah-rogue.me/file.pdf',
         fileName: 'file.pdf',
         mimeType: 'application/pdf',
         targetUri: 'content://downloads/file.pdf',
@@ -142,8 +142,8 @@ void main() {
         id: 'pwa1',
         profileId: 'p1',
         name: 'App',
-        startUrl: 'https://app.example.com',
-        scopeUrl: 'https://app.example.com/',
+        startUrl: 'https://app.sarah-rogue.me',
+        scopeUrl: 'https://app.sarah-rogue.me/',
         themeColorValue: 0xFF123456,
         installedAt: now,
       );
@@ -210,8 +210,8 @@ void main() {
       expect(MediaState.fromJson(media.toJson()), media);
 
       const site = SiteInfo(
-        url: 'https://example.com',
-        host: 'example.com',
+        url: 'https://sarah-rogue.me',
+        host: 'sarah-rogue.me',
         isSecure: true,
         securityLabel: 'Connection is secure',
         activeExtensionIds: ['ext1'],
@@ -229,7 +229,7 @@ void main() {
       expect(AppDirectories.fromJson(dirs.toJson()), dirs);
 
       const launch = InitialLaunchParams(
-        initialUrl: 'https://app.example.com',
+        initialUrl: 'https://app.sarah-rogue.me',
         isPwa: true,
         pwaAppId: 'pwa1',
         pwaTitle: 'App',
@@ -385,15 +385,15 @@ void main() {
         WebViewEvent.fromMap(const {
           'type': 'onHttpAuthRequest',
           'requestId': 'r1',
-          'host': 'example.com',
+          'host': 'sarah-rogue.me',
           'realm': 'Staff',
-          'origin': 'http://example.com:8080',
+          'origin': 'http://sarah-rogue.me:8080',
         }),
         isA<HttpAuthRequestEvent>()
             .having((e) => e.requestId, 'requestId', 'r1')
-            .having((e) => e.host, 'host', 'example.com')
+            .having((e) => e.host, 'host', 'sarah-rogue.me')
             .having((e) => e.realm, 'realm', 'Staff')
-            .having((e) => e.origin, 'origin', 'http://example.com:8080'),
+            .having((e) => e.origin, 'origin', 'http://sarah-rogue.me:8080'),
       );
       expect(
         (WebViewEvent.fromMap(const {

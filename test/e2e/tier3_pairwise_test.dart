@@ -223,7 +223,7 @@ void main() {
             rig.channelMocks.lastSyncedPayloadsByProfile['default'];
         expect(payloadA, isNotNull);
         final encodedA = jsonEncode(payloadA);
-        expect(encodedA, contains('ads.example.com'));
+        expect(encodedA, contains('ads.sarah-rogue.me'));
         expect(encodedA, contains('tracking.example.net'));
         expect(encodedA, contains('https://clean.example.org/stub.js'));
         expect(encodedA, contains('/blocked.html'));
@@ -245,7 +245,7 @@ void main() {
             rig.channelMocks.lastSyncedPayloadsByProfile[profileBId] ??
             syncCallsAfter.last.arguments;
         final encodedB = jsonEncode(payloadB);
-        expect(encodedB, isNot(contains('ads.example.com')));
+        expect(encodedB, isNot(contains('ads.sarah-rogue.me')));
         expect(encodedB, isNot(contains('tracking.example.net')));
 
         // Switching back to Profile A restores its DNR rules.
@@ -253,7 +253,7 @@ void main() {
         final restoredA = jsonEncode(
           rig.channelMocks.lastSyncedPayloadsByProfile['default'],
         );
-        expect(restoredA, contains('ads.example.com'));
+        expect(restoredA, contains('ads.sarah-rogue.me'));
       },
     );
 
@@ -293,7 +293,7 @@ void main() {
         await rig.pumpPwaApp(
           tester,
           appId: 'pwa_ext_check',
-          initialUrl: 'https://app.example.com/workspace',
+          initialUrl: 'https://app.sarah-rogue.me/workspace',
           title: 'Workspace App',
           profileId: 'default',
           viewportSize: ViewportPresets.pwaDefault,
@@ -391,12 +391,12 @@ void main() {
           isTrue,
         );
 
-        await rig.enterOmniboxText(tester, 'https://example.com/report.pdf');
+        await rig.enterOmniboxText(tester, 'https://sarah-rogue.me/report.pdf');
         final controller = rig.activeWebView;
         expect(controller, isNotNull);
 
         controller!.emitDownloadRequested(
-          url: 'https://example.com/report.pdf',
+          url: 'https://sarah-rogue.me/report.pdf',
           suggestedFilename: 'report.pdf',
           mimeType: 'application/pdf',
           contentLength: 8192,
@@ -421,7 +421,7 @@ void main() {
 
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        const articleUrl = 'https://example.com/article';
+        const articleUrl = 'https://sarah-rogue.me/article';
         await rig.enterOmniboxText(tester, articleUrl);
         final controller = rig.activeWebView;
         expect(controller, isNotNull);
@@ -461,7 +461,7 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        const dashboardUrl = 'https://app.example.com/dashboard';
+        const dashboardUrl = 'https://app.sarah-rogue.me/dashboard';
         await rig.enterOmniboxText(tester, dashboardUrl);
         rig.activeWebView!.emitPageFinished(dashboardUrl, title: 'Dashboard');
         await tester.pumpAndSettle();
@@ -537,7 +537,7 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        await rig.enterOmniboxText(tester, 'https://video.example.com/watch');
+        await rig.enterOmniboxText(tester, 'https://video.sarah-rogue.me/watch');
         final firstController = rig.activeWebView;
         expect(firstController, isNotNull);
 
@@ -585,7 +585,7 @@ void main() {
         await rig.pumpPwaApp(
           tester,
           appId: 'pwa_docs',
-          initialUrl: 'https://app.example.com/doc',
+          initialUrl: 'https://app.sarah-rogue.me/doc',
           title: 'Rogue Docs',
           viewportSize: ViewportPresets.pwaDefault,
         );
@@ -815,7 +815,7 @@ void main() {
         await tester.tap(find.byTooltip('Close popup'));
         await tester.pumpAndSettle();
 
-        const targetUrl = 'https://sub.example.com/sample';
+        const targetUrl = 'https://sub.sarah-rogue.me/sample';
         await rig.enterOmniboxText(tester, targetUrl);
         final controller = rig.activeWebView;
         expect(controller, isNotNull);
@@ -882,7 +882,7 @@ void main() {
           viewportSize: ViewportPresets.splitScreen,
         );
 
-        const shareUrl = 'https://example.com/share';
+        const shareUrl = 'https://sarah-rogue.me/share';
         await rig.enterOmniboxText(tester, shareUrl);
         rig.activeWebView!.emitPageFinished(shareUrl, title: 'Share Me');
         await tester.pumpAndSettle();
@@ -960,7 +960,7 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        const pwaUrl = 'https://app.example.com/launch';
+        const pwaUrl = 'https://app.sarah-rogue.me/launch';
         await rig.enterOmniboxText(tester, pwaUrl);
         rig.activeWebView!.emitPageFinished(pwaUrl, title: 'Launch App');
         await tester.pumpAndSettle();

@@ -38,7 +38,7 @@ void main() {
             return true;
           case 'getInitialLaunchParams':
             return <Object?, Object?>{
-              'initialUrl': 'https://app.example.com',
+              'initialUrl': 'https://app.sarah-rogue.me',
               'isPwa': true,
               'pwaAppId': 'pwa-1',
               'pwaTitle': 'Example App',
@@ -68,7 +68,7 @@ void main() {
       expect(dirs.extensionsDir, endsWith('/files/extensions'));
 
       final shared = await platform.shareUrl(
-        url: 'https://example.com',
+        url: 'https://sarah-rogue.me',
         title: 'Example',
       );
       expect(shared, isTrue);
@@ -77,7 +77,7 @@ void main() {
       final pinned = await platform.pinShortcut(
         id: 'sc-1',
         label: 'Example App',
-        url: 'https://app.example.com',
+        url: 'https://app.sarah-rogue.me',
         profileId: 'p1',
         openAsWindow: true,
         iconPngBytes: iconBytes,
@@ -88,15 +88,15 @@ void main() {
         id: 'pwa-1',
         profileId: 'default',
         name: 'Example App',
-        startUrl: 'https://app.example.com',
-        scopeUrl: 'https://app.example.com/',
+        startUrl: 'https://app.sarah-rogue.me',
+        scopeUrl: 'https://app.sarah-rogue.me/',
         installedAt: DateTime.utc(2026, 11, 30, 19, 0, 0),
       );
       expect(await platform.launchPwaWindow(pwa), isTrue);
 
       expect(
         await platform.openInMainBrowser(
-          url: 'https://example.com',
+          url: 'https://sarah-rogue.me',
           profileId: 'p1',
         ),
         isTrue,
@@ -106,11 +106,11 @@ void main() {
       expect(launchParams.isPwa, isTrue);
       expect(launchParams.pwaAppId, 'pwa-1');
       expect(launchParams.pwaTitle, 'Example App');
-      expect(launchParams.initialUrl, 'https://app.example.com');
+      expect(launchParams.initialUrl, 'https://app.sarah-rogue.me');
       expect(launchParams.profileId, 'default');
 
       await platform.setFullscreen(true);
-      await platform.copyToClipboard('https://copied.example.com');
+      await platform.copyToClipboard('https://copied.sarah-rogue.me');
 
       expect(platformCalls.map((c) => c.method).toList(), <String>[
         'getAppDirectories',
@@ -125,7 +125,7 @@ void main() {
       expect(platformCalls[2].arguments, <String, dynamic>{
         'id': 'sc-1',
         'label': 'Example App',
-        'url': 'https://app.example.com',
+        'url': 'https://app.sarah-rogue.me',
         'profileId': 'p1',
         'openAsWindow': true,
         'iconPngBytes': iconBytes,
@@ -136,7 +136,7 @@ void main() {
       expect(systemCalls, hasLength(1));
       expect(systemCalls.first.method, 'Clipboard.setData');
       expect(systemCalls.first.arguments, <String, dynamic>{
-        'text': 'https://copied.example.com',
+        'text': 'https://copied.sarah-rogue.me',
       });
     });
 

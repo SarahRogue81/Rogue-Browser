@@ -255,7 +255,7 @@ class _BookmarkEditDialogState extends State<_BookmarkEditDialog> {
               controller: _urlController,
               decoration: InputDecoration(
                 labelText: 'URL',
-                hintText: 'https://example.com',
+                hintText: 'https://sarah-rogue.me',
                 border: const OutlineInputBorder(),
                 errorText: _urlError,
               ),

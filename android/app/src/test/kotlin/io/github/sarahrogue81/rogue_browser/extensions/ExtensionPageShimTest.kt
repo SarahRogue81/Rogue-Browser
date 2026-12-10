@@ -95,7 +95,7 @@ class ExtensionPageShimTest {
             """
             fetch('../../_locales/en/messages.json').then(r => r.text().then(t => report(r.status, r.type, t)));
             fetch('chrome-extension://$ext/missing.json').then(() => report('loaded'), e => report(e.name, e.message));
-            fetch('https://example.com/x').then(v => report(v));
+            fetch('https://sarah-rogue.me/x').then(v => report(v));
             """.trimIndent(),
         )
         val asks = calls.filter { it[2] == ContentScriptBootstrap.RESOURCE_NAMESPACE }
@@ -107,7 +107,7 @@ class ExtensionPageShimTest {
         ctx.eval("js", "__rogueResolveExtensionCall('${asks[1][1]}', null, 'Failed to fetch');")
         assertTrue(reported.toString(), reported.contains("200 | application/json | {\"a\":1}"))
         assertTrue(reported.toString(), reported.contains("TypeError | Failed to fetch"))
-        assertTrue(reported.toString(), reported.contains("network: https://example.com/x"))
+        assertTrue(reported.toString(), reported.contains("network: https://sarah-rogue.me/x"))
     }
 
     @Test

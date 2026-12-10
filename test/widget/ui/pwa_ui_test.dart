@@ -569,8 +569,8 @@ void main() {
     await repo.initialize();
     installedApp = await repo.installPwaApp(
       name: 'Rogue Docs',
-      startUrl: 'https://docs.example.com/app',
-      scopeUrl: 'https://docs.example.com/',
+      startUrl: 'https://docs.sarah-rogue.me/app',
+      scopeUrl: 'https://docs.sarah-rogue.me/',
       profileId: repo.activeProfileId,
     );
     webViewFactory = _FakeWebViewFactory();
@@ -631,12 +631,12 @@ void main() {
     expect(find.byKey(AppKeys.pwaExtensionsButton), findsOneWidget);
     expect(find.byKey(AppKeys.pwaMenuButton), findsOneWidget);
     expect(find.text('Rogue Docs'), findsOneWidget);
-    expect(find.text('https://docs.example.com'), findsOneWidget);
+    expect(find.text('https://docs.sarah-rogue.me'), findsOneWidget);
 
     final controller = webViewFactory.latestController!;
     expect(controller.params.isPwa, isTrue);
 
-    controller.emit(const PageStartedEvent('https://sub.example.com:8443/home'));
+    controller.emit(const PageStartedEvent('https://sub.sarah-rogue.me:8443/home'));
     await tester.pump();
     await tester.pump();
     expect(find.byType(LinearProgressIndicator), findsOneWidget);
@@ -648,7 +648,7 @@ void main() {
 
     controller.emit(
       const PageFinishedEvent(
-        'https://sub.example.com:8443/home',
+        'https://sub.sarah-rogue.me:8443/home',
         title: 'Updated PWA Title',
       ),
     );
@@ -656,7 +656,7 @@ void main() {
     await tester.pump();
     expect(find.byType(LinearProgressIndicator), findsNothing);
     expect(find.text('Updated PWA Title'), findsOneWidget);
-    expect(find.text('https://sub.example.com:8443'), findsOneWidget);
+    expect(find.text('https://sub.sarah-rogue.me:8443'), findsOneWidget);
 
     controller.emit(const TitleChangedEvent('Live Title Change'));
     await tester.pump();
@@ -681,7 +681,7 @@ void main() {
           title:
               'Very Long Standalone Progressive Web App Window Title For Overflow Verification',
           initialUrl:
-              'https://very.long.subdomain.example.com:8443/some/deep/path?query=value',
+              'https://very.long.subdomain.sarah-rogue.me:8443/some/deep/path?query=value',
         ),
       );
       await tester.pumpAndSettle();
@@ -1034,7 +1034,7 @@ void main() {
         MaterialApp(
           home: PwaShell(
             appId: 'fallback_pwa',
-            initialUrl: 'https://pwa.example.com',
+            initialUrl: 'https://pwa.sarah-rogue.me',
             title: 'Fallback PWA',
             profileId: 'default',
             webViewFactory: webViewFactory,
@@ -1062,8 +1062,8 @@ void main() {
       await localRepo.initialize();
       final localApp = await localRepo.installPwaApp(
         name: 'Rogue Docs',
-        startUrl: 'https://docs.example.com/app',
-        scopeUrl: 'https://docs.example.com/',
+        startUrl: 'https://docs.sarah-rogue.me/app',
+        scopeUrl: 'https://docs.sarah-rogue.me/',
         profileId: localRepo.activeProfileId,
       );
       addTearDown(() async {
@@ -1100,7 +1100,7 @@ void main() {
       // Download with askBeforeDownloading = false & showDownloadsWhenDone = true
       controller.emit(
         const DownloadRequestedEvent(
-          url: 'https://docs.example.com/report.pdf',
+          url: 'https://docs.sarah-rogue.me/report.pdf',
           suggestedFilename: 'report.pdf',
           mimeType: 'application/pdf',
         ),
@@ -1131,7 +1131,7 @@ void main() {
       );
       controller.emit(
         const DownloadRequestedEvent(
-          url: 'https://docs.example.com/silent.pdf',
+          url: 'https://docs.sarah-rogue.me/silent.pdf',
           suggestedFilename: 'silent.pdf',
         ),
       );
@@ -1155,7 +1155,7 @@ void main() {
       localDownloadPort.pickSaveFileResult = null;
       controller.emit(
         const DownloadRequestedEvent(
-          url: 'https://docs.example.com/cancelled.zip',
+          url: 'https://docs.sarah-rogue.me/cancelled.zip',
           suggestedFilename: 'cancelled.zip',
         ),
       );
@@ -1167,7 +1167,7 @@ void main() {
       controller.emit(
         const CwsInstallRequestedEvent(
           extensionId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-          pageUrl: 'https://evil.example.com/install',
+          pageUrl: 'https://evil.sarah-rogue.me/install',
         ),
       );
       await tester.pumpAndSettle();
@@ -1438,7 +1438,7 @@ void main() {
         MaterialApp(
           home: PwaShell(
             appId: 'early_unmount_pwa',
-            initialUrl: 'https://pwa.example.com',
+            initialUrl: 'https://pwa.sarah-rogue.me',
             title: 'Early Unmount PWA',
             profileId: 'default',
             webViewFactory: webViewFactory,

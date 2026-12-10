@@ -407,7 +407,7 @@ class E2ETestRig {
   Future<void> pumpPwaApp(
     WidgetTester tester, {
     String appId = 'pwa_1',
-    String initialUrl = 'https://app.example.com/home',
+    String initialUrl = 'https://app.sarah-rogue.me/home',
     String title = 'Example App',
     String profileId = 'default',
     Size? viewportSize = ViewportPresets.pwaDefault,

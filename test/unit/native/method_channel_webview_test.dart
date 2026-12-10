@@ -51,7 +51,7 @@ void main() {
     test('invokes all 17 operational methods with exact channel and arguments',
         () async {
       await controller.loadUrl(
-        'https://example.com',
+        'https://sarah-rogue.me',
         headers: const {'X-Test': '1'},
       );
       await controller.loadUrl('https://example.org');
@@ -110,7 +110,7 @@ void main() {
       ]);
 
       expect(recordedCalls[0].arguments, <String, dynamic>{
-        'url': 'https://example.com',
+        'url': 'https://sarah-rogue.me',
         'headers': <String, String>{'X-Test': '1'},
       });
       expect(recordedCalls[1].arguments, <String, dynamic>{
@@ -412,7 +412,7 @@ void main() {
         tabId: 'tab-1',
         profileId: 'default',
         incognito: true,
-        initialUrl: 'https://example.com',
+        initialUrl: 'https://sarah-rogue.me',
         userAgent: kDefaultDesktopUserAgent,
         isPwa: true,
       );

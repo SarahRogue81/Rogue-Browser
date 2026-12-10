@@ -7,7 +7,7 @@ import 'package:rogue_browser/src/state/tab_manager.dart';
 void main() {
   test('create, select, close, and auto-create new tab on last close', () {
     final manager = TabManager();
-    final t1 = manager.createTab(url: 'https://example.com');
+    final t1 = manager.createTab(url: 'https://sarah-rogue.me');
     final t2 = manager.createTab(url: 'https://dart.dev');
 
     expect(manager.activeProfileTabs.length, 2);
@@ -132,7 +132,7 @@ void main() {
 
     manager.handleWebViewEvent(
       normalTab.id,
-      const PageStartedEvent('https://example.com'),
+      const PageStartedEvent('https://sarah-rogue.me'),
     );
     expect(manager.tabById(normalTab.id)?.isLoading, isTrue);
 
@@ -142,7 +142,7 @@ void main() {
     manager.handleWebViewEvent(
       normalTab.id,
       const PageFinishedEvent(
-        'https://example.com',
+        'https://sarah-rogue.me',
         title: 'Example Domain',
         canGoBack: true,
         canGoForward: false,
@@ -164,10 +164,10 @@ void main() {
     // Uppercase HTTPS:// / HTTP:// schemes still invoke onPageCommitted.
     manager.handleWebViewEvent(
       normalTab.id,
-      const PageFinishedEvent('HTTPS://EXAMPLE.COM/', title: 'Upper HTTPS'),
+      const PageFinishedEvent('HTTPS://SARAH-ROGUE.ME/', title: 'Upper HTTPS'),
     );
     expect(committed.length, 2);
-    expect(committed.last.url, 'HTTPS://EXAMPLE.COM/');
+    expect(committed.last.url, 'HTTPS://SARAH-ROGUE.ME/');
 
     manager.handleWebViewEvent(
       normalTab.id,
@@ -203,8 +203,8 @@ void main() {
       'http://127.0.0.1:8080/test',
     );
     expect(
-      TabManager.resolveOmniboxInput('example.com/docs').resolvedUrl,
-      'https://example.com/docs',
+      TabManager.resolveOmniboxInput('sarah-rogue.me/docs').resolvedUrl,
+      'https://sarah-rogue.me/docs',
     );
 
     final search = TabManager.resolveOmniboxInput('flutter webview');
@@ -263,14 +263,14 @@ void main() {
     expect(rbInfo.isSecure, isTrue);
 
     final httpsInfo = TabManager.buildSiteInfo(
-      const BrowserTab(id: '2', profileId: 'default', url: 'https://example.com/a', title: 'Ex'),
+      const BrowserTab(id: '2', profileId: 'default', url: 'https://sarah-rogue.me/a', title: 'Ex'),
     );
     expect(httpsInfo.isInternal, isFalse);
     expect(httpsInfo.isSecure, isTrue);
-    expect(httpsInfo.host, 'example.com');
+    expect(httpsInfo.host, 'sarah-rogue.me');
 
     final httpInfo = TabManager.buildSiteInfo(
-      const BrowserTab(id: '3', profileId: 'default', url: 'http://example.com', title: 'Ex'),
+      const BrowserTab(id: '3', profileId: 'default', url: 'http://sarah-rogue.me', title: 'Ex'),
     );
     expect(httpInfo.isSecure, isFalse);
     expect(httpInfo.securityLabel, 'Not secure');

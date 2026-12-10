@@ -16,28 +16,28 @@
     {"pattern": "*://*/*", "url": "ftp://a.com/", "expected": false},
     {"pattern": "*://*/*", "url": "file:///sdcard/a.html", "expected": false},
 
-    {"pattern": "https://*.example.com/*", "url": "https://example.com/", "expected": true},
-    {"pattern": "https://*.example.com/*", "url": "https://a.b.example.com/x", "expected": true},
-    {"pattern": "https://*.example.com/*", "url": "https://badexample.com/", "expected": false},
-    {"pattern": "https://*.example.com/*", "url": "https://example.com.evil.test/", "expected": false},
-    {"pattern": "https://*.example.com/*", "url": "http://example.com/", "expected": false},
+    {"pattern": "https://*.sarah-rogue.me/*", "url": "https://sarah-rogue.me/", "expected": true},
+    {"pattern": "https://*.sarah-rogue.me/*", "url": "https://a.b.sarah-rogue.me/x", "expected": true},
+    {"pattern": "https://*.sarah-rogue.me/*", "url": "https://badsarah-rogue.me/", "expected": false},
+    {"pattern": "https://*.sarah-rogue.me/*", "url": "https://sarah-rogue.me.evil.test/", "expected": false},
+    {"pattern": "https://*.sarah-rogue.me/*", "url": "http://sarah-rogue.me/", "expected": false},
 
-    {"pattern": "https://example.com/*", "url": "https://EXAMPLE.com/Path", "expected": true},
-    {"pattern": "https://example.com/*", "url": "https://example.com:8443/x", "expected": true},
-    {"pattern": "https://example.com/*", "url": "https://example.com", "expected": true},
-    {"pattern": "https://example.com/", "url": "https://example.com", "expected": true},
-    {"pattern": "https://example.com/foo*", "url": "https://example.com/Foo", "expected": false},
+    {"pattern": "https://sarah-rogue.me/*", "url": "https://SARAH-ROGUE.me/Path", "expected": true},
+    {"pattern": "https://sarah-rogue.me/*", "url": "https://sarah-rogue.me:8443/x", "expected": true},
+    {"pattern": "https://sarah-rogue.me/*", "url": "https://sarah-rogue.me", "expected": true},
+    {"pattern": "https://sarah-rogue.me/", "url": "https://sarah-rogue.me", "expected": true},
+    {"pattern": "https://sarah-rogue.me/foo*", "url": "https://sarah-rogue.me/Foo", "expected": false},
 
-    {"pattern": "https://example.com/*", "url": "https://example.com@evil.test/", "expected": false},
-    {"pattern": "https://evil.test/*", "url": "https://example.com@evil.test/", "expected": true},
-    {"pattern": "https://example.com/*", "url": "https://user:pw@example.com/x", "expected": true},
+    {"pattern": "https://sarah-rogue.me/*", "url": "https://sarah-rogue.me@evil.test/", "expected": false},
+    {"pattern": "https://evil.test/*", "url": "https://sarah-rogue.me@evil.test/", "expected": true},
+    {"pattern": "https://sarah-rogue.me/*", "url": "https://user:pw@sarah-rogue.me/x", "expected": true},
 
-    {"pattern": "https://example.com/a", "url": "https://example.com/a#frag", "expected": true},
-    {"pattern": "https://example.com/a", "url": "https://example.com/a?x=1", "expected": false},
-    {"pattern": "https://example.com/*?x=1", "url": "https://example.com/a?x=1", "expected": true},
-    {"pattern": "https://example.com/a.b", "url": "https://example.com/aXb", "expected": false},
-    {"pattern": "https://example.com/a/b", "url": "https://example.com/a%2Fb", "expected": false},
-    {"pattern": "https://example.com/a%2Fb", "url": "https://example.com/a%2Fb", "expected": true},
+    {"pattern": "https://sarah-rogue.me/a", "url": "https://sarah-rogue.me/a#frag", "expected": true},
+    {"pattern": "https://sarah-rogue.me/a", "url": "https://sarah-rogue.me/a?x=1", "expected": false},
+    {"pattern": "https://sarah-rogue.me/*?x=1", "url": "https://sarah-rogue.me/a?x=1", "expected": true},
+    {"pattern": "https://sarah-rogue.me/a.b", "url": "https://sarah-rogue.me/aXb", "expected": false},
+    {"pattern": "https://sarah-rogue.me/a/b", "url": "https://sarah-rogue.me/a%2Fb", "expected": false},
+    {"pattern": "https://sarah-rogue.me/a%2Fb", "url": "https://sarah-rogue.me/a%2Fb", "expected": true},
 
     {"pattern": "http://[::1]/*", "url": "http://[::1]:8080/x", "expected": true},
     {"pattern": "http://[::1]/*", "url": "http://[::2]/x", "expected": false},
@@ -67,7 +67,7 @@
     {"pattern": "file:///*", "url": "file:///sdcard/a.html", "expected": true},
     {"pattern": "file:///*", "url": "https://a.com/", "expected": false},
 
-    {"pattern": "https://admin.example.com/*", "url": "https://admin.example.com/", "expected": true},
-    {"pattern": "https://admin.example.com/*", "url": "https://www.admin.example.com/", "expected": false}
+    {"pattern": "https://admin.sarah-rogue.me/*", "url": "https://admin.sarah-rogue.me/", "expected": true},
+    {"pattern": "https://admin.sarah-rogue.me/*", "url": "https://www.admin.sarah-rogue.me/", "expected": false}
   ]
 }

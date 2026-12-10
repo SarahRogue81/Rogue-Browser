@@ -327,7 +327,7 @@ class ContentScriptBootstrapTest {
             fetch(chrome.runtime.getURL('welcome/templates/index.html'))
               .then(r => r.text().then(t => report('ext', r.status, r.type, t)), e => report('ext error', e.message));
             window.fetch('${moduleBase}missing.css').then(() => report('loaded'), e => report('missing', e.name, e.message));
-            self.fetch('https://example.com/a').then(v => report(v));
+            self.fetch('https://sarah-rogue.me/a').then(v => report(v));
             """.trimIndent(),
         )
         val asks = posted.filter { it.optString("ns") == ContentScriptBootstrap.RESOURCE_NAMESPACE }
@@ -341,7 +341,7 @@ class ContentScriptBootstrapTest {
         deliver(asks[1].getString("id"), null, "Failed to fetch")
         assertTrue(reported.contains("ext | 200 | text/html | <p>Welcome \u00c3\u00a9</p>"))
         assertTrue(reported.contains("missing | TypeError | Failed to fetch"))
-        assertTrue(reported.contains("page fetch: https://example.com/a"))
+        assertTrue(reported.contains("page fetch: https://sarah-rogue.me/a"))
         assertNothingLeaked(ext)
     }
 

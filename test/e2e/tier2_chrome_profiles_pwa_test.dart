@@ -208,7 +208,7 @@ void main() {
         expect(initialIds.length, equals(1));
         final tab1Id = initialIds.single;
 
-        await rig.enterOmniboxText(tester, 'https://sole.example.com');
+        await rig.enterOmniboxText(tester, 'https://sole.sarah-rogue.me');
         await tester.tap(find.byKey(AppKeys.tabCloseButton(tab1Id)));
         await tester.pumpAndSettle();
 
@@ -247,7 +247,7 @@ void main() {
           viewportSize: ViewportPresets.compactPhone,
         );
 
-        final longUrl = 'https://example.com/${'seg/' * 120}';
+        final longUrl = 'https://sarah-rogue.me/${'seg/' * 120}';
         final longTitle = 'LongTitle ' * 25;
 
         await rig.runWithOverflowCheck(tester, () async {
@@ -275,7 +275,7 @@ void main() {
         await tester.tap(find.byKey(AppKeys.incognitoButton));
         await tester.pumpAndSettle();
 
-        const secretUrl = 'https://incognito-history.example.com/secret';
+        const secretUrl = 'https://incognito-history.sarah-rogue.me/secret';
         await rig.enterOmniboxText(tester, secretUrl);
         rig.activeWebView!.emitPageFinished(
           secretUrl,
@@ -293,13 +293,13 @@ void main() {
 
         expect(
           _omniboxText(tester),
-          isNot(contains('incognito-history.example.com')),
+          isNot(contains('incognito-history.sarah-rogue.me')),
         );
 
         await rig.enterOmniboxText(tester, RbRoutes.history);
         expect(find.byKey(AppKeys.historyPage), findsOneWidget);
         expect(
-          find.textContaining('incognito-history.example.com'),
+          find.textContaining('incognito-history.sarah-rogue.me'),
           findsNothing,
         );
         expect(find.textContaining('Incognito Secret'), findsNothing);
@@ -370,11 +370,11 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        await rig.enterOmniboxText(tester, 'https://stay.example.com');
+        await rig.enterOmniboxText(tester, 'https://stay.sarah-rogue.me');
 
         await tester.tap(find.byKey(AppKeys.incognitoButton));
         await tester.pumpAndSettle();
-        await rig.enterOmniboxText(tester, 'https://ephemeral.example.com');
+        await rig.enterOmniboxText(tester, 'https://ephemeral.sarah-rogue.me');
 
         await _sendShortcut(tester, LogicalKeyboardKey.keyW, ctrl: true);
         await _sendShortcut(
@@ -384,8 +384,8 @@ void main() {
           shift: true,
         );
 
-        expect(_omniboxText(tester), isNot(contains('ephemeral.example.com')));
-        expect(find.textContaining('ephemeral.example.com'), findsNothing);
+        expect(_omniboxText(tester), isNot(contains('ephemeral.sarah-rogue.me')));
+        expect(find.textContaining('ephemeral.sarah-rogue.me'), findsNothing);
       },
     );
 
@@ -412,7 +412,7 @@ void main() {
         expect(tester.takeException(), isNull);
 
         // 2. Long query URL (>350 chars)
-        final longQrUrl = 'https://example.com/qr?payload=${'a' * 320}';
+        final longQrUrl = 'https://sarah-rogue.me/qr?payload=${'a' * 320}';
         await rig.enterOmniboxText(tester, longQrUrl);
 
         await rig.runWithOverflowCheck(tester, () async {
@@ -441,7 +441,7 @@ void main() {
           viewportSize: ViewportPresets.compactPhone,
         );
 
-        await rig.enterOmniboxText(tester, 'https://example.com/touch');
+        await rig.enterOmniboxText(tester, 'https://sarah-rogue.me/touch');
 
         await rig.runWithOverflowCheck(tester, () async {
           await tester.tap(find.byKey(AppKeys.browserMenuButton));
@@ -467,13 +467,13 @@ void main() {
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
         final tab1Id = _discoverTabIds(tester).first;
-        await rig.enterOmniboxText(tester, 'https://pinned.example.com');
+        await rig.enterOmniboxText(tester, 'https://pinned.sarah-rogue.me');
         await tester.tap(find.byKey(AppKeys.tabPinButton(tab1Id)));
         await tester.pumpAndSettle();
 
         await tester.tap(find.byKey(AppKeys.newTabButton));
         await tester.pumpAndSettle();
-        await rig.enterOmniboxText(tester, 'https://tab2.example.com');
+        await rig.enterOmniboxText(tester, 'https://tab2.sarah-rogue.me');
 
         await _sendShortcut(tester, LogicalKeyboardKey.keyL, ctrl: true);
         final omniboxEditable = find.descendant(
@@ -491,12 +491,12 @@ void main() {
           tester.widget<EditableText>(omniboxEditable).focusNode.hasFocus,
           isTrue,
         );
-        tester.testTextInput.enterText('https://refocused.example.com');
+        tester.testTextInput.enterText('https://refocused.sarah-rogue.me');
         await tester.testTextInput.receiveAction(TextInputAction.done);
         await tester.pumpAndSettle();
         expect(
           rig.activeWebView?.loadedUrls.last,
-          equals('https://refocused.example.com'),
+          equals('https://refocused.sarah-rogue.me'),
         );
 
         await tester.tap(find.byKey(AppKeys.tabItem(tab1Id)));
@@ -574,7 +574,7 @@ void main() {
         await _createProfileViaPopover(tester, 'Work');
         expect(find.textContaining('Work'), findsWidgets);
 
-        const workBookmarkUrl = 'https://work-keep.example.com/';
+        const workBookmarkUrl = 'https://work-keep.sarah-rogue.me/';
         await rig.enterOmniboxText(tester, workBookmarkUrl);
         rig.activeWebView!.emitPageFinished(
           workBookmarkUrl,
@@ -715,7 +715,7 @@ void main() {
         await _installCrxViaCws(tester, rig, 'valid_dnr_blocker.crx');
         expect(
           jsonEncode(rig.channelMocks.lastSyncedPayloadsByProfile['default']),
-          contains('ads.example.com'),
+          contains('ads.sarah-rogue.me'),
         );
 
         await _createProfileViaPopover(tester, 'Personal');
@@ -726,7 +726,7 @@ void main() {
         expect(personalSyncCalls, isNotEmpty);
         expect(
           jsonEncode(personalSyncCalls.last.arguments),
-          isNot(contains('ads.example.com')),
+          isNot(contains('ads.sarah-rogue.me')),
         );
 
         // Switch back to Default profile and verify DNR rules re-sync.
@@ -752,7 +752,7 @@ void main() {
             .toList();
         expect(
           jsonEncode(backSyncCalls.last.arguments),
-          contains('ads.example.com'),
+          contains('ads.sarah-rogue.me'),
         );
       },
     );
@@ -763,7 +763,7 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        await rig.enterOmniboxText(tester, 'https://unchanged.example.com');
+        await rig.enterOmniboxText(tester, 'https://unchanged.sarah-rogue.me');
         final controller = rig.activeWebView!;
         final beforeCount = controller.loadedUrls.length;
 
@@ -782,7 +782,7 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        const seedUrl = 'https://seed.example.com';
+        const seedUrl = 'https://seed.sarah-rogue.me';
         await rig.enterOmniboxText(tester, seedUrl);
         rig.activeWebView!.emitPageFinished(seedUrl, title: 'Seed Site');
         await tester.pumpAndSettle();
@@ -929,7 +929,7 @@ void main() {
         await rig.pumpPwaApp(
           tester,
           appId: 'pwa_https',
-          initialUrl: 'https://secure.example.com/app',
+          initialUrl: 'https://secure.sarah-rogue.me/app',
           title: 'Secure PWA',
           viewportSize: ViewportPresets.pwaDefault,
         );
@@ -938,7 +938,7 @@ void main() {
         await tester.tap(find.byKey(AppKeys.pwaMenuAppInfo));
         await tester.pumpAndSettle();
 
-        expect(find.textContaining('secure.example.com'), findsWidgets);
+        expect(find.textContaining('secure.sarah-rogue.me'), findsWidgets);
         expect(tester.takeException(), isNull);
         rig.expectNoOverflow(tester);
 
@@ -971,7 +971,7 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        const appUrl = 'https://keep-pwa.example.com/app';
+        const appUrl = 'https://keep-pwa.sarah-rogue.me/app';
         await rig.enterOmniboxText(tester, appUrl);
         rig.activeWebView!.emitPageFinished(appUrl, title: 'Keep PWA');
         await tester.pumpAndSettle();
@@ -991,7 +991,7 @@ void main() {
         final appId =
             rig.platformPort.launchedPwaApps.lastOrNull?.id ??
             rig.platformPort.pinnedShortcuts.lastOrNull?.id ??
-            'keep_pwa_example_com';
+            'keep_pwa_sarah_rogue_me';
 
         await rig.pumpPwaApp(
           tester,
@@ -1103,7 +1103,7 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        const siteUrl = 'https://clear-me.example.com';
+        const siteUrl = 'https://clear-me.sarah-rogue.me';
         await rig.enterOmniboxText(tester, siteUrl);
         rig.activeWebView!.emitPageFinished(
           siteUrl,
@@ -1128,7 +1128,7 @@ void main() {
 
         expect(
           rig.persistenceStore.rawStorage.values.join(' '),
-          contains('clear-me.example.com'),
+          contains('clear-me.sarah-rogue.me'),
         );
         expect(
           rig.persistenceStore.rawStorage.values.join(' '),
@@ -1143,7 +1143,7 @@ void main() {
         // Clear history
         await rig.enterOmniboxText(tester, RbRoutes.history);
         expect(find.byKey(AppKeys.historyPage), findsOneWidget);
-        expect(find.textContaining('clear-me.example.com'), findsWidgets);
+        expect(find.textContaining('clear-me.sarah-rogue.me'), findsWidgets);
 
         // Exact label: the visited page's title ("Clear History Site") also
         // contains "Clear" and must not be mistaken for the button.
@@ -1177,10 +1177,10 @@ void main() {
             break;
           }
         }
-        expect(find.textContaining('clear-me.example.com'), findsNothing);
+        expect(find.textContaining('clear-me.sarah-rogue.me'), findsNothing);
         expect(
           rig.persistenceStore.rawStorage.values.join(' '),
-          isNot(contains('clear-me.example.com')),
+          isNot(contains('clear-me.sarah-rogue.me')),
         );
 
         // Remove/clear download item

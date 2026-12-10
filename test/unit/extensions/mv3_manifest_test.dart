@@ -62,7 +62,7 @@ void main() {
         'web_accessible_resources': <Map<String, dynamic>>[
           <String, dynamic>{
             'resources': <String>['assets/*.png', 'injected.js'],
-            'matches': <String>['https://*.example.com/*'],
+            'matches': <String>['https://*.sarah-rogue.me/*'],
             'extension_ids': <String>['pppppppppppppppppppppppppppppppp'],
           },
         ],
@@ -74,7 +74,7 @@ void main() {
       expect(
         manifest.isWebAccessibleResource(
           'assets/logo.png',
-          initiatorUrl: 'https://sub.example.com/page',
+          initiatorUrl: 'https://sub.sarah-rogue.me/page',
         ),
         isTrue,
       );
@@ -109,7 +109,7 @@ void main() {
         'web_accessible_resources': <Map<String, dynamic>>[
           <String, dynamic>{
             'resources': <String>['sub/*', '*'],
-            'matches': <String>['https://example.com/*'],
+            'matches': <String>['https://sarah-rogue.me/*'],
           },
         ],
       }));
@@ -117,7 +117,7 @@ void main() {
       expect(
         manifest.isWebAccessibleResource(
           'sub/allowed.txt',
-          initiatorUrl: 'https://example.com/page',
+          initiatorUrl: 'https://sarah-rogue.me/page',
         ),
         isTrue,
       );
@@ -143,7 +143,7 @@ void main() {
         expect(
           manifest.isWebAccessibleResource(
             unsafe,
-            initiatorUrl: 'https://example.com/page',
+            initiatorUrl: 'https://sarah-rogue.me/page',
           ),
           isFalse,
           reason: 'Should reject unsafe WAR resource "$unsafe"',
@@ -152,7 +152,7 @@ void main() {
       expect(
         manifest.isWebAccessibleResource(
           'sub/logo%201.png',
-          initiatorUrl: 'https://example.com/page',
+          initiatorUrl: 'https://sarah-rogue.me/page',
         ),
         isTrue,
       );
@@ -164,46 +164,46 @@ void main() {
       ).readAsString();
       final manifest = Mv3Manifest.parseJsonString(rawJson);
 
-      // https://sub.example.com/page matches start, end, idle
+      // https://sub.sarah-rogue.me/page matches start, end, idle
       expect(
         manifest.matchingContentScripts(
-          'https://sub.example.com/page',
+          'https://sub.sarah-rogue.me/page',
           runAt: 'document_start',
         ),
         hasLength(1),
       );
       expect(
         manifest.matchingContentScripts(
-          'https://sub.example.com/page',
+          'https://sub.sarah-rogue.me/page',
           runAt: 'document_end',
         ),
         hasLength(1),
       );
       expect(
         manifest.matchingContentScripts(
-          'https://sub.example.com/page',
+          'https://sub.sarah-rogue.me/page',
           runAt: 'document_idle',
         ),
         hasLength(1),
       );
 
-      // https://admin.example.com/panel is excluded by all three
+      // https://admin.sarah-rogue.me/panel is excluded by all three
       expect(
-        manifest.matchingContentScripts('https://admin.example.com/panel'),
+        manifest.matchingContentScripts('https://admin.sarah-rogue.me/panel'),
         isEmpty,
       );
 
-      // http://example.com matches start (http://*.example.com/*) and idle (<all_urls>), not end
+      // http://sarah-rogue.me matches start (http://*.sarah-rogue.me/*) and idle (<all_urls>), not end
       expect(
         manifest.matchingContentScripts(
-          'http://example.com',
+          'http://sarah-rogue.me',
           runAt: 'document_start',
         ),
         hasLength(1),
       );
       expect(
         manifest.matchingContentScripts(
-          'http://example.com',
+          'http://sarah-rogue.me',
           runAt: 'document_end',
         ),
         isEmpty,
@@ -214,10 +214,10 @@ void main() {
   group('MatchPattern semantics', () {
     test('<all_urls> matches web/file/ftp and rejects internal schemes', () {
       final pattern = MatchPattern.parse('<all_urls>');
-      expect(pattern.matches('http://example.com'), isTrue);
-      expect(pattern.matches('https://example.com/path?q=1'), isTrue);
+      expect(pattern.matches('http://sarah-rogue.me'), isTrue);
+      expect(pattern.matches('https://sarah-rogue.me/path?q=1'), isTrue);
       expect(pattern.matches('file:///sdcard/index.html'), isTrue);
-      expect(pattern.matches('ftp://files.example.com/pub'), isTrue);
+      expect(pattern.matches('ftp://files.sarah-rogue.me/pub'), isTrue);
 
       expect(pattern.matches('rb://settings'), isFalse);
       expect(pattern.matches('chrome://extensions'), isFalse);
@@ -227,14 +227,14 @@ void main() {
     });
 
     test('wildcard host and path matching handle subdomains and queries', () {
-      final pattern = MatchPattern.parse('*://*.example.com/*');
-      expect(pattern.matches('http://example.com'), isTrue);
-      expect(pattern.matches('https://example.com/'), isTrue);
-      expect(pattern.matches('https://sub.example.com/a/b?x=1#frag'), isTrue);
+      final pattern = MatchPattern.parse('*://*.sarah-rogue.me/*');
+      expect(pattern.matches('http://sarah-rogue.me'), isTrue);
+      expect(pattern.matches('https://sarah-rogue.me/'), isTrue);
+      expect(pattern.matches('https://sub.sarah-rogue.me/a/b?x=1#frag'), isTrue);
 
-      expect(pattern.matches('https://notexample.com/'), isFalse);
-      expect(pattern.matches('https://example.com.evil.org/'), isFalse);
-      expect(pattern.matches('ftp://example.com/'), isFalse);
+      expect(pattern.matches('https://notsarah-rogue.me/'), isFalse);
+      expect(pattern.matches('https://sarah-rogue.me.evil.org/'), isFalse);
+      expect(pattern.matches('ftp://sarah-rogue.me/'), isFalse);
     });
 
     test('matches bracketed IPv6 hosts such as [::1] with or without port', () {
@@ -280,7 +280,7 @@ void main() {
         'https://foo*/*',
         'https://*./*',
         'chrome://*/*',
-        'https://example.com',
+        'https://sarah-rogue.me',
         'file://host/path',
         'http://[]/*',
       ]) {
@@ -338,7 +338,7 @@ void main() {
           'version': '1.0',
           'content_scripts': <Map<String, dynamic>>[
             <String, dynamic>{
-              'matches': <String>['https://example.com/*'],
+              'matches': <String>['https://sarah-rogue.me/*'],
               'run_at': 'invalid_phase',
             },
           ],
@@ -367,7 +367,7 @@ void main() {
         'version': '1.0',
         'content_scripts': <Map<String, dynamic>>[
           <String, dynamic>{
-            'matches': <String>['https://example.com/*'],
+            'matches': <String>['https://sarah-rogue.me/*'],
             'js': <String>['a.js'],
             'world': ?world,
           },

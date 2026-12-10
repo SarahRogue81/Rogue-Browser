@@ -292,7 +292,7 @@ void main() {
       expect(
         const RoguePwaApp(
           appId: 'check',
-          initialUrl: 'https://example.com',
+          initialUrl: 'https://sarah-rogue.me',
           title: 'Check',
           profileId: 'default',
         ),

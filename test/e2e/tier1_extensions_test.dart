@@ -262,7 +262,7 @@ void main() {
           'valid_content_popup.crx',
         );
 
-        const pageUrl = 'https://sub.example.com/article';
+        const pageUrl = 'https://sub.sarah-rogue.me/article';
         await rig.enterOmniboxText(tester, pageUrl);
         final controller = rig.activeWebView;
         expect(controller, isNotNull);
@@ -308,10 +308,10 @@ void main() {
           'valid_content_popup.crx',
         );
 
-        await rig.enterOmniboxText(tester, 'https://example.com/app');
+        await rig.enterOmniboxText(tester, 'https://sarah-rogue.me/app');
         final controller = rig.activeWebView;
         expect(controller, isNotNull);
-        controller!.emitPageFinished('https://example.com/app', title: 'App');
+        controller!.emitPageFinished('https://sarah-rogue.me/app', title: 'App');
         await tester.pumpAndSettle();
 
         controller.emitExtensionApiCall(
@@ -447,7 +447,7 @@ void main() {
         expect(syncCalls, isNotEmpty);
 
         final encodedPayload = jsonEncode(syncCalls.last.arguments);
-        expect(encodedPayload, contains('ads.example.com'));
+        expect(encodedPayload, contains('ads.sarah-rogue.me'));
         expect(encodedPayload, contains('tracking.example.net'));
         expect(encodedPayload, contains('https://clean.example.org/stub.js'));
         expect(encodedPayload, contains('/blocked.html'));

@@ -195,7 +195,7 @@ Future<bool> showExtensionPermissionsPrompt(
   return allowed ?? false;
 }
 
-/// "www.example.com" → "example.com", as Chrome names a site in menus.
+/// "www.sarah-rogue.me" → "sarah-rogue.me", as Chrome names a site in menus.
 String siteLabel(Uri uri) =>
     uri.host.startsWith('www.') ? uri.host.substring(4) : uri.host;
 
