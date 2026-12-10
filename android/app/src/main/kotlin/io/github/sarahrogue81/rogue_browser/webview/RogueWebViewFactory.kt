@@ -41,6 +41,15 @@ class RogueWebViewFactory(
             ?.takeIf { it.isNotBlank() }
             ?: RogueWebViewController.DEFAULT_DESKTOP_USER_AGENT
         val isPwa = params?.get("isPwa") as? Boolean ?: false
+        val supportsNewWindows = params?.get("supportsNewWindows") as? Boolean ?: false
+
+        // A window the page opened with window.open: its WebView already exists.
+        (params?.get("adoptWindowId") as? Number)?.toInt()?.let { PendingWindows.take(it) }?.let { adopted ->
+            adopted.bind(viewId)
+            adopted.onDisposed = { controllers.remove(viewId) }
+            controllers[viewId] = adopted
+            return adopted
+        }
 
         val controller = RogueWebViewController(
             context = activity ?: context,
@@ -56,6 +65,7 @@ class RogueWebViewFactory(
             webRequestHookProvider = { webRequestHook },
             pageLifecycleHookProvider = { pageLifecycleHook },
             onDisposed = { controllers.remove(viewId) },
+            supportsNewWindows = supportsNewWindows,
         )
         controllers[viewId] = controller
         return controller

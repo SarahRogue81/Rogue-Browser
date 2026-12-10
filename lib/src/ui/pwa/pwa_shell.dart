@@ -364,6 +364,10 @@ class _PwaShellState extends State<PwaShell> {
         setState(() {
           _mediaState = event.state;
         });
+      // A PWA's view doesn't open new windows (see supportsNewWindows).
+      case CreateWindowEvent():
+      case CloseWindowEvent():
+        break;
     }
   }
 

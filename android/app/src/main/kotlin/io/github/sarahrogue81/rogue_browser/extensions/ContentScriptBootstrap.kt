@@ -39,11 +39,33 @@ import org.json.JSONObject
  *    forge them. The extension API is not put on `window.chrome` (which
  *    is Chrome's page object; see PageIdentity).
  *
+ *  - The content script also gets its own `self`, `window`, `globalThis`,
+ *    `top`, `parent` and `frames`: one Proxy over the real window whose
+ *    `chrome` is the extension API (as in Chrome's isolated world, where
+ *    `self.chrome` and `globalThis.chrome` are the API). Everything else
+ *    reads and writes through to the window; window methods are bound to
+ *    it, so `self.getComputedStyle(el)` works, and the window itself reads
+ *    back as the Proxy, so `self === self.parent` holds. The page never
+ *    receives the Proxy.
+ *  - `import()` in a content script, and every import in the modules it
+ *    loads, goes to a private loader ([MODULE] calls, answered natively by
+ *    [ContentScriptModuleLoader]): native code reads the module from the
+ *    extension, [JsModuleTransform] turns it into a function, and it is
+ *    evaluated through [DEFINE] with the token, then linked here with the
+ *    same private globals. Page CSP doesn't apply (Chrome exempts extension
+ *    resources) and the page's module map never holds these modules.
+ *
+ * The bootstrap also reports the top document's POST form submissions
+ * (action and entry list, from the browser's `formdata` event) to native,
+ * which WebView otherwise never shows a navigation's body; see
+ * [FormPostBodies]. Bodies are held in memory only, briefly.
+ *
  * What remains: the content script's own code still uses the page's
  * built-ins and DOM, so anything it passes to them (or reads from a data
  * object through a property the page defined on `Object.prototype`) is
- * visible to the page. Scripts that look for the API on `window.chrome` or
- * `globalThis.chrome` instead of the `chrome` variable do not find it.
+ * visible to the page. Values the content script gets from the DOM that
+ * are the real window (`event.source`, `document.defaultView`) don't
+ * compare equal to its own `window`.
  */
 internal object ContentScriptBootstrap {
     /** Name of the WebMessageListener object the bootstrap captures. */
@@ -64,6 +86,15 @@ internal object ContentScriptBootstrap {
 
     /** Dispatches a runtime message to a page's content scripts. */
     val DISPATCH: String = randomName()
+
+    /** Native defines a module a content script asked for: `DEFINE(token, url, deps, factory)`. */
+    val DEFINE: String = randomName()
+
+    /** Native reports a storage change: `STORAGE_CHANGED(token, area, changesJson)`. */
+    val STORAGE_CHANGED: String = randomName()
+
+    /** The namespace content scripts use for module loads (handled natively). */
+    const val MODULE_NAMESPACE = "__module"
 
     val JS: String = """
 (function () {
@@ -104,6 +135,23 @@ internal object ContentScriptBootstrap {
   var consoleError = consoleObj ? consoleObj.error : undefined;
   var setTimeoutFn = W.setTimeout;
   var requestIdleCallbackFn = W.requestIdleCallback;
+  var ProxyCtor = Proxy;
+  var reflectGet = Reflect.get;
+  var reflectSet = Reflect.set;
+  var reflectHas = Reflect.has;
+  var reflectDefine = Reflect.defineProperty;
+  var reflectDelete = Reflect.deleteProperty;
+  var reflectGetDescriptor = Reflect.getOwnPropertyDescriptor;
+  var reflectOwnKeys = Reflect.ownKeys;
+  var getOwnPropertyNames = O.getOwnPropertyNames;
+  var preventExtensions = O.preventExtensions;
+  var WeakMapCtor = WeakMap;
+  var weakMapGet = WeakMap.prototype.get;
+  var weakMapSet = WeakMap.prototype.set;
+  var URLCtor = W.URL;
+  var urlHref = typeof URLCtor === 'function'
+    ? O.getOwnPropertyDescriptor(URLCtor.prototype, 'href').get : undefined;
+  var toStringTagSymbol = Symbol.toStringTag;
   var channel = W.$CHANNEL_NAME;
   var channelPost = channel ? channel.postMessage : undefined;
 
@@ -114,6 +162,148 @@ internal object ContentScriptBootstrap {
     StringCtor: StringCtor, isArray: isArray, TypeErrorCtor: TypeErrorCtor
   };
   try { delete W.$CHANNEL_NAME; } catch (e) {}
+  watchFormPosts();
+
+  // POST form submissions of the top document, for native (FormPostBodies):
+  // WebView never shows the app a navigation's body. The browser fires
+  // `formdata` while it submits (after a `submit` that wasn't cancelled, and
+  // for form.submit() too); its FormData is complete once the event's
+  // listeners have run, so it is read in a task after. Only what Chrome
+  // would send is reported; anything this can't reproduce exactly is
+  // reported as skipped, and WebView sends that request itself.
+  function watchFormPosts() {
+    if (typeof channelPost !== 'function' || W.top !== W) return;
+    var g;
+    try {
+      var getter = function (proto, name) {
+        var d = O.getOwnPropertyDescriptor(proto, name);
+        if (!d || typeof d.get !== 'function') throw new TypeErrorCtor(name);
+        return d.get;
+      };
+      var F = W.HTMLFormElement.prototype;
+      var B = W.HTMLButtonElement.prototype;
+      var I = W.HTMLInputElement.prototype;
+      var FD = W.FormData;
+      var entriesFn = FD.prototype.entries;
+      g = {
+        __proto__: null,
+        listen: W.EventTarget.prototype.addEventListener,
+        target: getter(W.Event.prototype, 'target'),
+        formData: getter(W.FormDataEvent.prototype, 'formData'),
+        submitter: getter(W.SubmitEvent.prototype, 'submitter'),
+        entries: entriesFn,
+        next: O.getPrototypeOf(apply(entriesFn, new FD(), [])).next,
+        action: getter(F, 'action'),
+        method: getter(F, 'method'),
+        enctype: getter(F, 'enctype'),
+        formTarget: getter(F, 'target'),
+        acceptCharset: getter(F, 'acceptCharset'),
+        button: { __proto__: null, formaction: getter(B, 'formAction'), formmethod: getter(B, 'formMethod'),
+          formenctype: getter(B, 'formEnctype'), formtarget: getter(B, 'formTarget') },
+        input: { __proto__: null, formaction: getter(I, 'formAction'), formmethod: getter(I, 'formMethod'),
+          formenctype: getter(I, 'formEnctype'), formtarget: getter(I, 'formTarget') },
+        inputType: getter(I, 'type'),
+        hasAttribute: W.Element.prototype.hasAttribute,
+        getAttribute: W.Element.prototype.getAttribute,
+        querySelector: W.Document.prototype.querySelector,
+        characterSet: getter(W.Document.prototype, 'characterSet'),
+        fileName: getter(W.File.prototype, 'name'),
+        blobSize: getter(W.Blob.prototype, 'size'),
+        blobType: getter(W.Blob.prototype, 'type'),
+        toLower: StringCtor.prototype.toLowerCase,
+        trim: StringCtor.prototype.trim,
+        split: StringCtor.prototype.split,
+        doc: W.document
+      };
+    } catch (e) {
+      return;
+    }
+    function call(fn, self, args) { return apply(fn, self, args || []); }
+    function lower(s) { return call(g.toLower, StringCtor(s)); }
+    // A submit button's formaction/formmethod/formenctype/formtarget, if set.
+    function override(submitter, attr) {
+      if (!submitter || !call(g.hasAttribute, submitter, [attr])) return undefined;
+      try { return call(g.button[attr], submitter); } catch (e) {}
+      try { return call(g.input[attr], submitter); } catch (e) {}
+      return undefined;
+    }
+    function isImageButton(el) {
+      try { return lower(call(g.inputType, el)) === 'image'; } catch (e) { return false; }
+    }
+    function isUtf8(form) {
+      var accept = call(g.trim, StringCtor(call(g.acceptCharset, form)));
+      if (accept !== '') {
+        // The first charset listed wins, as in Chromium.
+        var first = lower(call(g.split, accept, [/[\s,]+/])[0]);
+        return first === 'utf-8' || first === 'utf8' || first === 'unicode-1-1-utf-8';
+      }
+      return call(g.characterSet, g.doc) === 'UTF-8';
+    }
+    function navigatesThisWindow(form, submitter) {
+      var t = override(submitter, 'formtarget');
+      if (t === undefined) t = call(g.formTarget, form);
+      if (t === '') {
+        var base = call(g.querySelector, g.doc, ['base[target]']);
+        if (base) t = call(g.getAttribute, base, ['target']) || '';
+      }
+      t = lower(t);
+      return t === '' || t === '_self' || t === '_top' || t === '_parent';
+    }
+    function report(form, fd, submitter) {
+      var method = override(submitter, 'formmethod');
+      if (method === undefined) method = call(g.method, form);
+      if (lower(method) !== 'post' || !navigatesThisWindow(form, submitter)) return;
+      var action = override(submitter, 'formaction');
+      if (action === undefined) action = call(g.action, form);
+      var enctype = override(submitter, 'formenctype');
+      if (enctype === undefined) enctype = call(g.enctype, form);
+      var msg = { k: 'form', action: StringCtor(action) };
+      var skip = isImageButton(submitter) || !isUtf8(form);
+      var list = [];
+      if (!skip) {
+        try {
+          var it = call(g.entries, fd);
+          for (;;) {
+            var r = call(g.next, it);
+            if (r.done) break;
+            var name = r.value[0];
+            var value = r.value[1];
+            if (typeof value === 'string') {
+              list[list.length] = [name, value];
+            } else {
+              var size = call(g.blobSize, value);
+              if (size !== 0 && lower(enctype) === 'multipart/form-data') { skip = true; break; }
+              list[list.length] = [name, { f: call(g.fileName, value), t: call(g.blobType, value), s: size }];
+            }
+          }
+        } catch (e) {
+          skip = true;
+        }
+      }
+      if (skip) {
+        msg.skip = true;
+      } else {
+        msg.enctype = lower(enctype);
+        msg.entries = list;
+      }
+      try { apply(channelPost, channel, [toJson(msg)]); } catch (e) {}
+    }
+    var lastForm = null;
+    var lastSubmitter = null;
+    call(g.listen, W, ['submit', function (ev) {
+      if (!ev.isTrusted) return;
+      lastForm = call(g.target, ev);
+      lastSubmitter = call(g.submitter, ev);
+      apply(setTimeoutFn, W, [function () { lastForm = null; lastSubmitter = null; }, 0]);
+    }, true]);
+    call(g.listen, W, ['formdata', function (ev) {
+      if (!ev.isTrusted) return;
+      var form = call(g.target, ev);
+      var fd = call(g.formData, ev);
+      var submitter = form === lastForm ? lastSubmitter : null;
+      apply(setTimeoutFn, W, [function () { report(form, fd, submitter); }, 0]);
+    }, true]);
+  }
 
   function hidden(value) {
     return { __proto__: null, value: value, writable: false, enumerable: false, configurable: false };
@@ -147,6 +337,8 @@ internal object ContentScriptBootstrap {
 
   // Promises whose then/catch/finally/constructor are their own.
   function shieldPromise(p) {
+    // then() on a shielded promise already made a SafePromise (species).
+    if (apply(hasOwn, p, ['then'])) return p;
     defineProperty(p, 'then', hidden(function then(onFulfilled, onRejected) {
       return apply(promiseThen, this, [onFulfilled, onRejected]);
     }));
@@ -283,6 +475,8 @@ internal object ContentScriptBootstrap {
       });
     }
 
+    port.call = call;
+
     var runtime = create(null);
     function lastErrorFrom(err) {
       var o = create(null);
@@ -306,6 +500,7 @@ internal object ContentScriptBootstrap {
 
     var onMessage = makeEvent(extId);
     var onChanged = makeEvent(extId);
+    port.storageChanged = function (areaName, changes) { onChanged.fire(changes, areaName); };
     port.onMessage = onMessage;
 
     put(runtime, 'id', extId);
@@ -362,21 +557,8 @@ internal object ContentScriptBootstrap {
       }));
       put(area, 'set', harden(function set(items, callback) {
         var payload = items === undefined || items === null ? { __proto__: null } : items;
-        var p = call('storage', 'set', { __proto__: null, area: areaName, items: payload });
-        p = apply(promiseThen, p, [function (res) {
-          var ks = keys(payload);
-          if (ks.length > 0) {
-            var changes = {};
-            for (var i = 0; i < ks.length; i++) {
-              var change = {};
-              put(change, 'newValue', payload[ks[i]]);
-              put(changes, ks[i], change);
-            }
-            onChanged.fire(changes, areaName);
-          }
-          return res;
-        }]);
-        return settle(p, callback);
+        // onChanged comes from native ([STORAGE_CHANGED]), for every context.
+        return settle(call('storage', 'set', { __proto__: null, area: areaName, items: payload }), callback);
       }));
       put(area, 'remove', harden(function remove(keysArg, callback) {
         return settle(call('storage', 'remove', { __proto__: null, area: areaName, keys: keysArg }), callback);
@@ -436,18 +618,217 @@ internal object ContentScriptBootstrap {
     return port;
   }
 
+  // The window's own functions as they were at document start, before any
+  // page script could wrap them (Sentry, for one, replaces setTimeout,
+  // fetch and addEventListener). A content script sees these, as in
+  // Chrome's isolated world, where page changes to globals don't show.
+  var pristine = create(null);
+  // Whether each was an operation (no prototype) then: a page can add a
+  // prototype later (Sentry sets one on every native it wraps).
+  var pristineIsOperation = create(null);
+  (function () {
+    var objectProto = O.prototype;
+    for (var o = W; o !== null && o !== objectProto; o = O.getPrototypeOf(o)) {
+      var names = getOwnPropertyNames(o);
+      for (var i = 0; i < names.length; i++) {
+        var name = names[i];
+        if (apply(hasOwn, pristine, [name])) continue;
+        var d = reflectGetDescriptor(o, name);
+        if (d !== undefined && typeof d.value === 'function') {
+          pristine[name] = d.value;
+          pristineIsOperation[name] = !apply(hasOwn, d.value, ['prototype']);
+        }
+      }
+    }
+  })();
+
+  // The content script's self/window/globalThis: the real window, except
+  // that its chrome is the extension API. Window methods are bound to the
+  // window (calling them on the Proxy would throw "Illegal invocation"),
+  // and the window itself reads back as the Proxy.
+  function makeEnv(port) {
+    var bound = new WeakMapCtor();
+    var own = { __proto__: null, set: false, value: undefined };
+    // Pristine names the content script assigned itself: its value wins.
+    var assigned = create(null);
+    var env;
+    function chromeValue() { return own.set ? own.value : port.api; }
+    function bindOperation(v) {
+      var b = apply(weakMapGet, bound, [v]);
+      if (b === undefined) {
+        b = apply(fnBind, v, [W]);
+        apply(weakMapSet, bound, [v, b]);
+      }
+      return b;
+    }
+    function wrap(v) {
+      if (v === W) return env;
+      if (typeof v === 'function' && !apply(hasOwn, v, ['prototype'])) {
+        var names = getOwnPropertyNames(v);
+        for (var i = 0; i < names.length; i++) {
+          if (names[i] !== 'length' && names[i] !== 'name') return v;
+        }
+        return bindOperation(v);
+      }
+      return v;
+    }
+    var handler = create(null);
+    handler.get = function (t, p) {
+      if (p === 'chrome') return chromeValue();
+      if (typeof p === 'string' && apply(hasOwn, pristine, [p]) && !apply(hasOwn, assigned, [p])) {
+        // Operations work on the window; constructors as is.
+        return pristineIsOperation[p] ? bindOperation(pristine[p]) : pristine[p];
+      }
+      return wrap(reflectGet(W, p, W));
+    };
+    handler.set = function (t, p, v) {
+      if (p === 'chrome') { own.set = true; own.value = v; return true; }
+      if (typeof p === 'string' && apply(hasOwn, pristine, [p])) assigned[p] = true;
+      return reflectSet(W, p, v, W);
+    };
+    handler.has = function (t, p) { return p === 'chrome' || reflectHas(W, p); };
+    handler.getOwnPropertyDescriptor = function (t, p) {
+      var d = reflectGetDescriptor(W, p);
+      if (p !== 'chrome') return d;
+      return {
+        __proto__: null, value: chromeValue(), writable: true,
+        enumerable: d ? d.enumerable : true, configurable: d ? d.configurable : true
+      };
+    };
+    handler.defineProperty = function (t, p, d) { return reflectDefine(W, p, d); };
+    handler.deleteProperty = function (t, p) { return reflectDelete(W, p); };
+    handler.ownKeys = function () { return reflectOwnKeys(W); };
+    env = new ProxyCtor(W, handler);
+    return env;
+  }
+
+  // ---- Modules imported by content scripts ----
+
+  function resolveUrl(spec, base) {
+    return apply(urlHref, new URLCtor(StringCtor(spec), base), []);
+  }
+  function all(list) {
+    return new SafePromise(function (resolve, reject) {
+      var left = list.length;
+      if (left === 0) { resolve(undefined); return; }
+      for (var i = 0; i < list.length; i++) {
+        apply(promiseThen, list[i], [function () { left -= 1; if (left === 0) resolve(undefined); }, reject]);
+      }
+    });
+  }
+  function moduleRecord(port, url) {
+    var rec = port.modules[url];
+    if (rec !== undefined) return rec;
+    var ns = create(null);
+    defineProperty(ns, toStringTagSymbol, hidden('Module'));
+    rec = { __proto__: null, url: url, ns: ns, status: 'fetching', deps: null, factory: null, fetched: null, evaluated: null };
+    port.modules[url] = rec;
+    return rec;
+  }
+  // Loads [url] and, transitively, its static dependencies.
+  function fetchModule(port, url) {
+    var rec = moduleRecord(port, url);
+    if (rec.fetched !== null) return rec.fetched;
+    rec.fetched = apply(promiseThen, port.call('$MODULE_NAMESPACE', 'load', { __proto__: null, url: url }), [function () {
+      if (rec.factory === null) throw new TypeErrorCtor('Failed to fetch dynamically imported module: ' + url);
+      rec.status = 'fetched';
+      var waits = [];
+      for (var i = 0; i < rec.deps.length; i++) put(waits, i, fetchModule(port, rec.deps[i]));
+      return all(waits);
+    }]);
+    return rec.fetched;
+  }
+  // Runs [rec] after its dependencies. A dependency still evaluating is part
+  // of a cycle and is not waited for (its namespace fills in as it runs).
+  function evaluateModule(port, rec) {
+    if (rec.evaluated !== null) return rec.evaluated;
+    rec.status = 'evaluating';
+    var i = 0;
+    var deps = [];
+    for (var k = 0; k < rec.deps.length; k++) put(deps, k, port.modules[rec.deps[k]].ns);
+    function next() {
+      while (i < rec.deps.length) {
+        var dep = port.modules[rec.deps[i]];
+        i += 1;
+        if (dep.status !== 'evaluating') return apply(promiseThen, evaluateModule(port, dep), [next]);
+      }
+      var ns = rec.ns;
+      var exportFn = harden(function (name, getter) {
+        if (apply(hasOwn, ns, [name])) return;
+        defineProperty(ns, name, { __proto__: null, get: getter, enumerable: true, configurable: false });
+      });
+      var starFn = harden(function (index) {
+        var from = deps[index];
+        var ks = keys(from);
+        for (var j = 0; j < ks.length; j++) {
+          (function (key) {
+            if (key !== 'default' && !apply(hasOwn, ns, [key])) {
+              defineProperty(ns, key, { __proto__: null, get: function () { return from[key]; }, enumerable: true, configurable: false });
+            }
+          })(ks[j]);
+        }
+      });
+      var meta = create(null);
+      put(meta, 'url', rec.url);
+      put(meta, 'resolve', harden(function resolve(spec) { return resolveUrl(spec, rec.url); }));
+      var result = apply(rec.factory, undefined, [
+        port.api, port.env, port.env, port.env, port.env, port.env, port.env,
+        importerFor(port, rec.url), meta, exportFn, deps, starFn
+      ]);
+      return apply(promiseThen, result, [function () {
+        rec.status = 'evaluated';
+        preventExtensions(ns);
+        return ns;
+      }]);
+    }
+    rec.evaluated = new SafePromise(function (resolve) { resolve(undefined); });
+    rec.evaluated = apply(promiseThen, rec.evaluated, [next]);
+    return rec.evaluated;
+  }
+  // The content script's (or a module's) import(): extension modules only.
+  function importerFor(port, base) {
+    return harden(function (spec) {
+      var url;
+      try { url = resolveUrl(spec, base); } catch (e) { return rejected(e); }
+      var prefix = 'chrome-extension://' + port.extId + '/';
+      if (url.length < prefix.length || url.substring(0, prefix.length) !== prefix) {
+        return rejected(new TypeErrorCtor('Content scripts in Rogue Browser can only import modules from their own extension: ' + url));
+      }
+      var p = apply(promiseThen, fetchModule(port, url), [function () {
+        return evaluateModule(port, port.modules[url]);
+      }]);
+      return shieldPromise(p);
+    });
+  }
+  // Native's definition of a module this port asked for.
+  function define(token, url, deps, factory) {
+    if (typeof token !== 'string' || typeof url !== 'string' || typeof factory !== 'function') return;
+    var port = ports[token];
+    if (port === undefined || port.token !== token) return;
+    var rec = port.modules[url];
+    if (rec === undefined || rec.factory !== null || rec.status !== 'fetching') return;
+    var resolved = [];
+    for (var i = 0; i < deps.length; i++) put(resolved, i, resolveUrl(deps[i], url));
+    rec.deps = resolved;
+    rec.factory = factory;
+  }
+
   var ports = create(null);
 
-  function runContentScript(token, extId, manifest, i18nData, idle, fn) {
+  function runContentScript(token, extId, manifest, i18nData, idle, scriptUrl, fn) {
     if (typeof token !== 'string' || typeof fn !== 'function') return;
     var port = ports[token];
     if (port === undefined) {
       port = makePort(token, StringCtor(extId), manifest, i18nData);
+      port.modules = create(null);
+      port.env = makeEnv(port);
       ports[token] = port;
     }
     var api = port.api;
+    var env = port.env;
+    var importer = importerFor(port, typeof scriptUrl === 'string' ? scriptUrl : 'chrome-extension://' + port.extId + '/');
     var invoke = function () {
-      try { fn(api); } catch (err) { report(port.extId, err); }
+      try { fn(api, env, env, env, env, env, env, importer); } catch (err) { report(port.extId, err); }
     };
     if (idle && typeof requestIdleCallbackFn === 'function') {
       apply(requestIdleCallbackFn, W, [invoke]);
@@ -476,6 +857,16 @@ internal object ContentScriptBootstrap {
       return;
     }
     entry.resolve(value);
+  }
+
+  // Native reports a storage change (any context's) to a port's onChanged.
+  function storageChanged(token, areaName, changesJson) {
+    if (typeof token !== 'string' || typeof areaName !== 'string' || typeof changesJson !== 'string') return;
+    var port = ports[token];
+    if (port === undefined || port.token !== token) return;
+    var changes;
+    try { changes = fromJson(changesJson); } catch (e) { return; }
+    port.storageChanged(areaName, changes);
   }
 
   // Native delivers a message to an extension's content scripts; returns
@@ -508,12 +899,19 @@ internal object ContentScriptBootstrap {
   expose('$RUN', runContentScript);
   expose('$DELIVER', deliver);
   expose('$DISPATCH', dispatch);
+  expose('$DEFINE', define);
+  expose('$STORAGE_CHANGED', storageChanged);
 })();
 """.trimIndent()
+
+    /** The private globals a content script or one of its modules is run with. */
+    private const val GLOBAL_PARAMS = "chrome, self, window, globalThis, top, parent, frames"
 
     /**
      * The JavaScript that runs one content script file through the bootstrap.
      * [token] must come from [ExtensionCallerRegistry.contentScriptToken].
+     * Its `import()` calls go to the private loader (see [JsModuleTransform]);
+     * a script the tokenizer can't read runs unchanged.
      */
     fun buildContentScriptJs(
         token: String,
@@ -522,18 +920,46 @@ internal object ContentScriptBootstrap {
         scriptBody: String,
         idleCallback: Boolean,
         i18nJson: String? = null,
+        scriptPath: String = "",
     ): String {
         val manifestLiteral = manifestJson.trim().ifEmpty { "{}" }
-        // The body goes inside a function whose only parameter is chrome; a
-        // trailing line comment in the body cannot swallow the closing brace.
+        val body = try {
+            JsModuleTransform.rewriteClassicScript(scriptBody)
+        } catch (_: JsModuleTransform.SyntaxError) {
+            scriptBody
+        }
+        val scriptUrl = "chrome-extension://$extensionId/" + scriptPath.trimStart('/')
+        // The body goes inside a function whose parameters are the private
+        // globals; a trailing line comment in the body cannot swallow the
+        // closing brace.
         return "$RUN(" +
             JSONObject.quote(token) + ", " +
             JSONObject.quote(extensionId) + ", " +
             manifestLiteral + ", " +
             ExtensionI18nSupport.literal(i18nJson) + ", " +
-            idleCallback + ", function (chrome) {\n" +
-            scriptBody +
+            idleCallback + ", " +
+            JSONObject.quote(scriptUrl) + ", " +
+            "function ($GLOBAL_PARAMS, ${JsModuleTransform.IMPORTER}) {\n" +
+            body +
             "\n});"
+    }
+
+    /**
+     * Defines a module a content script asked for: [module] (from
+     * [JsModuleTransform.transformModule]) becomes a strict async function of
+     * the private globals, the importer, `import.meta` and the export hooks.
+     */
+    fun buildModuleDefineJs(token: String, url: String, module: JsModuleTransform.Module): String {
+        val deps = org.json.JSONArray(module.dependencies).toString()
+        return "$DEFINE(" +
+            JSONObject.quote(token) + ", " +
+            JSONObject.quote(url) + ", " +
+            deps + ", " +
+            "function ($GLOBAL_PARAMS, ${JsModuleTransform.IMPORTER}, ${JsModuleTransform.META}, " +
+            "${JsModuleTransform.EXPORT}, ${JsModuleTransform.DEPS}, ${JsModuleTransform.STAR}) {\n" +
+            "\"use strict\"; return (async function () {\n" +
+            module.body +
+            "\n})();\n});\n//# sourceURL=" + url
     }
 
     /** Native answer to a content script's call, for `evaluateJavascript`. */
@@ -543,6 +969,13 @@ internal object ContentScriptBootstrap {
             JSONObject.quote(jsRequestId) + ", " +
             (resultJson?.let { JSONObject.quote(it) } ?: "null") + ", " +
             (error?.let { JSONObject.quote(it) } ?: "null") + ");"
+
+    /** A chrome.storage change for a page's content scripts, for `evaluateJavascript`. */
+    fun buildStorageChangedJs(token: String, area: String, changesJson: String): String =
+        "$STORAGE_CHANGED(" +
+            JSONObject.quote(token) + ", " +
+            JSONObject.quote(area) + ", " +
+            JSONObject.quote(changesJson) + ");"
 
     /** A runtime message to an extension's content scripts, for `evaluateJavascript`. */
     fun buildDispatchJs(token: String, messageJson: String, senderJson: String): String =

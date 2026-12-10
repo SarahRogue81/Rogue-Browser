@@ -1,6 +1,7 @@
 package io.github.sarahrogue81.rogue_browser
 
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -25,6 +26,11 @@ private object SharedExtensionRuntime {
     val dnrInterceptor = DnrRequestInterceptor(assetServer = assetServer)
     val scriptBridge = ExtensionScriptBridge()
     val backgroundHost = ExtensionBackgroundHost(assetServer)
+    val pageLoader = io.github.sarahrogue81.rogue_browser.extensions.ExtensionPageLoader(scriptBridge)
+
+    init {
+        io.github.sarahrogue81.rogue_browser.extensions.ContentScriptModuleLoader.assetServer = assetServer
+    }
 }
 
 class RogueBrowserPlugin :
@@ -50,6 +56,7 @@ class RogueBrowserPlugin :
         ): WebResourceResponse? {
             return SharedExtensionRuntime.assetServer.intercept(webView, request, profileId)
                 ?: SharedExtensionRuntime.dnrInterceptor.intercept(webView, request, profileId)
+                ?: SharedExtensionRuntime.pageLoader.intercept(webView, request, profileId)
         }
 
         override fun onAppNavigation(webView: WebView, url: String) {
@@ -79,6 +86,13 @@ class RogueBrowserPlugin :
         val messenger = binding.binaryMessenger
         val appContext = binding.applicationContext
         io.github.sarahrogue81.rogue_browser.webview.BrowserIdentity.applyToServiceWorkers()
+        // Debug builds only: lets chrome://inspect (Chrome DevTools over adb)
+        // reach every WebView, including extension pages and the hidden
+        // background-worker WebViews. Release builds aren't debuggable, so
+        // this stays off there. Nothing here is visible to web pages.
+        if ((appContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            WebView.setWebContentsDebuggingEnabled(true)
+        }
 
         val factory = RogueWebViewFactory(
             messenger = messenger,

@@ -197,12 +197,21 @@ class ExtensionScriptBridge internal constructor(
                             scriptBody = jsBody,
                             idleCallback = idleCallback,
                             i18nJson = ext.i18nJson,
+                            scriptPath = jsFile,
                         )
                         evaluateOnMain(webView, wrapped)
                     }
                 }
             }
         }
+    }
+
+    /** IDs of the extensions with content scripts (JS or CSS) for [url] in [profileId]. */
+    fun contentScriptExtensionIds(profileId: String, url: String): List<String> {
+        val extensions = extensionsByProfile[profileId] ?: return emptyList()
+        return extensions.filter { ext ->
+            ext.contentScripts.any { (it.jsFiles.isNotEmpty() || it.cssFiles.isNotEmpty()) && matchesContentScript(it, url) }
+        }.map { it.id.lowercase(Locale.ROOT) }
     }
 
     private fun matchesContentScript(script: ContentScriptConfig, url: String): Boolean {
@@ -531,6 +540,11 @@ internal object ChromeShimSupport {
     target.hasListeners = function () { return namedEvents[name].length > 0; };
     return target;
   }
+  // storage.onChanged, from native for every change any context of the
+  // extension made (this page's own writes included), as in Chrome.
+  window.__rogueStorageChanged = function (extId, areaName, changes) {
+    emitStorageChanged(extId, areaName, changes);
+  };
   window.__rogueFireExtensionEvent = function (name, args) {
     var set = namedEvents[name];
     if (!set) return;
@@ -758,15 +772,10 @@ internal object ChromeShimSupport {
         set: function (items, callback) {
           var payload = items || {};
           return invokeWithCallbackOrPromise(function () {
+            // onChanged comes from native (__rogueStorageChanged).
             return callApi('storage', 'set', {
               area: areaName,
               items: payload
-            }).then(function (res) {
-              var changes = {};
-              var keys = Object.keys(payload);
-              for (var i = 0; i < keys.length; i++) changes[keys[i]] = { newValue: payload[keys[i]] };
-              if (keys.length > 0) emitStorageChanged(cleanExtId, areaName, changes);
-              return res;
             });
           }, callback, runtimeApi);
         },

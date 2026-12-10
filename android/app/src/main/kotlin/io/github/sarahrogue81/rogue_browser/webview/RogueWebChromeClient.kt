@@ -29,6 +29,8 @@ class RogueWebChromeClient(
     private val activityProvider: () -> Activity?,
     private val mediaSessionCoordinator: MediaSessionCoordinator,
     private val emitEvent: (Map<String, Any?>) -> Unit,
+    /** A WebView for window.open to load into, or null to load it here instead. */
+    private val createWindow: ((isDialog: Boolean, isUserGesture: Boolean) -> WebView?)? = null,
 ) : WebChromeClient() {
 
     private val pendingPermissions = ConcurrentHashMap<Int, PermissionRequest>()
@@ -317,6 +319,13 @@ class RogueWebChromeClient(
         val hostWebView = view ?: return false
         val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
 
+        // A new tab with its own WebView, as Chrome opens a window.
+        createWindow?.invoke(isDialog, isUserGesture)?.let { child ->
+            transport.webView = child
+            resultMsg.sendToTarget()
+            return true
+        }
+
         val tempWebView = WebView(hostWebView.context)
         var redirected = false
         tempWebView.webViewClient = object : WebViewClient() {
@@ -345,6 +354,11 @@ class RogueWebChromeClient(
         transport.webView = tempWebView
         resultMsg.sendToTarget()
         return true
+    }
+
+    /** window.close() in this WebView's page: Dart closes its tab. */
+    override fun onCloseWindow(window: WebView?) {
+        emitEvent(mapOf("type" to "onCloseWindow"))
     }
 
     fun dispose() {

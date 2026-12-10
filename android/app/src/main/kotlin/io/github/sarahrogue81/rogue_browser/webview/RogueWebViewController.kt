@@ -25,6 +25,9 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import io.github.sarahrogue81.rogue_browser.contracts.PageLifecycleHook
 import io.github.sarahrogue81.rogue_browser.extensions.ContentScriptBootstrap
+import io.github.sarahrogue81.rogue_browser.extensions.ContentScriptModuleLoader
+import io.github.sarahrogue81.rogue_browser.extensions.FormPostBodies
+import io.github.sarahrogue81.rogue_browser.extensions.ExtensionPageLoader
 import io.github.sarahrogue81.rogue_browser.extensions.CwsInstallShim
 import io.github.sarahrogue81.rogue_browser.extensions.ExtensionCallerRegistry
 import io.github.sarahrogue81.rogue_browser.contracts.WebRequestHook
@@ -41,8 +44,9 @@ import java.io.File
 @SuppressLint("SetJavaScriptEnabled")
 class RogueWebViewController(
     private val context: Context,
-    messenger: BinaryMessenger,
-    val viewId: Int,
+    private val messenger: BinaryMessenger,
+    /** Flutter's view ID, or -1 for a window [createChildWindow] made, until [bind]. */
+    viewId: Int,
     val tabId: String,
     initialProfileId: String,
     initialIncognito: Boolean,
@@ -52,12 +56,48 @@ class RogueWebViewController(
     private val activityProvider: () -> Activity?,
     private val webRequestHookProvider: () -> WebRequestHook?,
     private val pageLifecycleHookProvider: () -> PageLifecycleHook?,
-    private val onDisposed: () -> Unit,
+    onDisposed: () -> Unit,
+    /**
+     * Whether window.open opens a new tab (see [createChildWindow]); when
+     * false, the opened page loads in this WebView instead.
+     */
+    private val supportsNewWindows: Boolean = false,
 ) : PlatformView, MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val methodChannel = MethodChannel(messenger, "rogue_browser/webview/$viewId")
-    private val eventChannel = EventChannel(messenger, "rogue_browser/webview/$viewId/events")
+    private val moduleExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    var viewId: Int = viewId
+        private set
+    private var methodChannel: MethodChannel? = null
+    private var eventChannel: EventChannel? = null
+
+    /** Called once disposed; the factory replaces it when it adopts a child window. */
+    var onDisposed: () -> Unit = onDisposed
+
+    /** Events emitted before Dart listened (a child window loads before its tab exists). */
+    private val earlyEvents = ArrayList<Map<String, Any?>>()
+    private var everListened = false
+
+    @Volatile
+    private var userAgent: String = initialUserAgent
+
+    init {
+        synchronized(live) { live.add(this) }
+    }
+
+    // Declared before init, which installs content-script isolation and the
+    // Chrome Web Store shim: an initializer further down would run after
+    // init, leaving callers null there and resetting these flags.
+    private val callers = ExtensionCallerRegistry.shared
+    private var contentScriptIsolation = false
+    private var cwsShimInstalled = false
+
+    /** Chrome Web Store calls waiting for Dart, by the request ID Dart sees. */
+    private val pendingCwsCalls = object : LinkedHashMap<String, Pair<String, JavaScriptReplyProxy>>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<String, JavaScriptReplyProxy>>?) =
+            size > 64
+    }
+    private var cwsCallSeq = 0
 
     @Volatile
     private var profileId: String = initialProfileId
@@ -96,6 +136,11 @@ class RogueWebViewController(
         activityProvider = { resolveActivity() },
         mediaSessionCoordinator = mediaSessionCoordinator,
         emitEvent = { event -> emitEvent(event) },
+        createWindow = if (supportsNewWindows) {
+            { isDialog, isUserGesture -> createChildWindow(isDialog, isUserGesture) }
+        } else {
+            null
+        },
     )
 
     private val webViewClient = RogueWebViewClient(
@@ -106,8 +151,7 @@ class RogueWebViewController(
     )
 
     init {
-        methodChannel.setMethodCallHandler(this)
-        eventChannel.setStreamHandler(this)
+        if (viewId >= 0) bind(viewId)
 
         webView.layoutParams = ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -131,7 +175,10 @@ class RogueWebViewController(
             allowContentAccess = true
             allowFileAccess = false
         }
-        BrowserIdentity.apply(webView.settings, initialUserAgent, context)
+        ExtensionPageLoader.rememberUserAgent(
+            webView,
+            BrowserIdentity.apply(webView.settings, initialUserAgent, context),
+        )
 
         CookieManager.getInstance().apply {
             setAcceptCookie(true)
@@ -196,6 +243,56 @@ class RogueWebViewController(
 
     override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
         eventSink = events
+        if (!everListened && events != null) {
+            everListened = true
+            for (e in earlyEvents) events.success(e)
+            earlyEvents.clear()
+        }
+    }
+
+    /** Connects this controller to Flutter's view [id]: its method and event channels. */
+    fun bind(id: Int) {
+        if (methodChannel != null) return
+        viewId = id
+        methodChannel = MethodChannel(messenger, "rogue_browser/webview/$id").also { it.setMethodCallHandler(this) }
+        eventChannel = EventChannel(messenger, "rogue_browser/webview/$id/events").also { it.setStreamHandler(this) }
+    }
+
+    /**
+     * window.open: a new WebView, set up like this one (profile, incognito,
+     * user agent, request and page hooks), for WebView to load the opened
+     * page into, so it keeps its opener (window.opener, the handle
+     * window.open returned, postMessage). It waits in [PendingWindows] until
+     * Dart opens a tab for it (the onCreateWindow event).
+     */
+    private fun createChildWindow(isDialog: Boolean, isUserGesture: Boolean): WebView? {
+        if (disposed) return null
+        val child = RogueWebViewController(
+            context = context,
+            messenger = messenger,
+            viewId = -1,
+            tabId = "",
+            initialProfileId = profileId,
+            initialIncognito = incognito,
+            initialUrl = "about:blank",
+            initialUserAgent = userAgent,
+            isPwa = false,
+            activityProvider = activityProvider,
+            webRequestHookProvider = webRequestHookProvider,
+            pageLifecycleHookProvider = pageLifecycleHookProvider,
+            onDisposed = {},
+            supportsNewWindows = true,
+        )
+        val windowId = PendingWindows.park(child)
+        emitEvent(
+            mapOf(
+                "type" to "onCreateWindow",
+                "windowId" to windowId,
+                "isDialog" to isDialog,
+                "isUserGesture" to isUserGesture,
+            ),
+        )
+        return child.webView
     }
 
     override fun onCancel(arguments: Any?) {
@@ -264,8 +361,12 @@ class RogueWebViewController(
                 }
             }
             "setUserAgent" -> {
-                val userAgent = call.argument<String>("userAgent") ?: DEFAULT_DESKTOP_USER_AGENT
-                BrowserIdentity.apply(webView.settings, userAgent, context)
+                val requested = call.argument<String>("userAgent") ?: DEFAULT_DESKTOP_USER_AGENT
+                userAgent = requested
+                ExtensionPageLoader.rememberUserAgent(
+                    webView,
+                    BrowserIdentity.apply(webView.settings, requested, context),
+                )
                 result.success(null)
             }
             "setProfileContext" -> {
@@ -387,8 +488,10 @@ class RogueWebViewController(
     override fun dispose() {
         if (disposed) return
         disposed = true
-        methodChannel.setMethodCallHandler(null)
-        eventChannel.setStreamHandler(null)
+        moduleExecutor.shutdownNow()
+        synchronized(live) { live.remove(this) }
+        methodChannel?.setMethodCallHandler(null)
+        eventChannel?.setStreamHandler(null)
         mainHandler.post {
             eventSink?.endOfStream()
             eventSink = null
@@ -523,13 +626,15 @@ class RogueWebViewController(
         if (disposed) return
         mainHandler.post {
             if (!disposed) {
-                eventSink?.success(payload)
+                val sink = eventSink
+                if (sink != null) {
+                    sink.success(payload)
+                } else if (!everListened && earlyEvents.size < MAX_EARLY_EVENTS) {
+                    earlyEvents.add(payload)
+                }
             }
         }
     }
-
-    private val callers = ExtensionCallerRegistry.shared
-    private var contentScriptIsolation = false
 
     /**
      * Content scripts share the page's JavaScript world; this is what keeps
@@ -570,14 +675,6 @@ class RogueWebViewController(
         }
     }
 
-    private var cwsShimInstalled = false
-
-    /** Chrome Web Store calls waiting for Dart, by the request ID Dart sees. */
-    private val pendingCwsCalls = object : LinkedHashMap<String, Pair<String, JavaScriptReplyProxy>>() {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<String, JavaScriptReplyProxy>>?) =
-            size > 64
-    }
-    private var cwsCallSeq = 0
 
     /**
      * Gives the Chrome Web Store the `chrome.webstorePrivate` and
@@ -656,6 +753,12 @@ class RogueWebViewController(
         } catch (_: Exception) {
             return
         }
+        if (msg.optString("k") == "form") {
+            // A POST form submission of the top document (no token: it's
+            // the page's own navigation, which the page could make anyway).
+            if (isMainFrame) FormPostBodies.recordReport(webView, msg, sourceOrigin)
+            return
+        }
         val caller = callers.resolve(
             webView,
             msg.optString("t"),
@@ -664,6 +767,10 @@ class RogueWebViewController(
         // Content scripts only run in the top frame of the page they were
         // injected into; a token used anywhere else was stolen.
         if (!isMainFrame || !ExtensionCallerRegistry.isSameOrigin(caller.pageUrl, sourceOrigin)) return
+        if (msg.optString("ns") == ContentScriptBootstrap.MODULE_NAMESPACE) {
+            loadContentScriptModule(caller, msg.optString("id"), msg.optString("a", "{}"))
+            return
+        }
         emitExtensionApiCall(
             caller = caller,
             jsRequestId = msg.optString("id"),
@@ -671,6 +778,36 @@ class RogueWebViewController(
             method = msg.optString("m"),
             argsJson = msg.optString("a", "{}"),
         )
+    }
+
+    /**
+     * A module a content script imports: read and transformed off the main
+     * thread (content.js bundles run to megabytes), then defined in the page
+     * for that content script before its load is answered.
+     */
+    private fun loadContentScriptModule(caller: ExtensionCallerRegistry.Caller, jsRequestId: String, argsJson: String) {
+        val url = try {
+            JSONObject(argsJson).optString("url")
+        } catch (_: Exception) {
+            ""
+        }
+        moduleExecutor.execute {
+            val result = ContentScriptModuleLoader.load(caller.token, caller.extensionId, caller.pageUrl, url)
+            mainHandler.post {
+                if (disposed) return@post
+                val error = when (result) {
+                    is ContentScriptModuleLoader.Result.Defined -> {
+                        webView.evaluateJavascript(result.defineJs, null)
+                        null
+                    }
+                    is ContentScriptModuleLoader.Result.Failed -> result.error
+                }
+                webView.evaluateJavascript(
+                    ContentScriptBootstrap.buildDeliverJs(caller.token, jsRequestId, if (error == null) "null" else null, error),
+                    null,
+                )
+            }
+        }
     }
 
     private fun emitExtensionApiCall(
@@ -720,6 +857,32 @@ class RogueWebViewController(
      * global the web page could define. Answers the JSON of the synchronous
      * response, or null.
      */
+    /**
+     * A chrome.storage change of [extensionId] in [profile]: to this WebView's
+     * page if it is the extension's own, and to the extension's content
+     * scripts here. Never to a page global the web page could define.
+     */
+    private fun deliverStorageChanged(profile: String, extensionId: String, area: String, changesJson: String) {
+        if (disposed || profile != profileId) return
+        val extId = extensionId.lowercase(java.util.Locale.ROOT)
+        val current = try {
+            webView.url
+        } catch (_: Exception) {
+            null
+        }
+        if (current != null && current.lowercase(java.util.Locale.ROOT).startsWith("chrome-extension://$extId/")) {
+            webView.evaluateJavascript(
+                "window.__rogueStorageChanged && window.__rogueStorageChanged(" +
+                    "${JSONObject.quote(extId)}, ${JSONObject.quote(area)}, $changesJson)",
+                null,
+            )
+            return
+        }
+        val caller = callers.contentScriptCaller(webView, extId) ?: return
+        if (!contentScriptIsolation) return
+        webView.evaluateJavascript(ContentScriptBootstrap.buildStorageChangedJs(caller.token, area, changesJson), null)
+    }
+
     private fun dispatchExtensionMessage(extensionId: String, messageJson: String, done: (String?) -> Unit) {
         val extId = extensionId.lowercase(java.util.Locale.ROOT)
         val sender = JSONObject().put("id", extId).toString()
@@ -795,6 +958,19 @@ class RogueWebViewController(
     }
 
     companion object {
+        private const val MAX_EARLY_EVENTS = 200
+
+        /** Every controller not yet disposed, for broadcasts to all WebViews. */
+        private val live = java.util.Collections.newSetFromMap(java.util.WeakHashMap<RogueWebViewController, Boolean>())
+
+        /** See [deliverStorageChanged]; to every live WebView, on the main thread. */
+        fun dispatchStorageChanged(profileId: String, extensionId: String, area: String, changesJson: String) {
+            Handler(Looper.getMainLooper()).post {
+                val targets = synchronized(live) { live.toList() }
+                for (c in targets) c.deliverStorageChanged(profileId, extensionId, area, changesJson)
+            }
+        }
+
         const val DEFAULT_DESKTOP_USER_AGENT =
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"

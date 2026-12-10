@@ -1885,7 +1885,110 @@ class ExtensionService implements ExtensionServicePort {
     }
   }
 
+  /// A chrome.storage call; a write is reported to every context of the
+  /// extension as storage.onChanged (see [storageChangesBetween]).
   Future<dynamic> _handleStorageCall(
+    String extensionId,
+    String profileId,
+    String method,
+    Map<String, dynamic> args,
+  ) async {
+    var area = args['area'] as String? ?? 'local';
+    var op = method;
+    final dotIndex = method.indexOf('.');
+    if (dotIndex > 0) {
+      area = method.substring(0, dotIndex);
+      op = method.substring(dotIndex + 1);
+    }
+    // One call at a time per area, as in Chrome: each write reads the area
+    // and stores it whole, so two at once would lose one's keys.
+    final queueKey = '$extensionId/$profileId/$area';
+    final previous = _storageQueues[queueKey] ?? Future<void>.value();
+    final done = Completer<void>();
+    _storageQueues[queueKey] = done.future;
+    try {
+      await previous;
+      return await _storageCallInOrder(
+        extensionId,
+        profileId,
+        area,
+        op,
+        method,
+        args,
+      );
+    } finally {
+      done.complete();
+      if (identical(_storageQueues[queueKey], done.future)) {
+        _storageQueues.remove(queueKey);
+      }
+    }
+  }
+
+  /// The tail of each storage area's queue (see [_handleStorageCall]).
+  final Map<String, Future<void>> _storageQueues = <String, Future<void>>{};
+
+  Future<dynamic> _storageCallInOrder(
+    String extensionId,
+    String profileId,
+    String area,
+    String op,
+    String method,
+    Map<String, dynamic> args,
+  ) async {
+    final isWrite = op == 'set' || op == 'remove' || op == 'clear';
+    if (!isWrite || (area != 'local' && area != 'sync' && area != 'session')) {
+      return _applyStorageCall(extensionId, profileId, method, args);
+    }
+    Future<Map<String, dynamic>> snapshot() async => Map<String, dynamic>.from(
+      await _applyStorageCall(extensionId, profileId, '$area.get', const {
+        'keys': null,
+      }) as Map,
+    );
+    final before = await snapshot();
+    final result = await _applyStorageCall(
+      extensionId,
+      profileId,
+      method,
+      args,
+    );
+    final changes = storageChangesBetween(before, await snapshot());
+    if (changes.isNotEmpty) {
+      unawaited(
+        _invokeChannel('dispatchStorageChanged', <String, dynamic>{
+          'profileId': profileId,
+          'extensionId': extensionId,
+          'area': area,
+          'changesJson': jsonEncode(changes),
+        }),
+      );
+    }
+    return result;
+  }
+
+  /// chrome.storage.onChanged's `changes` from [before] to [after]: each key
+  /// whose value changed, with `oldValue` and/or `newValue` (Chrome leaves
+  /// out keys a write didn't change).
+  @visibleForTesting
+  static Map<String, dynamic> storageChangesBetween(
+    Map<String, dynamic> before,
+    Map<String, dynamic> after,
+  ) {
+    final changes = <String, dynamic>{};
+    for (final key in <String>{...before.keys, ...after.keys}) {
+      final had = before.containsKey(key);
+      final has = after.containsKey(key);
+      if (had && has && jsonEncode(before[key]) == jsonEncode(after[key])) {
+        continue;
+      }
+      changes[key] = <String, dynamic>{
+        if (had) 'oldValue': before[key],
+        if (has) 'newValue': after[key],
+      };
+    }
+    return changes;
+  }
+
+  Future<dynamic> _applyStorageCall(
     String extensionId,
     String profileId,
     String method,

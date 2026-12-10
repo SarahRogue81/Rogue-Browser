@@ -76,6 +76,30 @@ class ContentScriptBootstrapTest {
             """
             globalThis.window = globalThis;
             window.${ContentScriptBootstrap.CHANNEL_NAME} = { postMessage: function (m) { hostPost(m); } };
+            window.self = window; window.top = window; window.parent = window;
+            window.chrome = { loadTimes: function () {}, csi: function () {}, app: {} };
+            // Like a WebIDL operation: no prototype, and only works on the window.
+            window.whoAmI = ({ whoAmI() {
+              if (this !== window) throw new TypeError('Illegal invocation');
+              return 'window';
+            } }).whoAmI;
+            // Enough of URL for module specifiers (GraalJS has none).
+            window.URL = function URL(spec, base) {
+              var m = /^([a-z-]+:\/\/[^\/]*)(\/.*)?$/.exec(spec);
+              if (!m) {
+                var b = /^([a-z-]+:\/\/[^\/]*)(\/.*)?$/.exec(base);
+                if (!b) throw new TypeError('Invalid URL: ' + spec);
+                var dir = spec.charAt(0) === '/' ? [] : (b[2] || '/').split('/').slice(1, -1);
+                var parts = spec.split('/');
+                for (var i = 0; i < parts.length; i++) {
+                  if (parts[i] === '..') dir.pop();
+                  else if (parts[i] !== '.' && parts[i] !== '') dir.push(parts[i]);
+                }
+                m = [null, b[1], '/' + dir.join('/')];
+              }
+              this._href = m[1] + (m[2] || '/');
+            };
+            Object.defineProperty(window.URL.prototype, 'href', { get: function () { return this._href; } });
             """.trimIndent(),
         )
         ctx.eval("js", ContentScriptBootstrap.JS)
@@ -171,6 +195,150 @@ class ContentScriptBootstrapTest {
         }
     }
 
+    // ---- private globals ----
+
+    @Test
+    fun contentScriptsSeeTheApiOnSelfWindowAndGlobalThis() {
+        runContentScript(
+            """
+            report(String(self.chrome === chrome), String(window.chrome === chrome),
+              String(globalThis.chrome === chrome), self.chrome.runtime.id,
+              String(self === window && window === globalThis), String(self.parent === self && top === self),
+              String('chrome' in self), self.whoAmI(), String(self.document === undefined));
+            self.chrome = 'replaced';
+            report(String(globalThis.chrome), String(typeof chrome.runtime));
+            self.fromScript = 42;
+            """.trimIndent(),
+        )
+        assertEquals(
+            "true | true | true | $ext | true | true | true | window | true",
+            reported[0],
+        )
+        assertEquals("replaced | object", reported[1])
+        // The page keeps its own chrome and never gets the API.
+        assertEquals("true", eval("String(typeof window.chrome.loadTimes === 'function' && !window.chrome.runtime)").asString())
+        assertEquals(42, eval("window.fromScript").asInt())
+        assertNothingLeaked(ext)
+    }
+
+    @Test
+    fun contentScriptsGetWindowFunctionsAsTheyWereBeforeThePageWrappedThem() {
+        // Like Sentry: replace a window operation with a wrapper that has
+        // a prototype and extra properties, calling the original with
+        // whatever `this` it was given.
+        eval(
+            """
+            (function () {
+              var orig = window.whoAmI;
+              var wrapper = function () { leak('page wrapper ran'); return orig.apply(this, arguments); };
+              // Sentry also gives the original a prototype.
+              orig.prototype = wrapper.prototype = {};
+              wrapper.__sentry_original__ = orig;
+              window.whoAmI = wrapper;
+            })();
+            """.trimIndent(),
+        )
+        runContentScript(
+            """
+            report(self.whoAmI(), window.whoAmI(), String(self.whoAmI === self.whoAmI));
+            const f = self.whoAmI; report(f());
+            self.whoAmI = function () { return 'mine'; };
+            report(self.whoAmI());
+            """.trimIndent(),
+        )
+        assertEquals(listOf("window | window | true", "window", "mine"), reported)
+        assertTrue(leaked.none { it.contains("page wrapper ran") })
+    }
+
+    @Test
+    fun pageGlobalsDoNotReachTheContentScriptsChrome() {
+        // A page that redefines chrome after the script started still can't
+        // change what self.chrome is for it.
+        runContentScript("window.__later = function () { report(self.chrome.runtime.id); };")
+        eval("window.chrome = { runtime: { id: 'fake' } };")
+        eval("window.__later();")
+        assertEquals(ext, reported.single())
+    }
+
+    // ---- modules ----
+
+    private val moduleBase = "chrome-extension://$ext/"
+
+    /** Answers the bootstrap's module loads from [files], as native would. */
+    private fun serveModules(files: Map<String, String>, t: String = token) {
+        var guard = 0
+        while (true) {
+            val req = posted.firstOrNull { it.optString("ns") == ContentScriptBootstrap.MODULE_NAMESPACE } ?: return
+            posted.remove(req)
+            val url = JSONObject(req.getString("a")).getString("url")
+            val src = files[url.removePrefix(moduleBase)]
+            if (src == null) {
+                deliver(req.getString("id"), null, "Failed to fetch dynamically imported module: $url", t)
+            } else {
+                eval(ContentScriptBootstrap.buildModuleDefineJs(t, url, JsModuleTransform.transformModule(src)))
+                deliver(req.getString("id"), "null", null, t)
+            }
+            if (++guard > 50) fail("module loads never settle")
+        }
+    }
+
+    @Test
+    fun importLoadsExtensionModulesWithThePrivateGlobals() {
+        val files = mapOf(
+            "content.js" to """
+                import { helper } from './lib/helper.js';
+                export const id = globalThis.chrome.runtime.id;
+                export const viaSelf = self.chrome === chrome;
+                export const meta = import.meta.url;
+                export const chunk = await import('./chunks/1.js').then(m => m.value);
+                export default helper();
+            """.trimIndent(),
+            "lib/helper.js" to "export function helper() { return 'helped:' + window.chrome.runtime.id; }",
+            "chunks/1.js" to "export const value = 'chunk:' + (self === self.parent);",
+        )
+        runContentScript(
+            """
+            const _ = 'chrome' in self && self.chrome ? self.chrome : browser;
+            import(_.runtime.getURL('/content.js')).then(
+              ns => report(ns.id, String(ns.viaSelf), ns.meta, ns.chunk, ns.default, Object.prototype.toString.call(ns)),
+              e => report('error', String(e)));
+            """.trimIndent(),
+        )
+        serveModules(files)
+        assertEquals("$ext | true | ${moduleBase}content.js | chunk:true | helped:$ext | [object Module]", reported.single())
+        assertNothingLeaked(ext)
+    }
+
+    @Test
+    fun importRefusesOtherOriginsAndReportsLoadErrors() {
+        runContentScript(
+            """
+            import('https://evil.example/x.js').then(() => report('loaded'), e => report('refused', e.message));
+            import('./missing.js').then(() => report('loaded'), e => report('missing', e.message));
+            """.trimIndent(),
+        )
+        serveModules(emptyMap())
+        assertTrue(reported.any { it.startsWith("refused | ") && it.contains("own extension") })
+        assertTrue(reported.any { it.startsWith("missing | ") && it.contains("missing.js") })
+        assertTrue(posted.none { it.optString("a").contains("evil.example") })
+    }
+
+    @Test
+    fun pageCannotDefineModulesForTheContentScript() {
+        runContentScript("import('./content.js').then(ns => report(ns.who), e => report('error', e.message));")
+        val req = posted.single { it.optString("ns") == ContentScriptBootstrap.MODULE_NAMESPACE }
+        val url = "${moduleBase}content.js"
+        val evil = JsModuleTransform.transformModule("export const who = 'page';")
+        // Wrong token, and a module nobody asked for: both ignored.
+        eval(ContentScriptBootstrap.buildModuleDefineJs("f".repeat(32), url, evil))
+        eval(ContentScriptBootstrap.buildModuleDefineJs(token, "${moduleBase}other.js", evil))
+        eval(ContentScriptBootstrap.buildModuleDefineJs(token, url, JsModuleTransform.transformModule("export const who = 'extension';")))
+        // A second definition after the real one is ignored too.
+        eval(ContentScriptBootstrap.buildModuleDefineJs(token, url, evil))
+        deliver(req.getString("id"), "null")
+        assertEquals("extension", reported.single())
+    }
+
     // ---- the globals ----
 
     @Test
@@ -251,7 +419,8 @@ class ContentScriptBootstrapTest {
         assertTrue(reported.contains("callback | S3T-VALUE"))
         assertTrue(reported.contains("await | S3T-VALUE"))
         assertTrue(reported.contains("missing | undefined | undefined"))
-        assertTrue(reported.contains("window.chrome | undefined"))
+        // As in Chrome's isolated world, window.chrome is the API.
+        assertTrue(reported.contains("window.chrome | object"))
 
         val reply = eval(ContentScriptBootstrap.buildDispatchJs(token, """{"ping":"PING-MSG"}""", "{}"))
         assertEquals("""{"pong":"P0NG-REPLY"}""", reply.asString())
@@ -283,6 +452,27 @@ class ContentScriptBootstrapTest {
     }
 
     @Test
+    fun storageOnChangedComesFromNativeWithTheToken() {
+        runContentScript(
+            """
+            chrome.storage.onChanged.addListener(function (changes, area) {
+              report(area, JSON.stringify(changes));
+            });
+            chrome.storage.sync.set({ k: 1 });
+            """.trimIndent(),
+        )
+        // The write itself doesn't fire onChanged: native reports every
+        // context's changes (this one's too), with old and new values.
+        deliver(posted.single().getString("id"), "null")
+        assertTrue(reported.isEmpty())
+        // A page without the token can't fake one.
+        eval(ContentScriptBootstrap.buildStorageChangedJs("f".repeat(32), "sync", """{"k":{"newValue":"forged"}}"""))
+        assertTrue(reported.isEmpty())
+        eval(ContentScriptBootstrap.buildStorageChangedJs(token, "sync", """{"k":{"oldValue":0,"newValue":1}}"""))
+        assertEquals(listOf("""sync | {"k":{"oldValue":0,"newValue":1}}"""), reported)
+    }
+
+    @Test
     fun pageCannotForgeAnswersOrMessages() {
         runContentScript(
             """
@@ -311,7 +501,7 @@ class ContentScriptBootstrapTest {
         // native rejects; it never gets the real port.
         eval(
             """
-            ${ContentScriptBootstrap.RUN}('page-made-up', '$ext', {}, {}, false, function (c) {
+            ${ContentScriptBootstrap.RUN}('page-made-up', '$ext', {}, {}, false, null, function (c) {
               c.storage.local.get('k');
             });
             """.trimIndent(),

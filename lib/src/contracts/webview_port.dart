@@ -27,6 +27,8 @@ class WebViewCreationParams {
     this.initialUrl = 'about:blank',
     this.userAgent = kDefaultDesktopUserAgent,
     this.isPwa = false,
+    this.supportsNewWindows = false,
+    this.adoptWindowId,
   });
 
   final String tabId;
@@ -36,6 +38,14 @@ class WebViewCreationParams {
   final String userAgent;
   final bool isPwa;
 
+  /// Whether `window.open` in this view opens a new tab (a
+  /// [CreateWindowEvent]) instead of loading the page in this view.
+  final bool supportsNewWindows;
+
+  /// The window a page opened with `window.open` that this view shows (from
+  /// [CreateWindowEvent.windowId]); its page is already loading.
+  final int? adoptWindowId;
+
   Map<String, dynamic> toCreationParams() {
     return <String, dynamic>{
       'tabId': tabId,
@@ -44,6 +54,8 @@ class WebViewCreationParams {
       'initialUrl': initialUrl,
       'userAgent': userAgent,
       'isPwa': isPwa,
+      if (supportsNewWindows) 'supportsNewWindows': true,
+      if (adoptWindowId != null) 'adoptWindowId': adoptWindowId,
     };
   }
 }
@@ -113,6 +125,14 @@ sealed class WebViewEvent {
         );
       case 'onFullscreenChanged':
         return FullscreenChangedEvent(map['isFullscreen'] as bool? ?? false);
+      case 'onCreateWindow':
+        return CreateWindowEvent(
+          windowId: (map['windowId'] as num?)?.toInt() ?? 0,
+          isDialog: map['isDialog'] as bool? ?? false,
+          isUserGesture: map['isUserGesture'] as bool? ?? false,
+        );
+      case 'onCloseWindow':
+        return const CloseWindowEvent();
       case 'onMediaStateChanged':
         final rawState = map['state'];
         final stateMap = rawState is Map
@@ -265,6 +285,25 @@ final class MediaStateChangedEvent extends WebViewEvent {
   const MediaStateChangedEvent(this.state);
 
   final MediaState state;
+}
+
+/// The page called `window.open`: open a tab showing window [windowId]
+/// (pass it as [WebViewCreationParams.adoptWindowId]).
+final class CreateWindowEvent extends WebViewEvent {
+  const CreateWindowEvent({
+    required this.windowId,
+    this.isDialog = false,
+    this.isUserGesture = false,
+  });
+
+  final int windowId;
+  final bool isDialog;
+  final bool isUserGesture;
+}
+
+/// The page called `window.close()`.
+final class CloseWindowEvent extends WebViewEvent {
+  const CloseWindowEvent();
 }
 
 abstract interface class WebViewControllerPort {

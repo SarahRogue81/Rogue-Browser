@@ -245,16 +245,32 @@ class DnrRequestInterceptor(
         targetUrl: String,
         actionType: String,
     ): WebResourceResponse {
+        if (request.isForMainFrame && request.method.equals("POST", ignoreCase = true)) {
+            // Chrome redirects with a 307: the method and body stay. WebView
+            // doesn't show the body; the form's report has it, if it came.
+            val url = request.url.toString()
+            val post = FormPostBodies.take(webView, url, FormPostBodies.WAIT_MS)
+            if (post != null) {
+                if (post.redirects >= FormPostBodies.MAX_REDIRECTS) {
+                    return WebResourceResponse(
+                        "text/plain",
+                        "utf-8",
+                        508,
+                        "Too many redirects",
+                        mapOf("X-Rogue-Dnr" to actionType),
+                        ByteArrayInputStream(ByteArray(0)),
+                    )
+                }
+                val referer = request.requestHeaders.entries
+                    .firstOrNull { it.key.equals("Referer", ignoreCase = true) }?.value
+                return ExtensionPageLoader.repost(webView, url, targetUrl, post, post.referer ?: referer)
+                    .also { it.responseHeaders = it.responseHeaders + ("X-Rogue-Dnr" to actionType) }
+            }
+        }
+        // Without its body a POST can only go on as a GET.
         return if (request.isForMainFrame) {
-            webView.post { webView.loadUrl(targetUrl) }
-            WebResourceResponse(
-                "text/html",
-                "utf-8",
-                200,
-                "OK",
-                mapOf("X-Rogue-Dnr" to actionType),
-                ByteArrayInputStream(ByteArray(0)),
-            )
+            ExtensionPageLoader.redirectPage(targetUrl)
+                .also { it.responseHeaders = it.responseHeaders + ("X-Rogue-Dnr" to actionType) }
         } else {
             proxyExternalRedirect(targetUrl)
         }

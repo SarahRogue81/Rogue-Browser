@@ -239,6 +239,24 @@ class ExtensionAssetServer internal constructor(
     }
 
     /**
+     * The source of a module a content script on [pageUrl] imports, as
+     * Chrome allows it: only a `web_accessible_resources` file for that
+     * page (or for every site). Null if refused or missing.
+     */
+    internal fun contentScriptModuleFile(extensionId: String, relativePath: String, pageUrl: String): File? {
+        val entry = extensions[extensionId.lowercase(Locale.ROOT)] ?: return null
+        val rel = relativePath.trimStart('/')
+        if (rel.isEmpty() || rel.contains('\u0000') || rel.contains('\\') ||
+            rel.split('/').any { it == ".." }
+        ) {
+            return null
+        }
+        val url = "chrome-extension://${entry.extensionId}/$rel"
+        if (!isAuthorized(entry, rel, url, false, pageUrl, false, null)) return null
+        return ExtensionScriptBridge.resolveInsideInstallDir(entry.canonicalRoot.path, rel)
+    }
+
+    /**
      * Whether a request for [relativePath] of [entry] may be served.
      *
      * Allowed: DNR redirects declared by the extension; requests made by the

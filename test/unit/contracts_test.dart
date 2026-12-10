@@ -380,6 +380,37 @@ void main() {
       );
     });
 
+    test('window.open and window.close events and creation params', () {
+      expect(
+        WebViewEvent.fromMap(const {
+          'type': 'onCreateWindow',
+          'windowId': 7,
+          'isDialog': false,
+          'isUserGesture': true,
+        }),
+        isA<CreateWindowEvent>()
+            .having((e) => e.windowId, 'windowId', 7)
+            .having((e) => e.isDialog, 'isDialog', isFalse)
+            .having((e) => e.isUserGesture, 'isUserGesture', isTrue),
+      );
+      expect(
+        WebViewEvent.fromMap(const {'type': 'onCloseWindow'}),
+        isA<CloseWindowEvent>(),
+      );
+
+      const plain = WebViewCreationParams(tabId: 't', profileId: 'p');
+      expect(plain.toCreationParams().containsKey('supportsNewWindows'), isFalse);
+      expect(plain.toCreationParams().containsKey('adoptWindowId'), isFalse);
+      const adopting = WebViewCreationParams(
+        tabId: 't',
+        profileId: 'p',
+        supportsNewWindows: true,
+        adoptWindowId: 7,
+      );
+      expect(adopting.toCreationParams()['supportsNewWindows'], isTrue);
+      expect(adopting.toCreationParams()['adoptWindowId'], 7);
+    });
+
     test('DownloadPlatformEvent.fromMap parses all 3 event variants', () {
       expect(
         DownloadPlatformEvent.fromMap(const {

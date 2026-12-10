@@ -267,6 +267,37 @@ void main() {
     }
   });
 
+  test('storage.onChanged changes: only changed keys, old and new values', () {
+    final changes = ExtensionService.storageChangesBetween(
+      <String, dynamic>{
+        'same': 1,
+        'changed': 'a',
+        'removed': true,
+        'nested': <String, dynamic>{'x': 1},
+      },
+      <String, dynamic>{
+        'same': 1,
+        'changed': 'b',
+        'added': <int>[1],
+        'nested': <String, dynamic>{'x': 1},
+      },
+    );
+    expect(changes, <String, dynamic>{
+      'changed': <String, dynamic>{'oldValue': 'a', 'newValue': 'b'},
+      'removed': <String, dynamic>{'oldValue': true},
+      'added': <String, dynamic>{
+        'newValue': <int>[1],
+      },
+    });
+    expect(
+      ExtensionService.storageChangesBetween(
+        const <String, dynamic>{},
+        const <String, dynamic>{},
+      ),
+      isEmpty,
+    );
+  });
+
   group('ExtensionService installation, persistence, and syncNative', () {
     test('installs valid_content_popup.crx and valid_dnr_blocker.crx and syncs native payloads', () async {
       final service = ExtensionService(
@@ -722,6 +753,39 @@ void main() {
         },
       ) as Map<String, dynamic>;
       expect(afterRemove, <String, dynamic>{'color': '#1a73e8', 'count': 42});
+
+      // Writes at the same moment all land (LanguageTool's Pro flag was lost
+      // to a concurrent set).
+      await Future.wait(<Future<dynamic>>[
+        for (var i = 0; i < 5; i++)
+          service.handleJsApiCall(
+            extensionId: extId,
+            profileId: 'p1',
+            namespace: 'storage',
+            method: 'set',
+            args: <String, dynamic>{
+              'area': 'sync',
+              'items': <String, dynamic>{'k$i': i},
+            },
+          ),
+      ]);
+      final concurrent = await service.handleJsApiCall(
+        extensionId: extId,
+        profileId: 'p1',
+        namespace: 'storage',
+        method: 'get',
+        args: const <String, dynamic>{
+          'area': 'sync',
+          'keys': <String>['k0', 'k1', 'k2', 'k3', 'k4'],
+        },
+      ) as Map<String, dynamic>;
+      expect(concurrent, <String, dynamic>{
+        'k0': 0,
+        'k1': 1,
+        'k2': 2,
+        'k3': 3,
+        'k4': 4,
+      });
 
       await service.handleJsApiCall(
         extensionId: extId,
