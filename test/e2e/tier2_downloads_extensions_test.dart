@@ -938,7 +938,7 @@ void main() {
 
         // Pre-condition: DNR rules must be synced before any revocation/disablement.
         expect(
-          jsonEncode(rig.channelMocks.lastSyncedPayloadsByProfile['default']),
+          rig.channelMocks.syncedDnrJson('default'),
           contains('ads.sarah-rogue.me'),
         );
 
@@ -999,9 +999,7 @@ void main() {
             .length;
         expect(syncAfterDisable, greaterThan(syncBeforeDisable));
 
-        final latestPayload = jsonEncode(
-          rig.channelMocks.lastSyncedPayloadsByProfile['default'],
-        );
+        final latestPayload = rig.channelMocks.syncedDnrJson('default');
         expect(latestPayload, isNot(contains('ads.sarah-rogue.me')));
       },
     );
@@ -1156,7 +1154,7 @@ void main() {
             .toList();
         expect(syncCalls, isNotEmpty);
 
-        final encoded = jsonEncode(syncCalls.last.arguments);
+        final encoded = rig.channelMocks.syncedDnrJson('default');
         expect(encoded, contains('||ads.sarah-rogue.me^'));
         expect(encoded, contains('script'));
         expect(encoded, isNot(contains('bogus_invalid_action')));

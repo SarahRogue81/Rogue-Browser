@@ -446,7 +446,7 @@ void main() {
             .toList();
         expect(syncCalls, isNotEmpty);
 
-        final encodedPayload = jsonEncode(syncCalls.last.arguments);
+        final encodedPayload = rig.channelMocks.syncedDnrJson('default');
         expect(encodedPayload, contains('ads.sarah-rogue.me'));
         expect(encodedPayload, contains('tracking.example.net'));
         expect(encodedPayload, contains('https://clean.example.org/stub.js'));

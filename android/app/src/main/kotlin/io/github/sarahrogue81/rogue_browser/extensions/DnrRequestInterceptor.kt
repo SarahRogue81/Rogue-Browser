@@ -137,42 +137,121 @@ data class DnrMatchResult(
  * evaluated and preserved in [evaluate] for callers/inspectors while pass-through requests
  * return `null`.
  */
+/**
+ * A set of DNR rules (a static ruleset, or an extension's dynamic or session
+ * rules), indexed like Chromium's URL pattern index: each rule with a
+ * `urlFilter` sits under one 5-character piece of its literal text, so a
+ * request only checks the rules whose piece is in its URL (and the few with
+ * no such piece).
+ */
+class DnrRuleset(val extensionId: String?, val rules: List<CompiledDnrRule>) {
+    private val byGram = HashMap<String, MutableList<CompiledDnrRule>>()
+    private val unindexed = ArrayList<CompiledDnrRule>()
+
+    init {
+        for (rule in rules) {
+            val grams = gramsOf(rule)
+            if (grams.isEmpty()) {
+                unindexed.add(rule)
+                continue
+            }
+            // The piece shared by the fewest rules so far.
+            val best = grams.minBy { byGram[it]?.size ?: 0 }
+            byGram.getOrPut(best) { ArrayList(2) }.add(rule)
+        }
+    }
+
+    /** Adds every rule of this set that might match [lowerUrl] to [out]. */
+    fun candidates(lowerUrl: String, out: MutableList<CompiledDnrRule>) {
+        out.addAll(unindexed)
+        if (byGram.isEmpty() || lowerUrl.length < GRAM) return
+        val seen = HashSet<String>()
+        for (i in 0..lowerUrl.length - GRAM) {
+            val gram = lowerUrl.substring(i, i + GRAM)
+            if (seen.add(gram)) byGram[gram]?.let { out.addAll(it) }
+        }
+    }
+
+    companion object {
+        const val GRAM = 5
+
+        /** The 5-character pieces of [rule]'s literal URL text (any case). */
+        internal fun gramsOf(rule: CompiledDnrRule): Set<String> {
+            if (rule.regexFilter != null) return emptySet()
+            var filter = rule.urlFilter ?: return emptySet()
+            filter = filter.removePrefix("||").removePrefix("|").removeSuffix("|")
+            val grams = HashSet<String>()
+            for (segment in filter.lowercase(Locale.ROOT).split('*', '^')) {
+                for (i in 0..segment.length - GRAM) grams.add(segment.substring(i, i + GRAM))
+            }
+            return grams
+        }
+    }
+}
+
 class DnrRequestInterceptor(
     var assetServer: ExtensionAssetServer? = null,
 ) : WebRequestHook {
-    private val rulesByProfile = ConcurrentHashMap<String, List<CompiledDnrRule>>()
+    private val rulesetsByProfile = ConcurrentHashMap<String, List<DnrRuleset>>()
 
+    /** Rulesets Dart sent, by key, for profiles to use. */
+    private val rulesetCache = ConcurrentHashMap<String, DnrRuleset>()
+
+    /** Replaces [profileId]'s rules with [rules] (any extensions'). */
     fun syncProfileRules(profileId: String, rules: List<CompiledDnrRule>) {
-        val sorted = rules.sortedWith(
-            compareByDescending<CompiledDnrRule> { it.priority }
-                .thenByDescending { actionPrecedenceWeight(it.actionType) }
-                .thenBy { it.id },
-        )
-        rulesByProfile[profileId] = sorted
+        rulesetsByProfile[profileId] = listOf(DnrRuleset(null, rules))
+    }
+
+    /**
+     * Keeps [ruleset] as [key]. A key's text up to its last `|` names the
+     * ruleset and the rest its version: an older version is dropped.
+     */
+    fun putRuleset(key: String, ruleset: DnrRuleset) {
+        val name = key.substringBeforeLast('|')
+        rulesetCache.keys.removeIf { it != key && it.substringBeforeLast('|') == name }
+        rulesetCache[key] = ruleset
+    }
+
+    /** Sets [profileId]'s rules to the rulesets [keys] name; returns those it lacks. */
+    fun setProfileRulesets(profileId: String, keys: List<String>): List<String> {
+        val missing = keys.filter { !rulesetCache.containsKey(it) }
+        rulesetsByProfile[profileId] = keys.mapNotNull { rulesetCache[it] }
+        return missing
     }
 
     fun removeRulesForExtension(extensionId: String, profileId: String? = null) {
         val cleanId = extensionId.lowercase(Locale.ROOT)
-        if (profileId != null) {
-            rulesByProfile.computeIfPresent(profileId) { _, existing ->
-                existing.filterNot { it.extensionId.equals(cleanId, ignoreCase = true) }
-            }
-        } else {
-            for (key in rulesByProfile.keys) {
-                rulesByProfile.computeIfPresent(key) { _, existing ->
-                    existing.filterNot { it.extensionId.equals(cleanId, ignoreCase = true) }
+        val keys = if (profileId != null) listOf(profileId) else rulesetsByProfile.keys.toList()
+        for (key in keys) {
+            rulesetsByProfile.computeIfPresent(key) { _, existing ->
+                existing.mapNotNull { set ->
+                    when {
+                        set.extensionId == null -> DnrRuleset(
+                            null,
+                            set.rules.filterNot { it.extensionId.equals(cleanId, ignoreCase = true) },
+                        )
+                        set.extensionId.equals(cleanId, ignoreCase = true) -> null
+                        else -> set
+                    }
                 }
             }
+        }
+        if (profileId == null) {
+            rulesetCache.keys.removeIf { it.startsWith("$cleanId|", ignoreCase = true) }
         }
     }
 
     fun clear() {
-        rulesByProfile.clear()
+        rulesetsByProfile.clear()
+        rulesetCache.clear()
     }
 
-    fun getRulesForProfile(profileId: String): List<CompiledDnrRule> {
-        return rulesByProfile[profileId] ?: emptyList()
-    }
+    fun getRulesForProfile(profileId: String): List<CompiledDnrRule> =
+        rulesetsByProfile[profileId].orEmpty().flatMap { it.rules }.sortedWith(ruleOrder)
+
+    private val ruleOrder = compareByDescending<CompiledDnrRule> { it.priority }
+        .thenByDescending { actionPrecedenceWeight(it.actionType) }
+        .thenBy { it.id }
 
     override fun intercept(
         webView: WebView,
@@ -286,7 +365,11 @@ class DnrRequestInterceptor(
         initiatorUrl: String? = null,
         profileId: String,
     ): DnrMatchResult? {
-        val rules = rulesByProfile[profileId] ?: return null
+        val rulesets = rulesetsByProfile[profileId] ?: return null
+        if (rulesets.isEmpty()) return null
+        val lowerUrl = url.lowercase(Locale.ROOT)
+        val rules = ArrayList<CompiledDnrRule>()
+        for (set in rulesets) set.candidates(lowerUrl, rules)
         if (rules.isEmpty()) return null
 
         val normalizedType = resourceType.lowercase(Locale.ROOT)
@@ -305,13 +388,14 @@ class DnrRequestInterceptor(
             )
         }
         if (matching.isEmpty()) return null
+        val ordered = matching.sortedWith(ruleOrder)
 
         var winningRule: CompiledDnrRule? = null
         var winningAction: String? = null
         var winningRedirect: String? = null
         var allowPriorityThreshold: Int? = null
 
-        for (candidate in matching) {
+        for (candidate in ordered) {
             if (candidate.actionType == "modifyHeaders") continue
             when (candidate.actionType) {
                 "allow", "allowAllRequests" -> {
@@ -341,7 +425,7 @@ class DnrRequestInterceptor(
 
         val reqHeaders = mutableListOf<DnrHeaderOp>()
         val respHeaders = mutableListOf<DnrHeaderOp>()
-        val headerRules = matching
+        val headerRules = ordered
             .filter {
                 it.actionType == "modifyHeaders" &&
                     (allowPriorityThreshold == null || it.priority > allowPriorityThreshold)
@@ -366,7 +450,7 @@ class DnrRequestInterceptor(
 
         val finalRule = winningRule ?: return if (reqHeaders.isNotEmpty() || respHeaders.isNotEmpty()) {
             DnrMatchResult(
-                rule = matching.first { it.actionType == "modifyHeaders" },
+                rule = ordered.first { it.actionType == "modifyHeaders" },
                 actionType = "modifyHeaders",
                 requestHeaders = reqHeaders,
                 responseHeaders = respHeaders,

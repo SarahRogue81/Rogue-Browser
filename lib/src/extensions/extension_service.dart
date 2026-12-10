@@ -19,6 +19,7 @@ import 'chrome_api_js.dart';
 import 'crx3_parser.dart';
 import 'cws_store_api.dart';
 import 'dnr_compiler.dart';
+import 'dnr_runtime.dart';
 import 'extension_alarms.dart';
 import 'extension_error_log.dart';
 import 'extension_i18n.dart';
@@ -172,6 +173,12 @@ class ExtensionService implements ExtensionServicePort {
 
   bool _initialized = false;
 
+  /// `chrome.declarativeNetRequest`'s runtime state, and what native has.
+  late final DnrRuntime _dnr = DnrRuntime(
+    store: _persistenceStore,
+    invoke: _invokeChannelForResult,
+  );
+
   static const String uiPrefsStorageKey = 'extensions_ui_prefs';
   static const String runtimeGrantsStorageKey = 'extensions_runtime_grants';
   static const String dynamicScriptsStorageKey =
@@ -297,6 +304,7 @@ class ExtensionService implements ExtensionServicePort {
     });
 
     _dynamicScripts.clear();
+    await _dnr.load();
     final dynamicScripts = await _persistenceStore.readJson(
       dynamicScriptsStorageKey,
     );
@@ -585,6 +593,7 @@ class ExtensionService implements ExtensionServicePort {
 
     final removed = _installed.removeAt(idx);
     _compiledDnrByExt.remove(extensionId);
+    await _dnr.removeExtension(extensionId);
     _manifestsByExt.remove(extensionId);
     _rawManifestJsonByExt.remove(extensionId);
     _i18nByExt.remove(extensionId);
@@ -1107,6 +1116,25 @@ class ExtensionService implements ExtensionServicePort {
           method,
           _positional(args),
         );
+      case 'declarativeNetRequest':
+        final manifest = _manifestsByExt[record.id];
+        if (manifest == null) throw _notSupportedYet(namespace, method);
+        try {
+          final outcome = await _dnr.handle(
+            record: record,
+            manifest: manifest,
+            profileId: profileId,
+            method: method,
+            args: _positional(args),
+            enabledExtensions: _dnrExtensions(profileId),
+          );
+          if (outcome.changed) {
+            await _dnr.syncProfile(profileId, _dnrExtensions(profileId));
+          }
+          return outcome.result;
+        } on DnrApiException catch (e) {
+          throw ExtensionApiException(e.message);
+        }
       case 'webRequest':
         return _handleWebRequestCall(
           record,
@@ -2225,8 +2253,6 @@ class ExtensionService implements ExtensionServicePort {
             'permissions': ext.permissions,
             'host_permissions': ext.hostPermissions,
           });
-      final rules = _compiledDnrByExt[ext.id] ?? const <CompiledDnrRule>[];
-
       serializedExtensions.add(<String, dynamic>{
         'id': ext.id,
         'name': ext.name,
@@ -2242,7 +2268,6 @@ class ExtensionService implements ExtensionServicePort {
         'contentScripts': _effectiveContentScripts(ext, profileId)
             .map((cs) => cs.toJson())
             .toList(growable: false),
-        'dnrRules': DnrCompiler.toNativeRulesPayload(rules),
         if (_hostBackgrounds)
           'backgroundEvents': _backgroundEventsFor(
             ext.id,
@@ -2267,7 +2292,16 @@ class ExtensionService implements ExtensionServicePort {
       'extensions': serializedExtensions,
       'cwsInterceptorJs': ChromeApiJs.buildCwsInterceptorJs(),
     });
+    await _dnr.syncProfile(profileId, _dnrExtensions(profileId));
   }
+
+  /// [profileId]'s enabled extensions with their manifests, for DNR.
+  List<(ExtensionRecord, Mv3Manifest)> _dnrExtensions(String profileId) =>
+      <(ExtensionRecord, Mv3Manifest)>[
+        for (final ext in _installed)
+          if (ext.isEnabledFor(profileId) && _manifestsByExt[ext.id] != null)
+            (ext, _manifestsByExt[ext.id]!),
+      ];
 
   /// The lifecycle events [extensionId]'s worker in [profileId] is due:
   /// runtime.onInstalled once after an install or update, otherwise

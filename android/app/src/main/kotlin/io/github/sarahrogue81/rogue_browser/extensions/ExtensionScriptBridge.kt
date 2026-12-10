@@ -766,7 +766,8 @@ internal object ChromeShimSupport {
     declarativeNetRequest: { perm: ['declarativeNetRequest', 'declarativeNetRequestWithHostAccess'],
       methods: ['updateDynamicRules', 'getDynamicRules', 'updateSessionRules', 'getSessionRules',
         'getEnabledRulesets', 'updateEnabledRulesets', 'getMatchedRules', 'isRegexSupported',
-        'setExtensionActionOptions', 'getAvailableStaticRuleCount'], events: ['onRuleMatchedDebug'] },
+        'setExtensionActionOptions', 'getAvailableStaticRuleCount', 'updateStaticRules', 'getDisabledRuleIds',
+        'testMatchOutcome'], events: ['onRuleMatchedDebug'] },
     extension: { methods: ['isAllowedIncognitoAccess', 'isAllowedFileSchemeAccess'], events: [] },
     identity: { perm: 'identity', methods: ['getAuthToken', 'launchWebAuthFlow', 'getProfileUserInfo',
       'removeCachedAuthToken', 'clearAllCachedAuthTokens'], events: ['onSignInChanged'] },
@@ -1166,6 +1167,35 @@ internal object ChromeShimSupport {
       api.extension.getViews = function () { return []; };
     }
     if (hasAny(perms, ['webRequest'])) api.webRequest = makeWebRequestApi(callApi, generic);
+    if (api.declarativeNetRequest) {
+      var dnr = api.declarativeNetRequest;
+      var dnrEnum = function (values) {
+        var out = {};
+        values.forEach(function (v) { out[v.replace(/([a-z])([A-Z])/g, '$1_$2').toUpperCase()] = v; });
+        return out;
+      };
+      dnr.GUARANTEED_MINIMUM_STATIC_RULES = 30000;
+      dnr.MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES = 5000;
+      dnr.MAX_NUMBER_OF_DYNAMIC_RULES = 30000;
+      dnr.MAX_NUMBER_OF_UNSAFE_DYNAMIC_RULES = 5000;
+      dnr.MAX_NUMBER_OF_SESSION_RULES = 5000;
+      dnr.MAX_NUMBER_OF_UNSAFE_SESSION_RULES = 5000;
+      dnr.GETMATCHEDRULES_QUOTA_INTERVAL = 10;
+      dnr.MAX_GETMATCHEDRULES_CALLS_PER_INTERVAL = 20;
+      dnr.MAX_NUMBER_OF_REGEX_RULES = 1000;
+      dnr.MAX_NUMBER_OF_STATIC_RULESETS = 100;
+      dnr.MAX_NUMBER_OF_ENABLED_STATIC_RULESETS = 50;
+      dnr.DYNAMIC_RULESET_ID = '_dynamic';
+      dnr.SESSION_RULESET_ID = '_session';
+      dnr.ResourceType = dnrEnum(['main_frame', 'sub_frame', 'stylesheet', 'script', 'image', 'font', 'object',
+        'xmlhttprequest', 'ping', 'csp_report', 'media', 'websocket', 'webtransport', 'webbundle', 'other']);
+      dnr.RequestMethod = dnrEnum(['connect', 'delete', 'get', 'head', 'options', 'patch', 'post', 'put', 'other']);
+      dnr.DomainType = dnrEnum(['firstParty', 'thirdParty']);
+      dnr.HeaderOperation = dnrEnum(['append', 'set', 'remove']);
+      dnr.RuleActionType = dnrEnum(['block', 'redirect', 'allow', 'upgradeScheme', 'modifyHeaders',
+        'allowAllRequests']);
+      dnr.UnsupportedRegexReason = dnrEnum(['syntaxError', 'memoryLimitExceeded']);
+    }
     if (api.scripting) {
       // A function can't cross to native as JSON: Chrome sends its source
       // (and its arguments) to the page, so this does too.

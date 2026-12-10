@@ -403,12 +403,27 @@ void main() {
       final syncedDnrExt = syncedExts
           .map((e) => Map<String, dynamic>.from(e as Map))
           .firstWhere((e) => e['id'] == dnrRes.extension!.id);
-      expect(syncedDnrExt['dnrRules'], hasLength(4));
-      final firstRule = Map<String, dynamic>.from(
-        (syncedDnrExt['dnrRules'] as List).first as Map,
-      );
-      expect(firstRule['compiledUrlRegex'], isNotNull);
+      // Its rules reach native as a ruleset, once, that the profile names.
+      expect(syncedDnrExt.containsKey('dnrRules'), isFalse);
+      final put = recordedCalls
+          .where((c) => c.method == 'putDnrRulesets')
+          .expand((c) => (c.arguments as Map)['rulesets'] as List)
+          .map((r) => Map<String, dynamic>.from(r as Map))
+          .where((r) => r['extensionId'] == dnrRes.extension!.id)
+          .toList();
+      expect(put, hasLength(1));
+      final rules =
+          jsonDecode(utf8.decode(put.single['rulesJson'] as List<int>))
+              as List;
+      expect(rules, hasLength(4));
+      final firstRule = Map<String, dynamic>.from(rules.first as Map);
       expect(firstRule['actionType'], 'block');
+      expect(firstRule.containsKey('extensionId'), isFalse);
+      final named = recordedCalls.lastWhere(
+        (c) => c.method == 'setProfileDnrRulesets',
+      );
+      expect((named.arguments as Map)['profileId'], 'p1');
+      expect((named.arguments as Map)['keys'], contains(put.single['key']));
 
       // Verify disk extraction and asset URL resolution
       final assetUrl = service.resolveExtensionAssetUrl(
@@ -2048,6 +2063,272 @@ void main() {
           isEmpty,
         );
         await service2.dispose();
+      });
+    });
+  });
+
+  group('chrome.declarativeNetRequest', () {
+    Map<String, Object?> block(int id, String filter) => <String, Object?>{
+      'id': id,
+      'action': <String, Object?>{'type': 'block'},
+      'condition': <String, Object?>{'urlFilter': filter},
+    };
+
+    Uint8List crx() => fixtures.buildCrx3FromEntries(<String, List<int>>{
+      'manifest.json': utf8.encode(
+        jsonEncode(<String, Object?>{
+          'manifest_version': 3,
+          'name': 'Blocker',
+          'version': '1.0.0',
+          'background': <String, Object?>{'service_worker': 'bg.js'},
+          'permissions': <String>['declarativeNetRequest'],
+          'declarative_net_request': <String, Object?>{
+            'rule_resources': <Object?>[
+              <String, Object?>{'id': 'on', 'enabled': true, 'path': 'on.json'},
+              <String, Object?>{
+                'id': 'ads',
+                'enabled': false,
+                'path': 'ads.json',
+              },
+            ],
+          },
+        }),
+      ),
+      'bg.js': utf8.encode('// worker'),
+      'on.json': utf8.encode(jsonEncode(<Object?>[block(1, '||on.test^')])),
+      'ads.json': utf8.encode(
+        jsonEncode(<Object?>[
+          block(1, '||ads.sarah-rogue.me^'),
+          block(2, '/banner-ad.'),
+          block(3, '||tracker.test^'),
+        ]),
+      ),
+    }, keySeed: 'dnr_runtime');
+
+    late ExtensionService service;
+    late String id;
+
+    Future<void> start() async {
+      service = ExtensionService(
+        persistenceStore: store,
+        platformPort: platformPort,
+        tabDelegate: _FakeTabDelegate(),
+      );
+      await service.initialize();
+    }
+
+    setUp(() async {
+      await start();
+      id = (await service.installFromCrxBytes(
+        crx(),
+        profileId: 'p1',
+      )).extension!.id;
+    });
+
+    tearDown(() => service.dispose());
+
+    Future<Object?> dnr(String method, [Object? options]) =>
+        service.handleBackgroundApiCall(
+          extensionId: id,
+          profileId: 'p1',
+          namespace: 'declarativeNetRequest',
+          method: method,
+          args: <String, dynamic>{
+            'args': <Object?>[?options],
+          },
+        );
+
+    Matcher chromeError(String message) => throwsA(
+      isA<ExtensionApiException>().having((e) => e.message, 'message', message),
+    );
+
+    /// The rules native has for p1, by ruleset kind, as their ids.
+    Map<String, List<int>> nativeRules() {
+      final sets = <String, String>{};
+      for (final c in recordedCalls.where(
+        (c) => c.method == 'putDnrRulesets',
+      )) {
+        for (final r in (c.arguments as Map)['rulesets'] as List) {
+          sets[(r as Map)['key'] as String] = utf8.decode(
+            r['rulesJson'] as List<int>,
+          );
+        }
+      }
+      final keys =
+          (recordedCalls
+                      .lastWhere((c) => c.method == 'setProfileDnrRulesets')
+                      .arguments
+                  as Map)['keys']
+              as List;
+      return <String, List<int>>{
+        for (final k in keys.cast<String>())
+          k.split('|').sublist(1, 3).join(':'): <int>[
+            for (final r in jsonDecode(sets[k]!) as List)
+              (r as Map)['id'] as int,
+          ],
+      };
+    }
+
+    test('static rulesets: enabled, disabled, counted and kept', () async {
+      expect(await dnr('getEnabledRulesets'), <String>['on']);
+      expect(await dnr('getAvailableStaticRuleCount'), 330000 - 1);
+      expect(nativeRules(), <String, List<int>>{
+        's:on': <int>[1],
+      });
+
+      await expectLater(
+        dnr('updateEnabledRulesets', <String, Object?>{
+          'enableRulesetIds': <String>['nope'],
+        }),
+        chromeError('Invalid ruleset id: nope.'),
+      );
+      // Enabling wins over disabling the same ruleset.
+      await dnr('updateEnabledRulesets', <String, Object?>{
+        'enableRulesetIds': <String>['ads'],
+        'disableRulesetIds': <String>['on', 'ads'],
+      });
+      expect(await dnr('getEnabledRulesets'), <String>['ads']);
+      expect(await dnr('getAvailableStaticRuleCount'), 330000 - 3);
+      expect(nativeRules(), <String, List<int>>{
+        's:ads': <int>[1, 2, 3],
+      });
+
+      // Disabling wins over enabling the same rule.
+      await dnr('updateStaticRules', <String, Object?>{
+        'rulesetId': 'ads',
+        'disableRuleIds': <int>[2, 3],
+        'enableRuleIds': <int>[3],
+      });
+      expect(
+        await dnr('getDisabledRuleIds', <String, Object?>{'rulesetId': 'ads'}),
+        <int>[2, 3],
+      );
+      expect(nativeRules(), <String, List<int>>{
+        's:ads': <int>[1],
+      });
+      await dnr('updateStaticRules', <String, Object?>{
+        'rulesetId': 'ads',
+        'enableRuleIds': <int>[2],
+      });
+      expect(nativeRules(), <String, List<int>>{
+        's:ads': <int>[1, 2],
+      });
+      await expectLater(
+        dnr('updateStaticRules', <String, Object?>{'rulesetId': 'x'}),
+        chromeError('Invalid ruleset id: x.'),
+      );
+
+      // All of it survives a restart.
+      await service.dispose();
+      await start();
+      await service.syncNative('p1');
+      expect(await dnr('getEnabledRulesets'), <String>['ads']);
+      expect(
+        await dnr('getDisabledRuleIds', <String, Object?>{'rulesetId': 'ads'}),
+        <int>[3],
+      );
+      expect(nativeRules(), <String, List<int>>{
+        's:ads': <int>[1, 2],
+      });
+    });
+
+    test('dynamic rules are kept; session rules are not', () async {
+      await dnr('updateDynamicRules', <String, Object?>{
+        'addRules': <Object?>[block(10, '||a.test^'), block(11, '||b.test^')],
+      });
+      await dnr('updateSessionRules', <String, Object?>{
+        'addRules': <Object?>[block(10, '||c.test^')],
+      });
+      expect(nativeRules(), <String, List<int>>{
+        's:on': <int>[1],
+        'd:p1': <int>[10, 11],
+        'x:p1': <int>[10],
+      });
+      expect(
+        await dnr('getDynamicRules', <String, Object?>{
+          'ruleIds': <int>[11],
+        }),
+        <Object?>[block(11, '||b.test^')],
+      );
+
+      await expectLater(
+        dnr('updateDynamicRules', <String, Object?>{
+          'addRules': <Object?>[block(11, '||d.test^')],
+        }),
+        chromeError('Rule with id 11 does not have a unique ID.'),
+      );
+      await expectLater(
+        dnr('updateDynamicRules', <String, Object?>{
+          'addRules': <Object?>[block(0, '||d.test^')],
+        }),
+        chromeError(
+          'Rule with id 0 has an invalid value for id key. This should be '
+          'greater than or equal to 1.',
+        ),
+      );
+      await expectLater(
+        dnr('updateDynamicRules', <String, Object?>{
+          'addRules': <Object?>[
+            <String, Object?>{
+              ...block(12, '||d.test^'),
+              'condition': <String, Object?>{
+                'urlFilter': '||d.test^',
+                'tabIds': <int>[1],
+              },
+            },
+          ],
+        }),
+        chromeError(
+          'Rule with id 12 specifies a value for "tabIds" or "excludedTabIds" '
+          'key. These are only supported for session-scoped rules.',
+        ),
+      );
+      // A failed call changes nothing; removing and adding happen together.
+      await dnr('updateDynamicRules', <String, Object?>{
+        'removeRuleIds': <int>[10, 99],
+        'addRules': <Object?>[block(10, '||e.test^')],
+      });
+      expect(await dnr('getDynamicRules'), <Object?>[
+        block(11, '||b.test^'),
+        block(10, '||e.test^'),
+      ]);
+
+      await service.dispose();
+      await start();
+      expect(await dnr('getDynamicRules'), hasLength(2));
+      expect(await dnr('getSessionRules'), isEmpty);
+
+      await service.uninstall(id);
+      await start();
+      id = (await service.installFromCrxBytes(
+        crx(),
+        profileId: 'p1',
+      )).extension!.id;
+      expect(await dnr('getDynamicRules'), isEmpty);
+    });
+
+    test('isRegexSupported and setExtensionActionOptions', () async {
+      expect(
+        await dnr('isRegexSupported', <String, Object?>{
+          'regex': r'^https?://a\.test/',
+        }),
+        <String, Object?>{'isSupported': true},
+      );
+      expect(
+        await dnr('isRegexSupported', <String, Object?>{'regex': '(unclosed'}),
+        <String, Object?>{'isSupported': false, 'reason': 'syntaxError'},
+      );
+      await expectLater(
+        dnr('setExtensionActionOptions', <String, Object?>{
+          'tabUpdate': <String, Object?>{'tabId': 1, 'increment': 1},
+        }),
+        chromeError(
+          'Cannot increment action count unless displaying action count as '
+          'badge text.',
+        ),
+      );
+      await dnr('setExtensionActionOptions', <String, Object?>{
+        'displayActionCountAsBadgeText': true,
       });
     });
   });
