@@ -163,6 +163,7 @@ void main() {
       expect(find.byKey(AppKeys.settingsNavDownloads), findsOneWidget);
       expect(find.byKey(AppKeys.settingsNavAppearance), findsOneWidget);
       expect(find.byKey(AppKeys.settingsNavSearch), findsOneWidget);
+      expect(find.byKey(AppKeys.settingsNavStartup), findsOneWidget);
       expect(find.byKey(AppKeys.settingsNavPrivacy), findsOneWidget);
       expect(find.byKey(AppKeys.settingsNavAbout), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -751,6 +752,79 @@ void main() {
     expect(downloadPort.pickCalls, 3);
     expect(currentSettings.downloadDisplayPath, 'Recovered');
   });
+
+  testWidgets('On startup chooses as Chrome does and keeps a list of pages', (
+    tester,
+  ) async {
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(1024, 768);
+    var currentSettings = const AppSettings();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StatefulBuilder(
+          builder: (context, setState) {
+            return SettingsPage(
+              settings: currentSettings,
+              initialSection: SettingsSection.startup,
+              currentPages: () => <String>[
+                'https://sarah-rogue.me/',
+                'https://sarah-rogue.me/about/',
+              ],
+              onUpdateSettings: (updated) {
+                setState(() => currentSettings = updated);
+              },
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Settings carries Rogue Browser's icon, as Chrome's carries its own.
+    expect(find.byIcon(Icons.public), findsOneWidget);
+    expect(find.text('Open the new tab page'), findsOneWidget);
+    expect(find.byKey(AppKeys.settingsStartupAddPage), findsNothing);
+
+    await tester.tap(find.text('Continue where you left off'));
+    await tester.pump();
+    expect(currentSettings.startupMode, StartupMode.continueWhereLeftOff);
+
+    await tester.tap(find.text('Open a specific page or set of pages'));
+    await tester.pumpAndSettle();
+    expect(currentSettings.startupMode, StartupMode.specificPages);
+
+    // A bare host is fixed up; something that isn't a page can't be added.
+    await tester.tap(find.byKey(AppKeys.settingsStartupAddPage));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'not a page');
+    await tester.pump();
+    expect(find.text('Enter a valid URL'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'sarah-rogue.me');
+    await tester.pump();
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
+    expect(currentSettings.startupPages, <String>['https://sarah-rogue.me/']);
+
+    await tester.tap(find.byKey(AppKeys.settingsStartupUseCurrent));
+    await tester.pumpAndSettle();
+    expect(currentSettings.startupPages, <String>[
+      'https://sarah-rogue.me/',
+      'https://sarah-rogue.me/about/',
+    ]);
+
+    await tester.tap(find.byTooltip('More actions').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Remove'));
+    await tester.pumpAndSettle();
+    expect(currentSettings.startupPages, <String>[
+      'https://sarah-rogue.me/about/',
+    ]);
+    expect(tester.takeException(), isNull);
+  });
+
 
   testWidgets('Privacy and About sections render details and invoke onClearHistory', (
     tester,

@@ -20,6 +20,7 @@ import '../../pages/internal_page_host.dart';
 import '../../routing/internal_url_router.dart';
 import '../../state/persistence_store.dart';
 import '../../state/profile_repository.dart';
+import '../../state/startup_session.dart';
 import '../../state/tab_manager.dart';
 import '../cws_dialogs.dart';
 import 'bookmarks_bar.dart';
@@ -77,6 +78,16 @@ class _BrowserShellState extends State<BrowserShell> {
 
   bool _initialized = false;
   bool _disposed = false;
+
+  StartupSessionStore? _sessionStore;
+
+  /// Each profile's tabs from last time, until the profile first opens.
+  final Map<String, SavedSession?> _savedSessions = <String, SavedSession?>{};
+
+  /// Profiles opened in this run; only their tabs are saved, so a profile not
+  /// opened yet keeps what it had.
+  final Set<String> _startedProfiles = <String>{};
+  Timer? _sessionSaveTimer;
 
   String? _lastProfileId;
   bool? _lastDesktopUa;
@@ -183,10 +194,24 @@ class _BrowserShellState extends State<BrowserShell> {
     _ownsTabManager = widget.tabManager == null;
     _tabManager = tabManager;
 
+    final sessionStore = StartupSessionStore(store);
+    _sessionStore = sessionStore;
+    for (final profile in repo.profiles) {
+      if (profile.settings.startupMode == StartupMode.continueWhereLeftOff) {
+        _savedSessions[profile.id] = await sessionStore.load(profile.id);
+      }
+    }
+    if (!mounted || _disposed) {
+      _cleanupOwnedResources();
+      return;
+    }
+
     final initialUrl = widget.initialUrl?.trim();
-    if (initialUrl != null && initialUrl.isNotEmpty) {
-      final existingTabs = tabManager.tabsFor(repo.activeProfileId);
-      if (existingTabs.isEmpty) {
+    final hasLaunchUrl = initialUrl != null && initialUrl.isNotEmpty;
+    final hadTabs = tabManager.tabsFor(repo.activeProfileId).isNotEmpty;
+    _openStartupTabs(repo.activeProfileId, hasLaunchUrl: hasLaunchUrl);
+    if (hasLaunchUrl) {
+      if (!hadTabs) {
         tabManager.switchProfile(repo.activeProfileId, ensureTab: false);
         tabManager.createTab(url: initialUrl, profileId: repo.activeProfileId);
       } else {
@@ -304,6 +329,8 @@ class _BrowserShellState extends State<BrowserShell> {
 
   @override
   void dispose() {
+    _sessionSaveTimer?.cancel();
+    _saveSessions();
     _disposed = true;
     _profileRepo?.removeListener(_onProfileRepoChanged);
     _tabManager?.removeListener(_onTabManagerChanged);
@@ -333,6 +360,55 @@ class _BrowserShellState extends State<BrowserShell> {
     super.dispose();
   }
 
+  /// The first time a profile opens in a run, opens what its "On startup"
+  /// setting asks for.
+  void _openStartupTabs(String profileId, {bool hasLaunchUrl = false}) {
+    final repo = _profileRepo;
+    final tabManager = _tabManager;
+    if (repo == null || tabManager == null) return;
+    if (!_startedProfiles.add(profileId)) return;
+    final session = _savedSessions.remove(profileId);
+    final profile = repo.profileById(profileId);
+    if (profile == null || tabManager.tabsFor(profileId).isNotEmpty) return;
+    openStartupTabs(
+      tabManager: tabManager,
+      profileId: profileId,
+      settings: profile.settings,
+      session: session,
+      hasLaunchUrl: hasLaunchUrl,
+    );
+  }
+
+  void _scheduleSessionSave() {
+    _sessionSaveTimer?.cancel();
+    _sessionSaveTimer = Timer(const Duration(milliseconds: 300), _saveSessions);
+  }
+
+  void _saveSessions() {
+    final repo = _profileRepo;
+    final tabManager = _tabManager;
+    final store = _sessionStore;
+    if (_disposed || repo == null || tabManager == null || store == null) {
+      return;
+    }
+    for (final profileId in _startedProfiles) {
+      final profile = repo.profileById(profileId);
+      if (profile == null) continue;
+      unawaited(
+        store
+            .save(
+              profileId,
+              profile.settings,
+              SavedSession.of(
+                tabManager.tabsFor(profileId),
+                tabManager.activeTabIdFor(profileId),
+              ),
+            )
+            .catchError((Object _) {}),
+      );
+    }
+  }
+
   void _onProfileRepoChanged() {
     final repo = _profileRepo;
     final tabManager = _tabManager;
@@ -343,9 +419,11 @@ class _BrowserShellState extends State<BrowserShell> {
         tabManager == null) {
       return;
     }
+    _scheduleSessionSave();
 
     if (_lastProfileId != repo.activeProfileId) {
       _lastProfileId = repo.activeProfileId;
+      _openStartupTabs(_lastProfileId!);
       tabManager.switchProfile(_lastProfileId!, ensureTab: true);
       if (_isFindBarVisible) {
         _closeFindBar();
@@ -382,6 +460,7 @@ class _BrowserShellState extends State<BrowserShell> {
   void _onTabManagerChanged() {
     final tabManager = _tabManager;
     if (!mounted || _disposed || !_initialized || tabManager == null) return;
+    _scheduleSessionSave();
 
     // Reconcile controllers and per-tab state when tabs are removed directly
     // via TabManager (e.g. profile deletion in ProfilePopover).
@@ -1465,6 +1544,11 @@ class _BrowserShellState extends State<BrowserShell> {
         onNavigate: (url) => _navigateTab(tab.id, url),
         onOpenNewTab: (url) =>
             _tabManager!.createTab(url: url, profileId: tab.profileId),
+        currentPages: () => <String>[
+          for (final open in _tabManager!.tabsFor(tab.profileId))
+            if (!open.isIncognito && !InternalUrlRouter.isInternalUrl(open.url))
+              open.url,
+        ],
       );
     }
 

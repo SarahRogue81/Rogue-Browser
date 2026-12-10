@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../contracts/app_keys.dart';
 import '../contracts/models.dart';
 import '../state/tab_manager.dart';
+import '../ui/rogue_logo.dart';
 
 class NewTabPage extends StatefulWidget {
   const NewTabPage({
@@ -63,18 +64,7 @@ class _NewTabPageState extends State<NewTabPage> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: <Widget>[
-                      CircleAvatar(
-                        radius: 24,
-                        backgroundColor: widget.isIncognito
-                            ? theme.colorScheme.surfaceContainerHighest
-                            : theme.colorScheme.primaryContainer,
-                        child: Icon(
-                          widget.isIncognito ? Icons.shield : Icons.public,
-                          color: widget.isIncognito
-                              ? theme.colorScheme.onSurface
-                              : theme.colorScheme.onPrimaryContainer,
-                        ),
-                      ),
+                      RogueLogo(isIncognito: widget.isIncognito),
                       const SizedBox(width: 12),
                       Flexible(
                         child: Column(

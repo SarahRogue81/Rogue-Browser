@@ -385,6 +385,24 @@ void main() {
     expect(restartedRepo.activeBookmarks.first.title, 'Saved');
   });
 
+  test('On startup settings survive a restart', () async {
+    await repo.updateSettings(
+      repo.activeSettings.copyWith(
+        startupMode: StartupMode.specificPages,
+        startupPages: <String>['https://sarah-rogue.me/'],
+      ),
+    );
+
+    final restartedRepo = ProfileRepository(persistenceStore: store);
+    addTearDown(restartedRepo.dispose);
+    await restartedRepo.initialize();
+
+    expect(restartedRepo.activeSettings.startupMode, StartupMode.specificPages);
+    expect(restartedRepo.activeSettings.startupPages, <String>[
+      'https://sarah-rogue.me/',
+    ]);
+  });
+
   test('initialize recovers from type-corrupted activeProfileId and non-string profileIds', () async {
     final corruptValues = <Object?>[123, true, <dynamic>[], <String, dynamic>{}];
     for (final badActive in corruptValues) {

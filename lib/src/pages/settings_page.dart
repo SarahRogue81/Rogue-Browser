@@ -5,6 +5,7 @@ import '../contracts/download_port.dart';
 import '../contracts/models.dart';
 import '../routing/internal_url_router.dart';
 import '../state/profile_repository.dart';
+import '../ui/rogue_logo.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({
@@ -15,6 +16,7 @@ class SettingsPage extends StatefulWidget {
     this.onSectionChanged,
     this.downloadPort,
     this.onClearHistory,
+    this.currentPages,
     this.appVersion = '1.0.0',
   });
 
@@ -24,6 +26,9 @@ class SettingsPage extends StatefulWidget {
   final ValueChanged<SettingsSection>? onSectionChanged;
   final DownloadPlatformPort? downloadPort;
   final VoidCallback? onClearHistory;
+
+  /// The pages open in the profile's tabs, for "Use current pages".
+  final List<String> Function()? currentPages;
   final String appVersion;
 
   @override
@@ -265,6 +270,8 @@ class _SettingsPageState extends State<SettingsPage> {
         return AppKeys.settingsNavAppearance;
       case SettingsSection.search:
         return AppKeys.settingsNavSearch;
+      case SettingsSection.startup:
+        return AppKeys.settingsNavStartup;
       case SettingsSection.privacy:
         return AppKeys.settingsNavPrivacy;
       case SettingsSection.about:
@@ -280,6 +287,8 @@ class _SettingsPageState extends State<SettingsPage> {
         return Icons.palette;
       case SettingsSection.search:
         return Icons.search;
+      case SettingsSection.startup:
+        return Icons.power_settings_new;
       case SettingsSection.privacy:
         return Icons.privacy_tip;
       case SettingsSection.about:
@@ -312,10 +321,7 @@ class _SettingsPageState extends State<SettingsPage> {
                             horizontal: 12,
                             vertical: 8,
                           ),
-                          child: Text(
-                            'Settings',
-                            style: Theme.of(context).textTheme.titleLarge,
-                          ),
+                          child: _buildHeader(context),
                         ),
                         const SizedBox(height: 8),
                         for (final section in SettingsSection.values)
@@ -359,10 +365,7 @@ class _SettingsPageState extends State<SettingsPage> {
               children: <Widget>[
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                  child: Text(
-                    'Settings',
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
+                  child: _buildHeader(context),
                 ),
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
@@ -408,6 +411,8 @@ class _SettingsPageState extends State<SettingsPage> {
         return _buildAppearanceSection(context);
       case SettingsSection.search:
         return _buildSearchSection(context);
+      case SettingsSection.startup:
+        return _buildStartupSection(context);
       case SettingsSection.privacy:
         return _buildPrivacySection(context);
       case SettingsSection.about:
@@ -719,6 +724,182 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  /// "Settings" with Rogue Browser's icon beside it, as Chrome's has its own.
+  Widget _buildHeader(BuildContext context) {
+    return Row(
+      children: <Widget>[
+        const RogueLogo(radius: 16),
+        const SizedBox(width: 12),
+        Flexible(
+          child: Text(
+            'Settings',
+            style: Theme.of(context).textTheme.titleLarge,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ],
+    );
+  }
+
+  void _setStartupPages(List<String> pages) {
+    _updateSettings(
+      (current) =>
+          current.copyWith(startupPages: List<String>.unmodifiable(pages)),
+    );
+  }
+
+  /// A typed page as Rogue opens it: a bare host gets https://, as Chrome
+  /// fixes up what is typed. Null when it isn't a page.
+  static String? _startupPageUrl(String input) {
+    final trimmed = input.trim();
+    if (trimmed.isEmpty || trimmed.contains(_unicodeWhitespaceRegex)) {
+      return null;
+    }
+    if (InternalUrlRouter.isInternalUrl(trimmed) ||
+        InternalUrlRouter.isChromeUrl(trimmed)) {
+      return trimmed;
+    }
+    final withScheme = trimmed.contains('://') ? trimmed : 'https://$trimmed';
+    final uri = Uri.tryParse(withScheme);
+    if (uri == null ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        uri.host.isEmpty) {
+      return null;
+    }
+    return uri.path.isEmpty ? uri.replace(path: '/').toString() : '$uri';
+  }
+
+  /// Chrome's "Add a new page" and "Edit page" dialog. Returns the page, or
+  /// null when cancelled.
+  Future<String?> _askStartupPage({String? initial}) {
+    return showDialog<String>(
+      context: context,
+      builder: (context) => _StartupPageDialog(
+        title: initial == null ? 'Add a new page' : 'Edit page',
+        action: initial == null ? 'Add' : 'Save',
+        initial: initial ?? '',
+        parse: _startupPageUrl,
+      ),
+    );
+  }
+
+  Future<void> _addStartupPage() async {
+    final url = await _askStartupPage();
+    if (url == null || !mounted) return;
+    _setStartupPages(<String>[..._draftSettings.startupPages, url]);
+  }
+
+  Future<void> _editStartupPage(int index) async {
+    final pages = _draftSettings.startupPages;
+    if (index >= pages.length) return;
+    final url = await _askStartupPage(initial: pages[index]);
+    if (url == null || !mounted) return;
+    final now = _draftSettings.startupPages;
+    if (index >= now.length) return;
+    _setStartupPages(<String>[...now]..[index] = url);
+  }
+
+  Widget _buildStartupSection(BuildContext context) {
+    final theme = Theme.of(context);
+    final mode = _draftSettings.startupMode;
+    final pages = _draftSettings.startupPages;
+    final currentPages = widget.currentPages;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Text('On startup', style: theme.textTheme.headlineSmall),
+        const SizedBox(height: 16),
+        Card.outlined(
+          key: AppKeys.settingsStartupMode,
+          child: RadioGroup<StartupMode>(
+            groupValue: mode,
+            onChanged: (value) {
+              if (value != null) {
+                _updateSettings(
+                  (current) => current.copyWith(startupMode: value),
+                );
+              }
+            },
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                const RadioListTile<StartupMode>(
+                  value: StartupMode.newTabPage,
+                  title: Text('Open the new tab page'),
+                ),
+                const RadioListTile<StartupMode>(
+                  value: StartupMode.continueWhereLeftOff,
+                  title: Text('Continue where you left off'),
+                ),
+                const RadioListTile<StartupMode>(
+                  value: StartupMode.specificPages,
+                  title: Text('Open a specific page or set of pages'),
+                ),
+                if (mode == StartupMode.specificPages) ...<Widget>[
+                  for (var i = 0; i < pages.length; i++)
+                    ListTile(
+                      contentPadding: const EdgeInsets.only(left: 56, right: 8),
+                      leading: const Icon(Icons.public),
+                      title: Text(
+                        pages[i],
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: PopupMenuButton<String>(
+                        tooltip: 'More actions',
+                        onSelected: (action) {
+                          if (action == 'edit') {
+                            _editStartupPage(i);
+                          } else {
+                            _setStartupPages(
+                              <String>[..._draftSettings.startupPages]
+                                ..removeAt(i),
+                            );
+                          }
+                        },
+                        itemBuilder: (context) =>
+                            const <PopupMenuEntry<String>>[
+                              PopupMenuItem<String>(
+                                value: 'edit',
+                                child: Text('Edit'),
+                              ),
+                              PopupMenuItem<String>(
+                                value: 'remove',
+                                child: Text('Remove'),
+                              ),
+                            ],
+                      ),
+                    ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(48, 0, 16, 12),
+                    child: Wrap(
+                      spacing: 8,
+                      children: <Widget>[
+                        TextButton(
+                          key: AppKeys.settingsStartupAddPage,
+                          onPressed: _addStartupPage,
+                          child: const Text('Add a new page'),
+                        ),
+                        TextButton(
+                          key: AppKeys.settingsStartupUseCurrent,
+                          onPressed: currentPages == null
+                              ? null
+                              : () => _setStartupPages(currentPages()),
+                          child: const Text('Use current pages'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildPrivacySection(BuildContext context) {
     final theme = Theme.of(context);
     return Column(
@@ -811,6 +992,79 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ],
           ),
+        ),
+      ],
+    );
+  }
+}
+
+class _StartupPageDialog extends StatefulWidget {
+  const _StartupPageDialog({
+    required this.title,
+    required this.action,
+    required this.initial,
+    required this.parse,
+  });
+
+  final String title;
+  final String action;
+  final String initial;
+  final String? Function(String input) parse;
+
+  @override
+  State<_StartupPageDialog> createState() => _StartupPageDialogState();
+}
+
+class _StartupPageDialogState extends State<_StartupPageDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initial,
+  );
+  String? _url;
+
+  @override
+  void initState() {
+    super.initState();
+    _url = widget.parse(widget.initial);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final url = _url;
+    if (url != null) Navigator.of(context).pop(url);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final showError = _controller.text.trim().isNotEmpty && _url == null;
+    return AlertDialog(
+      title: Text(widget.title),
+      content: SizedBox(
+        width: 400,
+        child: TextField(
+          controller: _controller,
+          autofocus: true,
+          keyboardType: TextInputType.url,
+          decoration: InputDecoration(
+            labelText: 'Site URL',
+            errorText: showError ? 'Enter a valid URL' : null,
+          ),
+          onChanged: (value) => setState(() => _url = widget.parse(value)),
+          onSubmitted: (_) => _submit(),
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _url == null ? null : _submit,
+          child: Text(widget.action),
         ),
       ],
     );
