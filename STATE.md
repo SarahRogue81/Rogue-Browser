@@ -97,9 +97,9 @@ Worked through one at a time, in the order the user picks.
 2. **`chrome.action` badges** (`setBadgeText`, `setBadgeBackgroundColor`) aren't supported.
 3. **`world: "MAIN"` content scripts** haven't been checked.
 4. **`chrome.alarms`** isn't confirmed to fire. LanguageTool's hourly `CHECK_FOR_PAID_SUBSCRIPTION` alarm is an easy test.
-5. ~~PR for `content-script-globals`~~: PR #8 merged (`e2bdc3d`); later work goes in new PRs.
-6. **Cleanup:** `browser_shell.dart`'s `_adoptWindowIdByTabId` isn't cleared on the `_controllerInitialUrlByTabId.clear()` / `removeWhere` paths.
-7. **`X-Requested-With`:** every request WebView sends itself (iframes, `fetch`, images...) carries `X-Requested-With: <package>`, which Chrome never sends. `BrowserIdentity` turns it off through `REQUESTED_WITH_HEADER_ALLOW_LIST`, which WebView 158 reports as unsupported, so that does nothing; androidx.webkit 1.18 offers nothing else.
+5. ~~PRs~~: #8 and #9 merged; later work goes in new PRs.
+6. ~~Cleanup~~: done (`4d3ebfb`): `_adoptWindowIdByTabId` is cleared on every tab-removal path.
+7. **`X-Requested-With`** (known WebView limitation, not fixed on purpose): every request WebView sends itself carries `X-Requested-With: <package>`, which Chrome never sends. Measured on the device: stylesheets, scripts, images, iframes, `fetch` GET and POST, XHR, the service worker script and its requests all carry it; page loads Rogue makes itself don't. `BrowserIdentity` turns it off through `REQUESTED_WITH_HEADER_ALLOW_LIST`, which WebView 158 reports as unsupported; androidx.webkit 1.18 offers nothing else. The only workaround, sending every subresource through Rogue, was decided against: POST bodies aren't visible (they'd still leak), Rogue would have to enforce cookie rules (SameSite, third-party) itself, service workers need separate handling, and WebView's cache would be bypassed. Recheck when a newer WebView arrives: Chromium is removing the header from WebView.
 
 Then: **Malwarebytes** (the second extension tested, after LanguageTool; see CONVO.md).
 
