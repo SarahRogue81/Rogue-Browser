@@ -564,6 +564,8 @@ class _BrowserShellState extends State<BrowserShell> {
         _adoptWindowIdByTabId[opened.id] = event.windowId;
       case CloseWindowEvent():
         _closeTab(tabId);
+      case ExtensionPageSizeEvent():
+        break;
       case HttpAuthRequestEvent():
         unawaited(answerHttpAuth(context, controller, event));
     }

@@ -26,6 +26,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import io.github.sarahrogue81.rogue_browser.contracts.PageLifecycleHook
 import io.github.sarahrogue81.rogue_browser.extensions.ContentScriptBootstrap
+import io.github.sarahrogue81.rogue_browser.extensions.ChromeShimSupport
 import io.github.sarahrogue81.rogue_browser.extensions.ContentScriptModuleLoader
 import io.github.sarahrogue81.rogue_browser.extensions.FormPostBodies
 import io.github.sarahrogue81.rogue_browser.extensions.HttpAuthCache
@@ -64,6 +65,12 @@ class RogueWebViewController(
      * false, the opened page loads in this WebView instead.
      */
     private val supportsNewWindows: Boolean = false,
+    /**
+     * An extension's toolbar popup: laid out as wide as the view at 100%,
+     * never zoomed. With the tab settings, WebView zooms in when the view
+     * grows to the size the popup's page asked for.
+     */
+    private val isExtensionPopup: Boolean = false,
 ) : PlatformView, MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -205,6 +212,12 @@ class RogueWebViewController(
             setSupportMultipleWindows(true)
             allowContentAccess = true
             allowFileAccess = false
+            if (isExtensionPopup) {
+                useWideViewPort = false
+                loadWithOverviewMode = false
+                setSupportZoom(false)
+                builtInZoomControls = false
+            }
         }
         ExtensionPageLoader.rememberUserAgent(
             webView,
@@ -898,6 +911,27 @@ class RogueWebViewController(
         }
     }
 
+    /** A file the extension's own page fetches, read off the main thread. */
+    private fun fetchExtensionPageResource(caller: ExtensionCallerRegistry.Caller, jsRequestId: String, argsJson: String) {
+        val url = try {
+            JSONObject(argsJson).optString("url")
+        } catch (_: Exception) {
+            ""
+        }
+        ContentScriptModuleLoader.resourceAsync(caller.pageUrl, url) { resource ->
+            mainHandler.post {
+                if (disposed) return@post
+                val result = resource?.let { serializeForJs(it.toAnswer()) } ?: "null"
+                val error = if (resource == null) JSONObject.quote("Failed to fetch") else "null"
+                webView.evaluateJavascript(
+                    "window.__rogueResolveExtensionCall && window.__rogueResolveExtensionCall(" +
+                        "${JSONObject.quote(jsRequestId)}, $result, $error);",
+                    null,
+                )
+            }
+        }
+    }
+
     private fun emitExtensionApiCall(
         caller: ExtensionCallerRegistry.Caller,
         jsRequestId: String,
@@ -1025,6 +1059,22 @@ class RogueWebViewController(
                     token,
                     ExtensionCallerRegistry.Kind.EXTENSION_PAGE,
                 ) ?: return@post
+                if (namespace == ContentScriptModuleLoader.RESOURCE_NAMESPACE) {
+                    fetchExtensionPageResource(caller, requestId ?: "", argsJson ?: "{}")
+                    return@post
+                }
+                if (namespace == ChromeShimSupport.SIZE_NAMESPACE) {
+                    // The size the extension page's content wants (a popup's host sizes to it).
+                    val size = try { JSONObject(argsJson ?: "{}") } catch (_: Exception) { return@post }
+                    emitEvent(
+                        mapOf(
+                            "type" to "onExtensionPageSize",
+                            "width" to size.optDouble("width", 0.0),
+                            "height" to size.optDouble("height", 0.0),
+                        ),
+                    )
+                    return@post
+                }
                 emitExtensionApiCall(
                     caller = caller,
                     jsRequestId = requestId ?: "",

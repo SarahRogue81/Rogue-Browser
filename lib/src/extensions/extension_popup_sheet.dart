@@ -22,6 +22,9 @@ Future<void> showExtensionPopup({
     builder: (dialogContext) {
       return Dialog(
         insetPadding: const EdgeInsets.all(12),
+        // The popup sizes to its page, which may be narrower than a dialog's
+        // usual minimum.
+        constraints: const BoxConstraints(),
         clipBehavior: Clip.antiAlias,
         child: ExtensionPopupSheet(
           extensionRecord: extensionRecord,
@@ -69,10 +72,49 @@ class _ExtensionPopupSheetState extends State<ExtensionPopupSheet> {
   bool _isLoading = true;
   String? _popupUrl;
 
+  /// The size the popup page's content wants (CSS px = logical px), once it
+  /// has said; Chrome sizes a popup to it, within these bounds.
+  Size? _contentSize;
+
+  /// Which load of the popup this is. Android WebView treats a resize of a
+  /// loaded page like a rotation and zooms to keep the same content in view,
+  /// so the first load (out of sight) only measures the page; the second, in
+  /// a new WebView, is laid out at that size from the start. After that only
+  /// the height follows the page: a height change doesn't zoom.
+  int _generation = 0;
+
+  /// Whether the popup is shown: after it is sized, or if its page doesn't
+  /// say a size in time.
+  bool _revealed = false;
+  Timer? _revealTimer;
+  static const Duration revealWithoutSize = Duration(seconds: 2);
+
+  /// The last size the page reported while being measured, and how long it
+  /// must stay that size before the popup is loaded at it.
+  Size? _measured;
+  Timer? _settleTimer;
+  static const Duration settleTime = Duration(milliseconds: 300);
+
+  /// Loads at most this many times (a page whose width keeps changing).
+  static const int maxGenerations = 3;
+
+  static const double minPopupSize = 25;
+  static const double maxPopupWidth = 800;
+  static const double maxPopupHeight = 600;
+
   @override
   void initState() {
     super.initState();
     _resolvePopupUrl();
+    _revealTimer = Timer(revealWithoutSize, () {
+      if (!mounted || _revealed) return;
+      if (_measured != null) {
+        _settleTimer?.cancel();
+        _loadAtMeasuredSize();
+      } else {
+        setState(() => _revealed = true);
+      }
+    });
   }
 
   @override
@@ -100,6 +142,10 @@ class _ExtensionPopupSheetState extends State<ExtensionPopupSheet> {
 
   void _onControllerCreated(WebViewControllerPort controller) {
     _eventSub?.cancel();
+    final previous = _controller;
+    if (previous != null && !identical(previous, controller)) {
+      unawaited(previous.dispose());
+    }
     _controller = controller;
     _eventSub = controller.events.listen((event) {
       if (!mounted) return;
@@ -113,9 +159,46 @@ class _ExtensionPopupSheetState extends State<ExtensionPopupSheet> {
         case ExtensionApiCallEvent():
           unawaited(_handleExtensionApiCall(controller, event));
           break;
+        case ExtensionPageSizeEvent(:final width, :final height):
+          _onPageSize(Size(width, height));
+          break;
         default:
           break;
       }
+    });
+  }
+
+  void _onPageSize(Size size) {
+    if (_generation == 0) {
+      // A page reports as it renders: take the size once it has settled.
+      _measured = size;
+      _settleTimer?.cancel();
+      _settleTimer = Timer(settleTime, _loadAtMeasuredSize);
+      return;
+    }
+    final current = _contentSize;
+    if (current != null &&
+        size.width != current.width &&
+        _generation < maxGenerations) {
+      // Its width changed after all: load it again at the new width.
+      _measured = size;
+      _loadAtMeasuredSize();
+      return;
+    }
+    final next = Size(current?.width ?? size.width, size.height);
+    if (next != current) setState(() => _contentSize = next);
+  }
+
+  /// Loads the popup in a new view at the size its page settled on, and
+  /// shows it.
+  void _loadAtMeasuredSize() {
+    final size = _measured;
+    if (!mounted || size == null) return;
+    setState(() {
+      _contentSize = size;
+      _generation += 1;
+      _revealed = true;
+      _isLoading = true;
     });
   }
 
@@ -162,18 +245,42 @@ class _ExtensionPopupSheetState extends State<ExtensionPopupSheet> {
 
   @override
   void dispose() {
+    _revealTimer?.cancel();
+    _settleTimer?.cancel();
     _eventSub?.cancel();
     _controller?.dispose();
     super.dispose();
   }
+
+  /// The title row and divider above the page, roughly; the page gets the
+  /// rest of the screen's height.
+  static const double _headerHeight = 49;
+
+  /// The title, reload and close buttons fit from here.
+  static const double _minSheetWidth = 160;
 
   @override
   Widget build(BuildContext context) {
     final screenSize = MediaQuery.sizeOf(context);
     final availableWidth = math.max(0.0, screenSize.width - 24);
     final availableHeight = math.max(0.0, screenSize.height - 48);
-    final effectiveWidth = math.min(widget.maxWidth, availableWidth);
-    final effectiveHeight = math.min(widget.maxHeight, availableHeight);
+    // The page's size once it has reported one (as Chrome: 25 to 800 by
+    // 25 to 600), else the default box.
+    final content = _contentSize;
+    final effectiveWidth = math.min(
+      content == null
+          ? widget.maxWidth
+          // Wide enough for the title row, which Chrome's popups don't have.
+          : math.max(
+              _minSheetWidth,
+              content.width.clamp(minPopupSize, maxPopupWidth),
+            ),
+      availableWidth,
+    );
+    // Shrunk below the header if the screen is shorter (Flexible below).
+    final contentHeight = content == null
+        ? math.max(0.0, widget.maxHeight - _headerHeight)
+        : content.height.clamp(minPopupSize, maxPopupHeight);
 
     final theme = Theme.of(context);
     final popupUrl = _popupUrl;
@@ -205,11 +312,10 @@ class _ExtensionPopupSheetState extends State<ExtensionPopupSheet> {
     return ConstrainedBox(
       constraints: BoxConstraints(
         maxWidth: effectiveWidth,
-        maxHeight: effectiveHeight,
+        maxHeight: availableHeight,
       ),
       child: SizedBox(
         width: effectiveWidth,
-        height: effectiveHeight,
         child: Card(
           margin: EdgeInsets.zero,
           clipBehavior: Clip.antiAlias,
@@ -217,6 +323,7 @@ class _ExtensionPopupSheetState extends State<ExtensionPopupSheet> {
             borderRadius: BorderRadius.circular(12),
           ),
           child: Column(
+            mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Padding(
@@ -275,40 +382,47 @@ class _ExtensionPopupSheetState extends State<ExtensionPopupSheet> {
                 const LinearProgressIndicator(minHeight: 2)
               else
                 const Divider(height: 1),
-              Expanded(
-                child: popupUrl == null
-                    ? Center(
-                        child: SingleChildScrollView(
-                          padding: const EdgeInsets.all(16),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.error_outline,
-                                size: 28,
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                'This extension does not define a popup page.',
-                                textAlign: TextAlign.center,
-                                style: theme.textTheme.bodySmall,
-                              ),
-                            ],
+              Flexible(
+                child: SizedBox(
+                  height: contentHeight,
+                  child: popupUrl == null
+                      ? Center(
+                          child: SingleChildScrollView(
+                            padding: const EdgeInsets.all(16),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.error_outline,
+                                  size: 28,
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  'This extension does not define a popup page.',
+                                  textAlign: TextAlign.center,
+                                  style: theme.textTheme.bodySmall,
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
+                      : Opacity(
+                          opacity: _revealed ? 1 : 0,
+                          child: widget.webViewFactory.buildView(
+                            key: ValueKey<String>(
+                              'ext_popup_${widget.extensionRecord.id}_${popupUrl}_$_generation',
+                            ),
+                            params: WebViewCreationParams(
+                              tabId: 'ext_popup_${widget.extensionRecord.id}',
+                              profileId: widget.profileId,
+                              initialUrl: popupUrl,
+                              isExtensionPopup: true,
+                            ),
+                            onControllerCreated: _onControllerCreated,
                           ),
                         ),
-                      )
-                    : widget.webViewFactory.buildView(
-                        key: ValueKey<String>(
-                          'ext_popup_${widget.extensionRecord.id}_$popupUrl',
-                        ),
-                        params: WebViewCreationParams(
-                          tabId: 'ext_popup_${widget.extensionRecord.id}',
-                          profileId: widget.profileId,
-                          initialUrl: popupUrl,
-                        ),
-                        onControllerCreated: _onControllerCreated,
-                      ),
+                ),
               ),
             ],
           ),

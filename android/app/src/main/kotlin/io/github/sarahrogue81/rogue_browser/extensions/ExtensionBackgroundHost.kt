@@ -334,6 +334,14 @@ internal class ExtensionBackgroundHost(
                         ?: return@post
                     if (caller.extensionId != extensionId) return@post
                     val id = requestId ?: return@post
+                    if (namespace == ChromeShimSupport.SIZE_NAMESPACE) return@post
+                    if (namespace == ContentScriptModuleLoader.RESOURCE_NAMESPACE) {
+                        val url = try { org.json.JSONObject(argsJson ?: "{}").optString("url") } catch (_: Exception) { "" }
+                        ContentScriptModuleLoader.resourceAsync(caller.pageUrl, url) { resource ->
+                            main.post { answer(id, resource?.toAnswer(), if (resource == null) "Failed to fetch" else null) }
+                        }
+                        return@post
+                    }
                     channel.invokeMethod(
                         "onBackgroundApiCall",
                         mapOf(

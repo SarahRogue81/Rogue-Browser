@@ -68,6 +68,49 @@ class ExtensionPageShimTest {
     }
 
     @Test
+    fun fetchOfExtensionFilesGoesToNativeAndOtherUrlsToTheNetwork() {
+        ctx.eval(
+            "js",
+            """
+            window.document = { baseURI: 'chrome-extension://$ext/app/popup/index.html' };
+            window.URL = function URL(spec, base) {
+              this.href = /^[a-z-]+:\/\//.test(spec) ? spec : base.replace(/[^\/]*${'$'}/, '') + spec;
+            };
+            window.fetch = function (input) { return Promise.resolve('network: ' + input); };
+            window.Response = function Response(bytes, init) {
+              var s = ''; for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+              this.status = init.status; this.type = init.headers['Content-Type'];
+              this.text = function () { return Promise.resolve(s); };
+            };
+            window.atob = function (b64) { return javaAtob(b64); };
+            """.trimIndent(),
+        )
+        ctx.getBindings("js").putMember(
+            "javaAtob",
+            ProxyExecutable { args -> String(java.util.Base64.getDecoder().decode(args[0].asString()), Charsets.ISO_8859_1) },
+        )
+        loadShim(token)
+        ctx.eval(
+            "js",
+            """
+            fetch('../../_locales/en/messages.json').then(r => r.text().then(t => report(r.status, r.type, t)));
+            fetch('chrome-extension://$ext/missing.json').then(() => report('loaded'), e => report(e.name, e.message));
+            fetch('https://example.com/x').then(v => report(v));
+            """.trimIndent(),
+        )
+        val asks = calls.filter { it[2] == ContentScriptBootstrap.RESOURCE_NAMESPACE }
+        assertEquals(2, asks.size)
+        assertTrue(asks.all { it[0] == token && it[3] == "get" })
+        assertTrue(asks[1][4].contains("chrome-extension://$ext/missing.json"))
+        val body = java.util.Base64.getEncoder().encodeToString("{\"a\":1}".toByteArray())
+        ctx.eval("js", "__rogueResolveExtensionCall('${asks[0][1]}', {type: 'application/json', body: '$body'}, null);")
+        ctx.eval("js", "__rogueResolveExtensionCall('${asks[1][1]}', null, 'Failed to fetch');")
+        assertTrue(reported.toString(), reported.contains("200 | application/json | {\"a\":1}"))
+        assertTrue(reported.toString(), reported.contains("TypeError | Failed to fetch"))
+        assertTrue(reported.toString(), reported.contains("network: https://example.com/x"))
+    }
+
+    @Test
     fun callsCarryThePageToken() {
         loadShim(token)
         ctx.eval(

@@ -29,6 +29,7 @@ class WebViewCreationParams {
     this.isPwa = false,
     this.supportsNewWindows = false,
     this.adoptWindowId,
+    this.isExtensionPopup = false,
   });
 
   final String tabId;
@@ -46,6 +47,10 @@ class WebViewCreationParams {
   /// [CreateWindowEvent.windowId]); its page is already loading.
   final int? adoptWindowId;
 
+  /// An extension's toolbar popup: shown at 100%, never zoomed, its layout
+  /// as wide as the view (as Chrome's popups), however the view is resized.
+  final bool isExtensionPopup;
+
   Map<String, dynamic> toCreationParams() {
     return <String, dynamic>{
       'tabId': tabId,
@@ -56,6 +61,7 @@ class WebViewCreationParams {
       'isPwa': isPwa,
       if (supportsNewWindows) 'supportsNewWindows': true,
       if (adoptWindowId != null) 'adoptWindowId': adoptWindowId,
+      if (isExtensionPopup) 'isExtensionPopup': true,
     };
   }
 }
@@ -133,6 +139,11 @@ sealed class WebViewEvent {
         );
       case 'onCloseWindow':
         return const CloseWindowEvent();
+      case 'onExtensionPageSize':
+        return ExtensionPageSizeEvent(
+          width: (map['width'] as num?)?.toDouble() ?? 0,
+          height: (map['height'] as num?)?.toDouble() ?? 0,
+        );
       case 'onHttpAuthRequest':
         return HttpAuthRequestEvent(
           requestId: map['requestId'] as String? ?? '',
@@ -329,6 +340,16 @@ final class HttpAuthRequestEvent extends WebViewEvent {
 
   /// "scheme://host[:port]" of the request, when known; else only [host] is.
   final String? origin;
+}
+
+/// The size an extension page's content wants, in CSS pixels: its
+/// max-content width (at most 800) and its height at that width. A popup's
+/// host sizes to it, as Chrome sizes extension popups.
+final class ExtensionPageSizeEvent extends WebViewEvent {
+  const ExtensionPageSizeEvent({required this.width, required this.height});
+
+  final double width;
+  final double height;
 }
 
 abstract interface class WebViewControllerPort {

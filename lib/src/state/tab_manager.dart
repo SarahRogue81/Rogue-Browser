@@ -434,6 +434,7 @@ class TabManager extends ChangeNotifier {
       case CreateWindowEvent():
       case CloseWindowEvent():
       case HttpAuthRequestEvent():
+      case ExtensionPageSizeEvent():
         break;
     }
   }
