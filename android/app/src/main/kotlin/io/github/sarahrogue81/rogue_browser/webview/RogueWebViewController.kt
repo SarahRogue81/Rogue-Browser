@@ -525,6 +525,7 @@ class RogueWebViewController(
                 result.success(null)
             }
             "executeExtensionScript" -> executeExtensionScript(call, result)
+            "injectExtensionCss" -> injectExtensionCss(call, result)
             "respondHttpAuth" -> {
                 val pending = pendingAuth.remove(call.argument<String>("requestId") ?: "")
                 val username = call.argument<String>("username")
@@ -954,6 +955,30 @@ class RogueWebViewController(
                         if (last && !injection.isolated) result.success(value ?: "null")
                     }
                 }
+            }
+        }
+    }
+
+    /** chrome.scripting.insertCSS / removeCSS in this page's top frame. */
+    private fun injectExtensionCss(call: MethodCall, result: MethodChannel.Result) {
+        val injector = pageLifecycleHookProvider() as? ExtensionScriptInjector
+        if (injector == null) {
+            result.error("injection", "Extensions are not available.", null)
+            return
+        }
+        val injection = injector.buildCssInjection(
+            profileId = profileId,
+            extensionId = call.argument<String>("extensionId") ?: "",
+            files = call.argument<List<Any?>>("files")?.filterIsInstance<String>() ?: emptyList(),
+            css = call.argument<String>("css"),
+            origin = call.argument<String>("origin") ?: "AUTHOR",
+            remove = call.argument<Boolean>("remove") ?: false,
+        )
+        when (injection) {
+            is ExtensionScriptBridge.Injection.Refused -> result.error("injection", injection.error, null)
+            is ExtensionScriptBridge.Injection.Ready -> {
+                for (script in injection.scripts) webView.evaluateJavascript(script, null)
+                result.success(null)
             }
         }
     }

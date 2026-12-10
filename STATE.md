@@ -95,7 +95,7 @@ Worked through one at a time, in the order the user picks.
    - `Accept-Encoding` lacks `zstd`: Android's HttpEngine (Cronet) doesn't offer it and replaces the header.
    - HTTP sign-in: only Basic is answered by Rogue's own requests; Digest, NTLM and Negotiate go through WebView (the page's CSP stays). Chrome's password manager isn't offered in the dialog.
 2. **`chrome.action` badges** (`setBadgeText`, `setBadgeBackgroundColor`) aren't supported.
-3. **`world: "MAIN"` content scripts** haven't been checked.
+3. ~~**`world: "MAIN"` content scripts**~~ (branch `scripting-api`): the manifest's and dynamic scripts' `world` is read; `MAIN` scripts run as the page's own scripts (no `chrome`, no token) and don't let the page act as the extension.
 4. **`chrome.alarms`** isn't confirmed to fire. LanguageTool's hourly `CHECK_FOR_PAID_SUBSCRIPTION` alarm is an easy test.
 5. ~~PRs~~: #8, #9 and #10 merged; later work goes in new PRs.
 6. ~~Cleanup~~: done (`4d3ebfb`): `_adoptWindowIdByTabId` is cleared on every tab-removal path.
@@ -103,8 +103,11 @@ Worked through one at a time, in the order the user picks.
 
 **Malwarebytes Browser Guard** (being worked on, ahead of the list): its popup now works (text, size). Still missing for it, in the order proposed:
    - ~~`chrome.scripting.executeScript`~~ (branch `scripting-api`): files or a function, in the `ISOLATED` world (as the extension's content script, with its `chrome` and token; results and awaited promises come back through the page's channel) or `MAIN`; Chrome's checks and errors; host access needed. Its Access Control card now shows. Limits: top frame only (`allFrames` and other `frameIds` can't reach subframes in WebView); a file's completion value isn't its result in `ISOLATED`; a `MAIN`-world promise isn't awaited.
-   - `chrome.scripting.insertCSS`/`removeCSS`: its cosmetic ad filtering is skipped ("SW returned no setup").
-   - `chrome.scripting.registerContentScripts` and friends: its scam-site, scriptlet and search-engine scripts are never registered.
+   - ~~`chrome.scripting.insertCSS`/`removeCSS`~~ (branch `scripting-api`): `css` or files (localized), as a keyed style element in the top frame. `origin: "USER"` is accepted but ranks as page CSS, and the page can see the element.
+   - ~~`chrome.scripting.registerContentScripts`, `getRegisteredContentScripts`, `updateContentScripts`, `unregisterContentScripts`~~ (branch `scripting-api`): Chrome's checks and errors, all or nothing; kept across restarts unless `persistAcrossSessions: false`; removed on uninstall; run after the manifest's scripts, only where the extension has host access. Device-checked from Malwarebytes' background: a `MAIN` script and a CSS file ran on example.com, and stopped once unregistered.
+   - Malwarebytes' startup (`Un.init`) never runs: the module that exports it throws at `webRequest.onCompleted` first. So it registers none of its dynamic scripts, loads no ad-selector lists and installs no DNR rulesets until `chrome.webRequest` exists.
+   - `chrome.tabs.reload` is not supported yet.
+   - Known, older: an `ISOLATED` content script's global writes (`window.x = ...`) land on the page's `window`; only `chrome` and the other private globals are its own.
    - `chrome.webRequest`: absent; its background throws on `webRequest.onCompleted` at startup, and it has no per-tab data ("No tab data defined for: 3"). WebView only shows part of a page's traffic, so this can only be partial.
    - `chrome.tabs.getZoomSettings`: absent (it falls back to zoom 1).
 

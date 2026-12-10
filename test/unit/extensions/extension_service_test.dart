@@ -167,6 +167,26 @@ class _FakeWebViewController implements WebViewControllerPort {
   ) async => null;
 
   @override
+  Future<void> injectExtensionCss({
+    required String extensionId,
+    List<String> files = const <String>[],
+    String? css,
+    String origin = 'AUTHOR',
+    bool remove = false,
+  }) async {
+    injectedCss.add(<String, dynamic>{
+      'extensionId': extensionId,
+      'files': files,
+      'css': css,
+      'origin': origin,
+      'remove': remove,
+    });
+  }
+
+  /// What injectExtensionCss was asked to insert or remove.
+  final List<Map<String, dynamic>> injectedCss = <Map<String, dynamic>>[];
+
+  @override
   Future<String?> executeExtensionScript({
     required String extensionId,
     List<String> files = const <String>[],
@@ -1995,7 +2015,7 @@ void main() {
     });
   });
 
-  group('chrome.scripting.executeScript', () {
+  group('chrome.scripting', () {
     Uint8List crx({
       List<String> permissions = const <String>['scripting'],
       List<String> hosts = const <String>['https://example.com/*'],
@@ -2011,6 +2031,9 @@ void main() {
         }),
       ),
       'bg.js': utf8.encode('// worker'),
+      'main.js': utf8.encode('window.mainRan = true;'),
+      'iso.js': utf8.encode('chrome.runtime.id;'),
+      'look.css': utf8.encode('body { color: red; }'),
     }, keySeed: 'scripting');
 
     late _FakeWebViewController tab;
@@ -2181,6 +2204,304 @@ void main() {
       );
       expect(tab.executedScripts, isEmpty);
       await service.dispose();
+    });
+
+    test('insertCSS and removeCSS reach the tab', () async {
+      final (service, id) = await setUpService();
+      Future<dynamic> css(String method, Map<String, dynamic> injection) =>
+          service.handleJsApiCall(
+            extensionId: id,
+            profileId: 'p1',
+            namespace: 'scripting',
+            method: method,
+            args: <String, dynamic>{
+              'args': <dynamic>[injection],
+            },
+          );
+      const target = <String, dynamic>{'tabId': 1};
+
+      await css('insertCSS', <String, dynamic>{
+        'target': target,
+        'css': 'p { margin: 0 }',
+        'origin': 'USER',
+      });
+      await css('removeCSS', <String, dynamic>{
+        'target': target,
+        'files': <String>['look.css'],
+      });
+      expect(tab.injectedCss, <Map<String, dynamic>>[
+        <String, dynamic>{
+          'extensionId': id,
+          'files': <String>[],
+          'css': 'p { margin: 0 }',
+          'origin': 'USER',
+          'remove': false,
+        },
+        <String, dynamic>{
+          'extensionId': id,
+          'files': <String>['look.css'],
+          'css': null,
+          'origin': 'AUTHOR',
+          'remove': true,
+        },
+      ]);
+      await expectLater(
+        css('insertCSS', <String, dynamic>{'target': target}),
+        apiError("Exactly one of 'css' and 'files' must be specified."),
+      );
+      await expectLater(
+        css('insertCSS', <String, dynamic>{
+          'target': <String, dynamic>{'tabId': 9},
+          'css': 'p {}',
+        }),
+        apiError('No tab with id: 9'),
+      );
+      expect(tab.injectedCss, hasLength(2));
+      await service.dispose();
+    });
+
+    group('dynamic content scripts', () {
+      Future<dynamic> call(
+        ExtensionService service,
+        String id,
+        String method, [
+        Object? arg,
+      ]) => service.handleJsApiCall(
+        extensionId: id,
+        profileId: 'p1',
+        namespace: 'scripting',
+        method: method,
+        args: <String, dynamic>{
+          'args': <dynamic>[?arg],
+        },
+      );
+
+      List<Map<String, dynamic>> synced(String id) {
+        final sync = recordedCalls.lastWhere(
+          (c) => c.method == 'syncProfileExtensions',
+        );
+        final ext = ((sync.arguments as Map)['extensions'] as List)
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .singleWhere((e) => e['id'] == id);
+        return (ext['contentScripts'] as List)
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .toList();
+      }
+
+      test('register, get, update and unregister, as Chrome', () async {
+        final (service, id) = await setUpService(
+          hosts: const <String>['https://example.com/*'],
+        );
+        await call(service, id, 'registerContentScripts', <dynamic>[
+          <String, dynamic>{
+            'id': 'main',
+            'js': <String>['main.js'],
+            'matches': <String>['https://*/*'],
+            'world': 'MAIN',
+            'runAt': 'document_start',
+            'allFrames': true,
+          },
+          <String, dynamic>{
+            'id': 'iso',
+            'js': <String>['iso.js'],
+            'css': <String>['look.css'],
+            'matches': <String>['https://example.com/*'],
+            'persistAcrossSessions': false,
+          },
+        ]);
+
+        final registered =
+            await call(service, id, 'getRegisteredContentScripts') as List;
+        expect(registered, <Map<String, dynamic>>[
+          <String, dynamic>{
+            'id': 'main',
+            'matches': <String>['https://*/*'],
+            'js': <String>['main.js'],
+            'allFrames': true,
+            'matchOriginAsFallback': false,
+            'runAt': 'document_start',
+            'world': 'MAIN',
+            'persistAcrossSessions': true,
+          },
+          <String, dynamic>{
+            'id': 'iso',
+            'matches': <String>['https://example.com/*'],
+            'js': <String>['iso.js'],
+            'css': <String>['look.css'],
+            'allFrames': false,
+            'matchOriginAsFallback': false,
+            'runAt': 'document_idle',
+            'world': 'ISOLATED',
+            'persistAcrossSessions': false,
+          },
+        ]);
+        expect(
+          await call(
+            service,
+            id,
+            'getRegisteredContentScripts',
+            <String, dynamic>{
+              'ids': <String>['iso', 'nope'],
+            },
+          ),
+          hasLength(1),
+        );
+
+        // Native gets them, limited to where the extension has host access.
+        expect(synced(id), <Map<String, dynamic>>[
+          <String, dynamic>{
+            'matches': <String>['https://example.com/*'],
+            'excludeMatches': <String>[],
+            'jsFiles': <String>['main.js'],
+            'cssFiles': <String>[],
+            'runAt': 'document_start',
+            'allFrames': true,
+            'world': 'MAIN',
+          },
+          <String, dynamic>{
+            'matches': <String>['https://example.com/*'],
+            'excludeMatches': <String>[],
+            'jsFiles': <String>['iso.js'],
+            'cssFiles': <String>['look.css'],
+            'runAt': 'document_idle',
+            'allFrames': false,
+            'world': 'ISOLATED',
+          },
+        ]);
+
+        await call(service, id, 'updateContentScripts', <dynamic>[
+          <String, dynamic>{'id': 'main', 'runAt': 'document_end'},
+        ]);
+        final updated =
+            await call(service, id, 'getRegisteredContentScripts') as List;
+        expect((updated.first as Map)['runAt'], 'document_end');
+        expect((updated.first as Map)['world'], 'MAIN');
+
+        // Only the ones that persist across sessions are kept.
+        final restarted = ExtensionService(
+          persistenceStore: store,
+          platformPort: platformPort,
+          tabDelegate: _FakeTabDelegate(),
+        );
+        await restarted.initialize();
+        expect(
+          (await call(restarted, id, 'getRegisteredContentScripts') as List)
+              .map((s) => (s as Map)['id']),
+          <String>['main'],
+        );
+        await restarted.dispose();
+
+        await call(service, id, 'unregisterContentScripts', <String, dynamic>{
+          'ids': <String>['main'],
+        });
+        expect(
+          (await call(service, id, 'getRegisteredContentScripts') as List).map(
+            (s) => (s as Map)['id'],
+          ),
+          <String>['iso'],
+        );
+        await call(service, id, 'unregisterContentScripts');
+        expect(await call(service, id, 'getRegisteredContentScripts'), isEmpty);
+        expect(synced(id), isEmpty);
+        await service.dispose();
+      });
+
+      test("refuses what Chrome refuses, with Chrome's errors", () async {
+        final (service, id) = await setUpService();
+        Future<dynamic> register(Map<String, dynamic> script) =>
+            call(service, id, 'registerContentScripts', <dynamic>[script]);
+
+        await register(<String, dynamic>{
+          'id': 'a',
+          'js': <String>['iso.js'],
+          'matches': <String>['https://*/*'],
+        });
+        await expectLater(
+          register(<String, dynamic>{
+            'id': 'a',
+            'js': <String>['iso.js'],
+            'matches': <String>['https://*/*'],
+          }),
+          apiError("Duplicate script ID 'a'"),
+        );
+        await expectLater(
+          register(<String, dynamic>{
+            'id': '_x',
+            'js': <String>['iso.js'],
+            'matches': <String>['https://*/*'],
+          }),
+          apiError("Script's ID '_x' must not start with '_'"),
+        );
+        await expectLater(
+          register(<String, dynamic>{
+            'id': 'b',
+            'js': <String>['iso.js'],
+          }),
+          apiError("Script with ID 'b' must specify 'matches'."),
+        );
+        await expectLater(
+          register(<String, dynamic>{
+            'id': 'b',
+            'matches': <String>['https://*/*'],
+          }),
+          apiError(
+            "Script with ID 'b' must specify at least one js or css file.",
+          ),
+        );
+        await expectLater(
+          register(<String, dynamic>{
+            'id': 'b',
+            'js': <String>['missing.js'],
+            'matches': <String>['https://*/*'],
+          }),
+          apiError("Could not load file: 'missing.js'."),
+        );
+        await expectLater(
+          register(<String, dynamic>{
+            'id': 'b',
+            'js': <String>['../escape.js'],
+            'matches': <String>['https://*/*'],
+          }),
+          apiError("Could not load file: '../escape.js'."),
+        );
+        await expectLater(
+          call(service, id, 'updateContentScripts', <dynamic>[
+            <String, dynamic>{'id': 'zzz', 'runAt': 'document_end'},
+          ]),
+          apiError("Nonexistent script ID 'zzz'"),
+        );
+        await expectLater(
+          call(service, id, 'unregisterContentScripts', <String, dynamic>{
+            'ids': <String>['zzz'],
+          }),
+          apiError("Nonexistent script ID 'zzz'"),
+        );
+        // Nothing half-registered.
+        expect(
+          (await call(service, id, 'getRegisteredContentScripts') as List).map(
+            (s) => (s as Map)['id'],
+          ),
+          <String>['a'],
+        );
+        await service.dispose();
+      });
+
+      test('go away with the extension', () async {
+        final (service, id) = await setUpService();
+        await call(service, id, 'registerContentScripts', <dynamic>[
+          <String, dynamic>{
+            'id': 'a',
+            'js': <String>['iso.js'],
+            'matches': <String>['https://*/*'],
+          },
+        ]);
+        await service.uninstall(id);
+        final saved = await store.readJson(
+          ExtensionService.dynamicScriptsStorageKey,
+        );
+        expect(saved, isEmpty);
+        await service.dispose();
+      });
     });
 
     test('needs host access to the page', () async {

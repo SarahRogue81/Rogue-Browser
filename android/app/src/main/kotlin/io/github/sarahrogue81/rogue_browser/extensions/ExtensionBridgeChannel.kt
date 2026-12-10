@@ -252,6 +252,7 @@ class ExtensionBridgeChannel internal constructor(
                 cssFiles = stringList(map["cssFiles"]),
                 runAt = map["runAt"] as? String ?: "document_idle",
                 allFrames = map["allFrames"] as? Boolean ?: false,
+                world = map["world"] as? String ?: "ISOLATED",
             )
         }
     }

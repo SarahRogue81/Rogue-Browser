@@ -103,6 +103,15 @@ class _FakeWebViewController implements WebViewControllerPort {
       null;
 
   @override
+  Future<void> injectExtensionCss({
+    required String extensionId,
+    List<String> files = const <String>[],
+    String? css,
+    String origin = 'AUTHOR',
+    bool remove = false,
+  }) async {}
+
+  @override
   Future<String?> executeExtensionScript({
     required String extensionId,
     List<String> files = const <String>[],

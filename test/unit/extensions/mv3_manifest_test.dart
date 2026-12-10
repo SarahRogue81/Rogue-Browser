@@ -359,5 +359,32 @@ void main() {
         throwsA(isA<Mv3ManifestException>()),
       );
     });
+
+    test('reads each content script\'s world, ISOLATED by default', () {
+      Map<String, dynamic> manifest(Object? world) => <String, dynamic>{
+        'manifest_version': 3,
+        'name': 'App',
+        'version': '1.0',
+        'content_scripts': <Map<String, dynamic>>[
+          <String, dynamic>{
+            'matches': <String>['https://example.com/*'],
+            'js': <String>['a.js'],
+            'world': ?world,
+          },
+        ],
+      };
+      expect(
+        Mv3Manifest.parseMap(manifest(null)).contentScripts.single.world,
+        'ISOLATED',
+      );
+      expect(
+        Mv3Manifest.parseMap(manifest('MAIN')).contentScripts.single.world,
+        'MAIN',
+      );
+      expect(
+        () => Mv3Manifest.parseMap(manifest('PAGE')),
+        throwsA(isA<Mv3ManifestException>()),
+      );
+    });
   });
 }

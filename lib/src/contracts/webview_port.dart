@@ -409,6 +409,18 @@ abstract interface class WebViewControllerPort {
     String world = 'ISOLATED',
   });
 
+  /// Runs `chrome.scripting.insertCSS` (or `removeCSS` when [remove]) for
+  /// [extensionId] in this page's top frame: [css], or the extension's
+  /// [files]. Fails with a `PlatformException` whose message is Chrome's
+  /// error.
+  Future<void> injectExtensionCss({
+    required String extensionId,
+    List<String> files = const <String>[],
+    String? css,
+    String origin = 'AUTHOR',
+    bool remove = false,
+  });
+
   /// Answers a [CwsApiCallEvent]: [result] must be JSON-compatible.
   Future<void> respondCwsCall(
     String requestId, {

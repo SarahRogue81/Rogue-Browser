@@ -284,6 +284,27 @@ class MethodChannelWebViewController implements WebViewControllerPort {
   }
 
   @override
+  Future<void> injectExtensionCss({
+    required String extensionId,
+    List<String> files = const <String>[],
+    String? css,
+    String origin = 'AUTHOR',
+    bool remove = false,
+  }) {
+    _ensureNotDisposed();
+    return _methodChannel.invokeMethod<void>(
+      'injectExtensionCss',
+      <String, dynamic>{
+        'extensionId': extensionId,
+        'files': files,
+        'css': css,
+        'origin': origin,
+        'remove': remove,
+      },
+    );
+  }
+
+  @override
   Future<void> respondCwsCall(
     String requestId, {
     Object? result,

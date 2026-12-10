@@ -17,6 +17,8 @@ data class ContentScriptConfig(
     val cssFiles: List<String> = emptyList(),
     val runAt: String = "document_idle",
     val allFrames: Boolean = false,
+    /** "ISOLATED" (as the extension's content script) or "MAIN" (as the page's own script). */
+    val world: String = "ISOLATED",
 )
 
 data class ProfileExtensionConfig(
@@ -42,6 +44,15 @@ interface ExtensionScriptInjector {
         argsJson: String,
         world: String,
         resultId: String,
+    ): ExtensionScriptBridge.Injection
+
+    fun buildCssInjection(
+        profileId: String,
+        extensionId: String,
+        files: List<String>,
+        css: String?,
+        origin: String,
+        remove: Boolean,
     ): ExtensionScriptBridge.Injection
 }
 
@@ -201,6 +212,16 @@ class ExtensionScriptBridge internal constructor(
                     }
                 }
 
+                if (includeJs && script.world == "MAIN") {
+                    // The page's own world: run as a script of the page,
+                    // with no chrome and no token to protect.
+                    for (jsFile in script.jsFiles) {
+                        val jsBody = readExtensionFile(ext.id, ext.installPath, jsFile) ?: continue
+                        evaluateOnMain(webView, "$jsBody\n;void 0;")
+                    }
+                    continue
+                }
+
                 if (canRunJs && script.jsFiles.isNotEmpty()) {
                     val token = callers.contentScriptToken(webView, ext.id, url)
                     for (jsFile in script.jsFiles) {
@@ -293,6 +314,57 @@ class ExtensionScriptBridge internal constructor(
             )
         }
         return Injection.Ready(scripts, isolated = true)
+    }
+
+    /**
+     * The script for chrome.scripting.insertCSS (or removeCSS, when
+     * [remove]) of [extensionId]: [css], or its [files] localized as
+     * Chrome does. Each insertion is a style element keyed by the
+     * extension, the origin and the CSS, which removeCSS takes away.
+     */
+    override fun buildCssInjection(
+        profileId: String,
+        extensionId: String,
+        files: List<String>,
+        css: String?,
+        origin: String,
+        remove: Boolean,
+    ): Injection {
+        val ext = extensionsByProfile[profileId]?.firstOrNull { it.id.equals(extensionId, ignoreCase = true) }
+            ?: return Injection.Refused("No extension with id: $extensionId.")
+        val text = css ?: buildString {
+            for (file in files) {
+                val body = readExtensionFile(ext.id, ext.installPath, file)
+                    ?: return Injection.Refused("Could not load file: '$file'.")
+                append(ExtensionI18nSupport.localizeCss(body, ext.i18nJson)).append('\n')
+            }
+        }
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest("$origin\u0000${css != null}\u0000${css ?: files.joinToString("\u0000")}".toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        val key = JSONObject.quote("${ext.id.lowercase(Locale.ROOT)}:$digest")
+        val js = if (remove) {
+            """
+            (function () {
+              var all = document.querySelectorAll('style[data-rogue-ext-inserted]');
+              for (var i = 0; i < all.length; i++) {
+                if (all[i].getAttribute('data-rogue-ext-inserted') === $key) { all[i].remove(); return; }
+              }
+            })();
+            """.trimIndent()
+        } else {
+            """
+            (function () {
+              var style = document.createElement('style');
+              style.setAttribute('data-rogue-ext-inserted', $key);
+              style.textContent = ${JSONObject.quote(text)};
+              var add = function () { (document.head || document.documentElement).appendChild(style); };
+              if (document.documentElement) add();
+              else document.addEventListener('readystatechange', add, { once: true });
+            })();
+            """.trimIndent()
+        }
+        return Injection.Ready(listOf(js), isolated = false)
     }
 
     /** IDs of the extensions with content scripts (JS or CSS) for [url] in [profileId]. */
@@ -1002,6 +1074,8 @@ internal object ChromeShimSupport {
     if (api.scripting) {
       // A function can't cross to native as JSON: Chrome sends its source
       // (and its arguments) to the page, so this does too.
+      api.scripting.ExecutionWorld = { ISOLATED: 'ISOLATED', MAIN: 'MAIN' };
+      api.scripting.StyleOrigin = { AUTHOR: 'AUTHOR', USER: 'USER' };
       var execute = api.scripting.executeScript;
       api.scripting.executeScript = function (injection, callback) {
         var copy = {};
