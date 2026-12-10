@@ -4,12 +4,14 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.webkit.HttpAuthHandler
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import io.github.sarahrogue81.rogue_browser.contracts.PageLifecycleHook
 import io.github.sarahrogue81.rogue_browser.contracts.WebRequestHook
+import io.github.sarahrogue81.rogue_browser.extensions.WebRequestObserver
 import java.util.regex.Pattern
 
 class RogueWebViewClient(
@@ -38,7 +40,20 @@ class RogueWebViewClient(
                 originByHost[host.lowercase()] = "${u.scheme}://${host.lowercase()}${if (u.port != -1) ":${u.port}" else ""}"
             }
         }
-        return webRequestHookProvider()?.intercept(view, request, profileIdProvider())
+        val profileId = profileIdProvider()
+        val response = webRequestHookProvider()?.intercept(view, request, profileId)
+        WebRequestObserver.onRequest(view, profileId, request, response)
+        return response
+    }
+
+    override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
+        super.onReceivedHttpError(view, request, errorResponse)
+        WebRequestObserver.onHttpError(view, profileIdProvider(), request, errorResponse)
+    }
+
+    override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+        super.onReceivedError(view, request, error)
+        WebRequestObserver.onError(view, profileIdProvider(), request, error)
     }
 
     override fun onReceivedHttpAuthRequest(view: WebView, handler: HttpAuthHandler, host: String?, realm: String?) {
@@ -48,6 +63,7 @@ class RogueWebViewClient(
             return
         }
         val h = host ?: ""
+        WebRequestObserver.onAuthRequired(view, profileIdProvider(), h, realm ?: "")
         ask(handler, h, realm ?: "", originByHost[h.lowercase()])
     }
 
@@ -57,6 +73,10 @@ class RogueWebViewClient(
     ): Boolean {
         val uri = request.url ?: return false
         val url = uri.toString()
+
+        if (request.isForMainFrame && request.isRedirect) {
+            WebRequestObserver.onMainFrameRedirect(view, profileIdProvider(), url)
+        }
 
         if (isCwsCrxUrl(url)) {
             val extId = extractExtensionId(url) ?: ""
@@ -96,6 +116,7 @@ class RogueWebViewClient(
     override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
         super.onPageStarted(view, url, favicon)
         val resolvedUrl = url ?: ""
+        WebRequestObserver.onPageStarted(view, profileIdProvider(), resolvedUrl)
         pageLifecycleHookProvider()?.onPageStarted(view, resolvedUrl, profileIdProvider())
         emitEvent(
             mapOf(
@@ -108,6 +129,7 @@ class RogueWebViewClient(
     override fun onPageFinished(view: WebView, url: String?) {
         super.onPageFinished(view, url)
         val resolvedUrl = url ?: ""
+        WebRequestObserver.onPageFinished(view, profileIdProvider(), resolvedUrl)
         pageLifecycleHookProvider()?.onPageFinished(view, resolvedUrl, profileIdProvider())
 
         emitEvent(

@@ -5,7 +5,8 @@ import 'dart:math' show Random;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show FlutterError, visibleForTesting;
+import 'package:flutter/foundation.dart'
+    show FlutterError, listEquals, visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
@@ -609,6 +610,15 @@ class ExtensionService implements ExtensionServicePort {
       _runtimeGrants.removeWhere((k, _) => k.startsWith('$extensionId/'));
       await _saveRuntimeGrants();
     }
+    final webRequestProfiles = <String>{
+      for (final k in _webRequestListeners.keys)
+        if (k.startsWith('$extensionId/'))
+          k.substring(extensionId.length + 1),
+    };
+    _webRequestListeners.removeWhere((k, _) => k.startsWith('$extensionId/'));
+    for (final profileId in webRequestProfiles) {
+      await _syncWebRequestObserved(profileId);
+    }
     if (_dynamicScripts.keys.any((k) => k.startsWith('$extensionId/'))) {
       _dynamicScripts.removeWhere((k, _) => k.startsWith('$extensionId/'));
       await _saveDynamicScripts();
@@ -945,6 +955,14 @@ class ExtensionService implements ExtensionServicePort {
       );
       return null;
     }
+    if (call.method == 'onWebRequestEvents') {
+      final a = Map<String, dynamic>.from(call.arguments as Map);
+      await _deliverWebRequestEvents(
+        a['profileId'] as String? ?? 'default',
+        a['events'] as List? ?? const <dynamic>[],
+      );
+      return null;
+    }
     if (call.method != 'onBackgroundApiCall') {
       throw MissingPluginException();
     }
@@ -1088,6 +1106,14 @@ class ExtensionService implements ExtensionServicePort {
           profileId,
           method,
           _positional(args),
+        );
+      case 'webRequest':
+        return _handleWebRequestCall(
+          record,
+          profileId,
+          method,
+          _positional(args),
+          fromBackground: fromBackground,
         );
       case 'contextMenus':
         return _handleContextMenusCall(
@@ -1418,6 +1444,181 @@ class ExtensionService implements ExtensionServicePort {
   final Map<String, List<Map<String, dynamic>>> _dynamicScripts =
       <String, List<Map<String, dynamic>>>{};
 
+  /// Whether [record] may read and change [uri] now: a host permission or
+  /// runtime grant (or activeTab's) that covers it, on a site it's allowed.
+  bool _hasHostPermission(ExtensionRecord record, String profileId, Uri uri) =>
+      _siteAllowed(record, profileId, uri) &&
+      (_matchesAny(record.hostPermissions, uri) ||
+          _matchesAny(_optionalOriginsFor(record.id, profileId), uri) ||
+          _tabGrantAllows(record.id, profileId, uri));
+
+  /// `chrome.webRequest`: its listeners, kept with their filters; only the
+  /// background page's (it alone gets the events).
+  Future<dynamic> _handleWebRequestCall(
+    ExtensionRecord record,
+    String profileId,
+    String method,
+    List<dynamic> positional, {
+    required bool fromBackground,
+  }) async {
+    switch (method) {
+      case 'handlerBehaviorChanged':
+        return null;
+      case 'addListener':
+      case 'removeListener':
+        break;
+      default:
+        throw _notSupportedYet('webRequest', method);
+    }
+    if (!fromBackground || positional.length < 2) return null;
+    final doc = '${positional[0]}';
+    final id = (positional[1] as num?)?.toInt();
+    if (id == null) return null;
+    final key = '${record.id}/$profileId';
+    var listeners = _webRequestListeners[key];
+    if (listeners == null || listeners.doc != doc) {
+      // A new background page: its predecessor's listeners are gone.
+      listeners = (doc: doc, byId: <int, _WebRequestListener>{});
+      _webRequestListeners[key] = listeners;
+    }
+    if (method == 'removeListener') {
+      listeners.byId.remove(id);
+    } else {
+      final event = positional.length > 2 ? '${positional[2]}' : '';
+      final filter = positional.length > 3 && positional[3] is Map
+          ? Map<String, dynamic>.from(positional[3] as Map)
+          : const <String, dynamic>{};
+      if (record.hostPermissions.isEmpty &&
+          _optionalOriginsFor(record.id, profileId).isEmpty) {
+        throw const ExtensionApiException(
+          'You need to request host permissions in the manifest file in '
+          'order to be notified about requests from the webRequest API.',
+        );
+      }
+      final urls = <MatchPattern>[];
+      for (final raw in filter['urls'] as List? ?? const <dynamic>[]) {
+        try {
+          urls.add(MatchPattern.parse('$raw'));
+        } on Mv3ManifestException {
+          throw ExtensionApiException("'$raw' is not a valid URL pattern.");
+        }
+      }
+      final types = filter['types'];
+      listeners.byId[id] = _WebRequestListener(
+        event: event,
+        urls: urls,
+        types: types is List ? types.map((t) => '$t').toSet() : null,
+        tabId: (filter['tabId'] as num?)?.toInt(),
+        windowId: (filter['windowId'] as num?)?.toInt(),
+        extraInfoSpec: <String>{
+          for (final s in positional.length > 4 && positional[4] is List
+              ? positional[4] as List
+              : const <dynamic>[])
+            '$s',
+        },
+      );
+    }
+    await _syncWebRequestObserved(profileId);
+    return null;
+  }
+
+  /// Tells native which webRequest events anything in [profileId] listens
+  /// to, so it records only those.
+  Future<void> _syncWebRequestObserved(String profileId) async {
+    final events = <String>{
+      for (final e in _webRequestListeners.entries)
+        if (e.key.endsWith('/$profileId') &&
+            (_findRecord(e.key.substring(0, e.key.length - profileId.length - 1))
+                    ?.isEnabledFor(profileId) ??
+                false))
+          for (final l in e.value.byId.values) l.event,
+    }.toList()
+      ..sort();
+    final previous = _webRequestObserved[profileId] ?? const <String>[];
+    if (listEquals(previous, events)) return;
+    _webRequestObserved[profileId] = events;
+    await _invokeChannel('setWebRequestObserved', <String, dynamic>{
+      'profileId': profileId,
+      'events': events,
+    });
+  }
+
+  /// Native's batch of webRequest [events] in [profileId], to each enabled
+  /// extension's background as the `[listenerId, details]` pairs of its
+  /// listeners that match: their filter, and its host access to the URL.
+  Future<void> _deliverWebRequestEvents(
+    String profileId,
+    List<dynamic> events,
+  ) async {
+    final tabs = <String, Map<String, dynamic>?>{};
+    final batches = <String, List<List<Object?>>>{};
+    for (final raw in events) {
+      if (raw is! Map) continue;
+      final name = '${raw['name']}';
+      final appTabId = '${raw['appTabId']}';
+      final details = Map<String, dynamic>.from(raw['details'] as Map? ?? {});
+      final uri = Uri.tryParse('${details['url']}');
+      if (uri == null) continue;
+      if (!tabs.containsKey(appTabId)) {
+        tabs[appTabId] = await _tabDelegate?.describeTab(profileId, appTabId);
+      }
+      final tab = tabs[appTabId];
+      final tabId = (tab?['id'] as num?)?.toInt() ?? -1;
+      final windowId = (tab?['windowId'] as num?)?.toInt() ?? -1;
+      details['tabId'] = tabId;
+      for (final entry in _webRequestListeners.entries) {
+        if (!entry.key.endsWith('/$profileId')) continue;
+        final extId = entry.key.substring(
+          0,
+          entry.key.length - profileId.length - 1,
+        );
+        final record = _findRecord(extId);
+        if (record == null ||
+            !record.isEnabledFor(profileId) ||
+            !_hasHostPermission(record, profileId, uri)) {
+          continue;
+        }
+        for (final l in entry.value.byId.entries) {
+          final listener = l.value;
+          if (listener.event != name ||
+              !listener.urls.any((p) => p.matchesUri(uri)) ||
+              (listener.types != null &&
+                  !listener.types!.contains(details['type'])) ||
+              (listener.tabId != null && listener.tabId != tabId) ||
+              (listener.windowId != null && listener.windowId != windowId)) {
+            continue;
+          }
+          final copy = Map<String, dynamic>.from(details);
+          if (!listener.extraInfoSpec.contains('requestHeaders')) {
+            copy.remove('requestHeaders');
+          }
+          if (!listener.extraInfoSpec.contains('responseHeaders')) {
+            copy.remove('responseHeaders');
+          }
+          (batches[extId] ??= <List<Object?>>[]).add(<Object?>[l.key, copy]);
+        }
+      }
+    }
+    for (final batch in batches.entries) {
+      await _invokeChannel('fireBackgroundEvent', <String, dynamic>{
+        'profileId': profileId,
+        'extensionId': batch.key,
+        'name': 'webRequest.__batch',
+        'argsJson': jsonEncode(<Object?>[batch.value]),
+      });
+    }
+  }
+
+  /// webRequest listeners by `extensionId/profileId`: the background page
+  /// that registered them ([doc]) and each listener by its id there.
+  final Map<String, ({String doc, Map<int, _WebRequestListener> byId})>
+  _webRequestListeners =
+      <String, ({String doc, Map<int, _WebRequestListener> byId})>{};
+
+  /// The webRequest events native was last told to record, by profile.
+  final Map<String, List<String>> _webRequestObserved =
+      <String, List<String>>{};
+
   /// The injection argument of a `chrome.scripting` call to [api], with
   /// its target as a map.
   static Map<String, dynamic> _scriptingInjection(
@@ -1494,10 +1695,7 @@ class ExtensionService implements ExtensionServicePort {
     final accessible =
         uri != null &&
         (uri.scheme == 'http' || uri.scheme == 'https') &&
-        _siteAllowed(record, profileId, uri) &&
-        (_matchesAny(record.hostPermissions, uri) ||
-            _matchesAny(_optionalOriginsFor(record.id, profileId), uri) ||
-            _tabGrantAllows(record.id, profileId, uri));
+        _hasHostPermission(record, profileId, uri);
     if (!accessible) {
       // Chrome names the page only to an extension that may see tab URLs.
       throw ExtensionApiException(
@@ -1556,6 +1754,7 @@ class ExtensionService implements ExtensionServicePort {
     'scripting': <String>['scripting'],
     'sidePanel': <String>['sidePanel'],
     'webNavigation': <String>['webNavigation'],
+    'webRequest': <String>['webRequest'],
   };
 
   /// Namespaces Chrome exposes only with this manifest key.
@@ -3129,4 +3328,23 @@ class ExtensionService implements ExtensionServicePort {
       client.close(force: true);
     }
   }
+}
+
+/// A `chrome.webRequest` listener's event and filter.
+class _WebRequestListener {
+  const _WebRequestListener({
+    required this.event,
+    required this.urls,
+    required this.types,
+    required this.tabId,
+    required this.windowId,
+    required this.extraInfoSpec,
+  });
+
+  final String event;
+  final List<MatchPattern> urls;
+  final Set<String>? types;
+  final int? tabId;
+  final int? windowId;
+  final Set<String> extraInfoSpec;
 }

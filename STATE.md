@@ -110,6 +110,15 @@ Worked through one at a time, in the order the user picks.
    - Known, older: an `ISOLATED` content script's global writes (`window.x = ...`) land on the page's `window`; only `chrome` and the other private globals are its own.
    - `chrome.webRequest`: absent; its background throws on `webRequest.onCompleted` at startup, and it has no per-tab data ("No tab data defined for: 3"). WebView only shows part of a page's traffic, so this can only be partial.
    - ~~`chrome.tabs.getZoomSettings`~~ (branch `tabs-api`): Rogue doesn't zoom pages, so every tab reports Chrome's defaults (`automatic`, `per-origin`, `defaultZoomFactor` 1); Chrome's error for a missing tab.
+   - `chrome.tabs.reload` is not supported yet.
+   - Known, older: an `ISOLATED` content script's global writes (`window.x = ...`) land on the page's `window`; only `chrome` and the other private globals are its own.
+   - ~~`chrome.webRequest`~~ (branch `webrequest-api`): watching only (Chrome lets no MV3 extension without policy install block; a blocking listener gets Chrome's console error and never fires). Native (`WebRequestObserver`) records tab WebViews' requests only while something listens, in batches every 50 ms; Dart applies each listener's filter (`urls`, `types`, `tabId`, `windowId`), the extension's host access and `extraInfoSpec` headers, and gives tab IDs. Only the background page's listeners get events.
+     - Every request: `onBeforeRequest`, `onBeforeSendHeaders`, `onSendHeaders` (real URL, method, headers, type); `onErrorOccurred` for DNR blocks (`net::ERR_BLOCKED_BY_CLIENT`) and WebView's network errors; for HTTP error statuses (400 and up), `onHeadersReceived`, `onResponseStarted`, `onCompleted`.
+     - The top document only: `onHeadersReceived`, `onResponseStarted`, `onCompleted` (status 200 unless WebView reported an error status; the real status and headers when Rogue loaded the page itself), `onBeforeRedirect` (no status code), `onAuthRequired` (to inform only).
+     - Limits: other requests' successful endings aren't seen; frame IDs always say the top frame; no `requestBody`, `ip` or `documentId`.
+     - Device-checked: on sarah-rogue.me, a listener in Malwarebytes' background got the page's events and every subresource's, typed, on tab 1, and its own `onBeforeRequest` handler ran.
+   - Malwarebytes' startup now runs, and stops at the next missing API: `chrome.declarativeNetRequest.getDynamicRules` ("INI: Errored"). Until that's in, it still registers no dynamic scripts and leaves its blocking rulesets off.
+   - `chrome.tabs.getZoomSettings`: absent (it falls back to zoom 1).
 
 Popups differ from Chrome's in two ways: Rogue's title row (name, reload, close) sits above the page, keeping it at least 160 wide; and the page is loaded twice (out of sight to measure, then at its size), because WebView zooms a loaded page whose width changes.
 

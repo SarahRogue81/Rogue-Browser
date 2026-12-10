@@ -22,6 +22,9 @@ class ExtensionBridgeChannel internal constructor(
         detach()
         channel = MethodChannel(messenger, CHANNEL_NAME).also {
             it.setMethodCallHandler(this)
+            WebRequestObserver.sink = { profileId, events ->
+                it.invokeMethod("onWebRequestEvents", mapOf("profileId" to profileId, "events" to events))
+            }
             if (context != null) backgroundHost?.attach(context)
         }
     }
@@ -30,6 +33,7 @@ class ExtensionBridgeChannel internal constructor(
         channel?.let { backgroundHost?.detach(it) }
         channel?.setMethodCallHandler(null)
         channel = null
+        WebRequestObserver.sink = null
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -44,6 +48,20 @@ class ExtensionBridgeChannel internal constructor(
 
             "unregisterExtension" -> {
                 handleUnregisterExtension(call, result)
+            }
+
+            "setWebRequestObserved" -> {
+                val a = call.arguments as? Map<*, *>
+                val profileId = a?.get("profileId") as? String
+                if (profileId == null) {
+                    result.error("INVALID_ARGS", "setWebRequestObserved requires profileId", null)
+                } else {
+                    WebRequestObserver.setObserved(
+                        profileId,
+                        (a["events"] as? List<*>)?.filterIsInstance<String>() ?: emptyList(),
+                    )
+                    result.success(null)
+                }
             }
 
             "fireBackgroundEvent" -> {

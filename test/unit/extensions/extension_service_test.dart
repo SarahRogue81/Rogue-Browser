@@ -2052,6 +2052,278 @@ void main() {
     });
   });
 
+  group('chrome.webRequest', () {
+    Uint8List crx({
+      List<String> hosts = const <String>['https://sarah-rogue.me/*'],
+      String seed = 'web_request',
+    }) => fixtures.buildCrx3FromEntries(<String, List<int>>{
+      'manifest.json': utf8.encode(
+        jsonEncode(<String, Object?>{
+          'manifest_version': 3,
+          'name': 'Watcher',
+          'version': '1.0.0',
+          'background': <String, Object?>{'service_worker': 'bg.js'},
+          'permissions': <String>['webRequest'],
+          'host_permissions': hosts,
+        }),
+      ),
+      'bg.js': utf8.encode('// worker'),
+    }, keySeed: seed);
+
+    late ExtensionService service;
+    late String id;
+
+    Future<void> setUpService({
+      List<String> hosts = const <String>['https://sarah-rogue.me/*'],
+    }) async {
+      service = ExtensionService(
+        persistenceStore: store,
+        platformPort: platformPort,
+        tabDelegate: _FakeTabDelegate(),
+      );
+      await service.initialize();
+      id = (await service.installFromCrxBytes(
+        crx(hosts: hosts),
+        profileId: 'p1',
+      )).extension!.id;
+    }
+
+    Future<Object?> listen(String method, List<Object?> args) =>
+        service.handleBackgroundApiCall(
+          extensionId: id,
+          profileId: 'p1',
+          namespace: 'webRequest',
+          method: method,
+          args: <String, dynamic>{'args': args},
+        );
+
+    Future<void> nativeSends(List<Map<String, Object?>> events) async {
+      final completer = Completer<ByteData?>();
+      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .handlePlatformMessage(
+            kExtensionsMethodChannel,
+            const StandardMethodCodec().encodeMethodCall(
+              MethodCall('onWebRequestEvents', <String, Object?>{
+                'profileId': 'p1',
+                'events': events,
+              }),
+            ),
+            completer.complete,
+          );
+      await completer.future;
+    }
+
+    List<Object?> observed() =>
+        (recordedCalls
+                    .lastWhere((c) => c.method == 'setWebRequestObserved')
+                    .arguments
+                as Map)['events']
+            as List<Object?>;
+
+    List<Object?> delivered() {
+      final call = recordedCalls.lastWhere(
+        (c) => c.method == 'fireBackgroundEvent',
+      );
+      final a = call.arguments as Map;
+      expect(a['name'], 'webRequest.__batch');
+      expect(a['extensionId'], id);
+      return (jsonDecode(a['argsJson'] as String) as List).single as List;
+    }
+
+    Map<String, Object?> event(
+      String name,
+      String url, {
+      String type = 'main_frame',
+      Map<String, Object?> extra = const <String, Object?>{},
+    }) => <String, Object?>{
+      'name': name,
+      'appTabId': 'app-tab',
+      'details': <String, Object?>{
+        'requestId': '1',
+        'url': url,
+        'type': type,
+        ...extra,
+      },
+    };
+
+    test(
+      'delivers what matches each listener, where it has host access',
+      () async {
+        await setUpService();
+        await listen('addListener', <Object?>[
+          'doc1',
+          1,
+          'onBeforeRequest',
+          <String, Object?>{
+            'urls': <String>['<all_urls>'],
+            'types': <String>['main_frame'],
+          },
+          <String>['requestHeaders'],
+        ]);
+        await listen('addListener', <Object?>[
+          'doc1',
+          2,
+          'onErrorOccurred',
+          <String, Object?>{
+            'urls': <String>['https://*/*'],
+            'tabId': 7,
+          },
+        ]);
+        await listen('addListener', <Object?>[
+          'doc1',
+          3,
+          'onCompleted',
+          <String, Object?>{
+            'urls': <String>['https://*/*'],
+            'tabId': 8,
+          },
+        ]);
+        expect(observed(), <String>[
+          'onBeforeRequest',
+          'onCompleted',
+          'onErrorOccurred',
+        ]);
+
+        recordedCalls.clear();
+        final headers = <Map<String, String>>[
+          <String, String>{'name': 'Accept', 'value': 'text/html'},
+        ];
+        await nativeSends(<Map<String, Object?>>[
+          event(
+            'onBeforeRequest',
+            'https://sarah-rogue.me/',
+            extra: <String, Object?>{
+              'requestHeaders': headers,
+              'responseHeaders': headers,
+            },
+          ),
+          event(
+            'onBeforeRequest',
+            'https://sarah-rogue.me/i.png',
+            type: 'image',
+          ),
+          event('onErrorOccurred', 'https://other.test/x', type: 'script'),
+          event(
+            'onErrorOccurred',
+            'https://sarah-rogue.me/ad.js',
+            type: 'script',
+            extra: <String, Object?>{'error': 'net::ERR_BLOCKED_BY_CLIENT'},
+          ),
+          event('onCompleted', 'https://sarah-rogue.me/'),
+        ]);
+        expect(delivered(), <Object?>[
+          <Object?>[
+            1,
+            <String, Object?>{
+              'requestId': '1',
+              'url': 'https://sarah-rogue.me/',
+              'type': 'main_frame',
+              'requestHeaders': headers,
+              'tabId': 7,
+            },
+          ],
+          <Object?>[
+            2,
+            <String, Object?>{
+              'requestId': '1',
+              'url': 'https://sarah-rogue.me/ad.js',
+              'type': 'script',
+              'error': 'net::ERR_BLOCKED_BY_CLIENT',
+              'tabId': 7,
+            },
+          ],
+        ]);
+        expect(
+          recordedCalls.where((c) => c.method == 'fireBackgroundEvent'),
+          hasLength(1),
+        );
+        await service.dispose();
+      },
+    );
+
+    test('a new background page replaces the old one\'s listeners', () async {
+      await setUpService();
+      await listen('addListener', <Object?>[
+        'doc1',
+        1,
+        'onBeforeRequest',
+        <String, Object?>{
+          'urls': <String>['<all_urls>'],
+        },
+      ]);
+      await listen('addListener', <Object?>[
+        'doc2',
+        1,
+        'onCompleted',
+        <String, Object?>{
+          'urls': <String>['<all_urls>'],
+        },
+      ]);
+      expect(observed(), <String>['onCompleted']);
+      await listen('removeListener', <Object?>['doc2', 1]);
+      expect(observed(), isEmpty);
+
+      await listen('addListener', <Object?>[
+        'doc2',
+        2,
+        'onCompleted',
+        <String, Object?>{
+          'urls': <String>['<all_urls>'],
+        },
+      ]);
+      await service.uninstall(id);
+      expect(observed(), isEmpty);
+      await service.dispose();
+    });
+
+    test("refuses what Chrome refuses, with Chrome's errors", () async {
+      await setUpService();
+      await expectLater(
+        listen('addListener', <Object?>[
+          'doc1',
+          1,
+          'onCompleted',
+          <String, Object?>{
+            'urls': <String>['not a pattern'],
+          },
+        ]),
+        throwsA(
+          isA<ExtensionApiException>().having(
+            (e) => e.message,
+            'message',
+            "'not a pattern' is not a valid URL pattern.",
+          ),
+        ),
+      );
+      await service.dispose();
+
+      await setUpService(hosts: const <String>[]);
+      await expectLater(
+        listen('addListener', <Object?>[
+          'doc1',
+          1,
+          'onCompleted',
+          <String, Object?>{
+            'urls': <String>['<all_urls>'],
+          },
+        ]),
+        throwsA(
+          isA<ExtensionApiException>().having(
+            (e) => e.message,
+            'message',
+            'You need to request host permissions in the manifest file in '
+                'order to be notified about requests from the webRequest API.',
+          ),
+        ),
+      );
+      expect(
+        recordedCalls.where((c) => c.method == 'setWebRequestObserved'),
+        isEmpty,
+      );
+      await service.dispose();
+    });
+  });
+
   group('chrome.scripting', () {
     Uint8List crx({
       List<String> permissions = const <String>['scripting'],

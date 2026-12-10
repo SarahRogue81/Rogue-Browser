@@ -814,6 +814,99 @@ internal object ChromeShimSupport {
     };
   }
 
+  // chrome.webRequest: listeners are registered with Dart (with their
+  // filter), which sends this page the events that match them in batches,
+  // as [listenerId, details] pairs. Only watching: Chrome lets no MV3
+  // extension without policy install block requests.
+  var WEB_REQUEST_EVENTS = ['onBeforeRequest', 'onBeforeSendHeaders', 'onSendHeaders', 'onHeadersReceived',
+    'onAuthRequired', 'onResponseStarted', 'onBeforeRedirect', 'onCompleted', 'onErrorOccurred'];
+  var WEB_REQUEST_TYPES = ['main_frame', 'sub_frame', 'stylesheet', 'script', 'image', 'font', 'object',
+    'xmlhttprequest', 'ping', 'csp_report', 'media', 'websocket', 'webbundle', 'other'];
+  function makeWebRequestApi(callApi, generic) {
+    var doc = Math.random().toString(36).slice(2) + Date.now().toString(36);
+    var seq = 0;
+    var byId = {};
+    namedEvent('webRequest.__batch').addListener(function (batch) {
+      for (var i = 0; i < (batch || []).length; i++) {
+        var entry = byId[batch[i][0]];
+        if (!entry) continue;
+        try { entry.fn(batch[i][1]); } catch (e) { console.error(e); }
+      }
+    });
+    function register(name, entry, filter, spec) {
+      callApi('webRequest', 'addListener', { args: [doc, entry.id, name, filter, spec || []] })
+        .then(undefined, function (e) { console.error(e && e.message ? e.message : String(e)); });
+    }
+    function makeEvent(name) {
+      var list = [];
+      function signature() {
+        return 'Error in invocation of webRequest.' + name +
+          '.addListener(function callback, webRequest.RequestFilter filter, optional array extraInfoSpec): ';
+      }
+      return {
+        addListener: function (fn, filter, spec) {
+          if (typeof fn !== 'function') throw new TypeError(signature() + "No matching signature.");
+          if (!filter || typeof filter !== 'object') throw new TypeError(signature() + "No matching signature.");
+          if (!Array.isArray(filter.urls)) {
+            throw new TypeError(signature() + "Error at parameter 'filter': Missing required property 'urls'.");
+          }
+          if (filter.types !== undefined) {
+            if (!Array.isArray(filter.types)) throw new TypeError(signature() + "Error at parameter 'filter': Error at property 'types': Invalid type: expected array.");
+            for (var t = 0; t < filter.types.length; t++) {
+              if (WEB_REQUEST_TYPES.indexOf(filter.types[t]) === -1) {
+                throw new TypeError(signature() + "Error at parameter 'filter': Error at property 'types': Error at index " + t +
+                  ': Value must be one of ' + WEB_REQUEST_TYPES.join(', ') + '.');
+              }
+            }
+          }
+          if (spec !== undefined && !Array.isArray(spec)) throw new TypeError(signature() + "No matching signature.");
+          for (var k = 0; k < list.length; k++) if (list[k].fn === fn) return;
+          var entry = { fn: fn, id: ++seq };
+          list.push(entry);
+          if ((spec || []).indexOf('blocking') !== -1 || (spec || []).indexOf('asyncBlocking') !== -1) {
+            // Chrome: no webRequestBlocking (policy-installed only), no listener.
+            console.error('You do not have permission to use blocking webRequest listeners. ' +
+              'Be sure to declare the webRequestBlocking permission in your manifest. ' +
+              'Note that webRequestBlocking is only allowed for extensions that are installed using ExtensionInstallForcelist.');
+            return;
+          }
+          byId[entry.id] = entry;
+          var copy = { urls: filter.urls.slice() };
+          if (filter.types) copy.types = filter.types.slice();
+          if (typeof filter.tabId === 'number') copy.tabId = filter.tabId;
+          if (typeof filter.windowId === 'number') copy.windowId = filter.windowId;
+          register(name, entry, copy, spec);
+        },
+        removeListener: function (fn) {
+          for (var k = 0; k < list.length; k++) {
+            if (list[k].fn !== fn) continue;
+            var id = list[k].id;
+            list.splice(k, 1);
+            if (byId[id]) {
+              delete byId[id];
+              callApi('webRequest', 'removeListener', { args: [doc, id] }).then(undefined, function () {});
+            }
+            return;
+          }
+        },
+        hasListener: function (fn) {
+          for (var k = 0; k < list.length; k++) if (list[k].fn === fn) return true;
+          return false;
+        },
+        hasListeners: function () { return list.length > 0; }
+      };
+    }
+    var api = {
+      MAX_HANDLER_BEHAVIOR_CHANGED_CALLS_PER_10_MINUTES: 20,
+      handlerBehaviorChanged: generic('webRequest', 'handlerBehaviorChanged'),
+      ResourceType: {},
+      onActionIgnored: namedEvent('webRequest.onActionIgnored')
+    };
+    WEB_REQUEST_TYPES.forEach(function (t) { api.ResourceType[t.toUpperCase()] = t; });
+    WEB_REQUEST_EVENTS.forEach(function (name) { api[name] = makeEvent(name); });
+    return api;
+  }
+
   function invokeWithCallbackOrPromise(promiseFactory, callback, runtimeObj) {
     var promise = promiseFactory();
     if (typeof callback === 'function') {
@@ -1072,6 +1165,7 @@ internal object ChromeShimSupport {
       api.extension.inIncognitoContext = false;
       api.extension.getViews = function () { return []; };
     }
+    if (hasAny(perms, ['webRequest'])) api.webRequest = makeWebRequestApi(callApi, generic);
     if (api.scripting) {
       // A function can't cross to native as JSON: Chrome sends its source
       // (and its arguments) to the page, so this does too.
