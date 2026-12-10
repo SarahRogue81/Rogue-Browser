@@ -26,6 +26,7 @@ import androidx.webkit.WebViewFeature
 import io.github.sarahrogue81.rogue_browser.contracts.PageLifecycleHook
 import io.github.sarahrogue81.rogue_browser.extensions.ContentScriptBootstrap
 import io.github.sarahrogue81.rogue_browser.extensions.ContentScriptModuleLoader
+import io.github.sarahrogue81.rogue_browser.extensions.ExtensionPageLoader
 import io.github.sarahrogue81.rogue_browser.extensions.CwsInstallShim
 import io.github.sarahrogue81.rogue_browser.extensions.ExtensionCallerRegistry
 import io.github.sarahrogue81.rogue_browser.contracts.WebRequestHook
@@ -147,7 +148,10 @@ class RogueWebViewController(
             allowContentAccess = true
             allowFileAccess = false
         }
-        BrowserIdentity.apply(webView.settings, initialUserAgent, context)
+        ExtensionPageLoader.rememberUserAgent(
+            webView,
+            BrowserIdentity.apply(webView.settings, initialUserAgent, context),
+        )
 
         CookieManager.getInstance().apply {
             setAcceptCookie(true)
@@ -281,7 +285,10 @@ class RogueWebViewController(
             }
             "setUserAgent" -> {
                 val userAgent = call.argument<String>("userAgent") ?: DEFAULT_DESKTOP_USER_AGENT
-                BrowserIdentity.apply(webView.settings, userAgent, context)
+                ExtensionPageLoader.rememberUserAgent(
+                    webView,
+                    BrowserIdentity.apply(webView.settings, userAgent, context),
+                )
                 result.success(null)
             }
             "setProfileContext" -> {

@@ -26,6 +26,7 @@ private object SharedExtensionRuntime {
     val dnrInterceptor = DnrRequestInterceptor(assetServer = assetServer)
     val scriptBridge = ExtensionScriptBridge()
     val backgroundHost = ExtensionBackgroundHost(assetServer)
+    val pageLoader = io.github.sarahrogue81.rogue_browser.extensions.ExtensionPageLoader(scriptBridge)
 
     init {
         io.github.sarahrogue81.rogue_browser.extensions.ContentScriptModuleLoader.assetServer = assetServer
@@ -55,6 +56,7 @@ class RogueBrowserPlugin :
         ): WebResourceResponse? {
             return SharedExtensionRuntime.assetServer.intercept(webView, request, profileId)
                 ?: SharedExtensionRuntime.dnrInterceptor.intercept(webView, request, profileId)
+                ?: SharedExtensionRuntime.pageLoader.intercept(webView, request, profileId)
         }
 
         override fun onAppNavigation(webView: WebView, url: String) {

@@ -206,6 +206,14 @@ class ExtensionScriptBridge internal constructor(
         }
     }
 
+    /** IDs of the extensions with content scripts (JS or CSS) for [url] in [profileId]. */
+    fun contentScriptExtensionIds(profileId: String, url: String): List<String> {
+        val extensions = extensionsByProfile[profileId] ?: return emptyList()
+        return extensions.filter { ext ->
+            ext.contentScripts.any { (it.jsFiles.isNotEmpty() || it.cssFiles.isNotEmpty()) && matchesContentScript(it, url) }
+        }.map { it.id.lowercase(Locale.ROOT) }
+    }
+
     private fun matchesContentScript(script: ContentScriptConfig, url: String): Boolean {
         val included = script.matches.any { ExtensionPatternMatcher.matchesPattern(it, url) }
         if (!included) return false

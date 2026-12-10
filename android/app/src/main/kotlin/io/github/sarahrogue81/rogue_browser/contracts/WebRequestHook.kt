@@ -6,8 +6,9 @@ import android.webkit.WebView
 
 /**
  * Synchronous request interception hook evaluated in WebViewClient.shouldInterceptRequest.
- * Implementations MUST be thread-safe and non-blocking (never await Dart platform channels),
- * because Android WebView invokes shouldInterceptRequest on a background thread.
+ * Implementations MUST be thread-safe and never await Dart platform channels, because
+ * Android WebView invokes shouldInterceptRequest on a background thread. Blocking network
+ * I/O is allowed: that is what WebView expects of a hook that serves the response itself.
  */
 interface WebRequestHook {
     fun intercept(
