@@ -26,6 +26,7 @@ import androidx.webkit.WebViewFeature
 import io.github.sarahrogue81.rogue_browser.contracts.PageLifecycleHook
 import io.github.sarahrogue81.rogue_browser.extensions.ContentScriptBootstrap
 import io.github.sarahrogue81.rogue_browser.extensions.ContentScriptModuleLoader
+import io.github.sarahrogue81.rogue_browser.extensions.FormPostBodies
 import io.github.sarahrogue81.rogue_browser.extensions.ExtensionPageLoader
 import io.github.sarahrogue81.rogue_browser.extensions.CwsInstallShim
 import io.github.sarahrogue81.rogue_browser.extensions.ExtensionCallerRegistry
@@ -750,6 +751,12 @@ class RogueWebViewController(
         val msg = try {
             JSONObject(data)
         } catch (_: Exception) {
+            return
+        }
+        if (msg.optString("k") == "form") {
+            // A POST form submission of the top document (no token: it's
+            // the page's own navigation, which the page could make anyway).
+            if (isMainFrame) FormPostBodies.recordReport(webView, msg, sourceOrigin)
             return
         }
         val caller = callers.resolve(

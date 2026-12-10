@@ -55,6 +55,11 @@ import org.json.JSONObject
  *    same private globals. Page CSP doesn't apply (Chrome exempts extension
  *    resources) and the page's module map never holds these modules.
  *
+ * The bootstrap also reports the top document's POST form submissions
+ * (action and entry list, from the browser's `formdata` event) to native,
+ * which WebView otherwise never shows a navigation's body; see
+ * [FormPostBodies]. Bodies are held in memory only, briefly.
+ *
  * What remains: the content script's own code still uses the page's
  * built-ins and DOM, so anything it passes to them (or reads from a data
  * object through a property the page defined on `Object.prototype`) is
@@ -157,6 +162,148 @@ internal object ContentScriptBootstrap {
     StringCtor: StringCtor, isArray: isArray, TypeErrorCtor: TypeErrorCtor
   };
   try { delete W.$CHANNEL_NAME; } catch (e) {}
+  watchFormPosts();
+
+  // POST form submissions of the top document, for native (FormPostBodies):
+  // WebView never shows the app a navigation's body. The browser fires
+  // `formdata` while it submits (after a `submit` that wasn't cancelled, and
+  // for form.submit() too); its FormData is complete once the event's
+  // listeners have run, so it is read in a task after. Only what Chrome
+  // would send is reported; anything this can't reproduce exactly is
+  // reported as skipped, and WebView sends that request itself.
+  function watchFormPosts() {
+    if (typeof channelPost !== 'function' || W.top !== W) return;
+    var g;
+    try {
+      var getter = function (proto, name) {
+        var d = O.getOwnPropertyDescriptor(proto, name);
+        if (!d || typeof d.get !== 'function') throw new TypeErrorCtor(name);
+        return d.get;
+      };
+      var F = W.HTMLFormElement.prototype;
+      var B = W.HTMLButtonElement.prototype;
+      var I = W.HTMLInputElement.prototype;
+      var FD = W.FormData;
+      var entriesFn = FD.prototype.entries;
+      g = {
+        __proto__: null,
+        listen: W.EventTarget.prototype.addEventListener,
+        target: getter(W.Event.prototype, 'target'),
+        formData: getter(W.FormDataEvent.prototype, 'formData'),
+        submitter: getter(W.SubmitEvent.prototype, 'submitter'),
+        entries: entriesFn,
+        next: O.getPrototypeOf(apply(entriesFn, new FD(), [])).next,
+        action: getter(F, 'action'),
+        method: getter(F, 'method'),
+        enctype: getter(F, 'enctype'),
+        formTarget: getter(F, 'target'),
+        acceptCharset: getter(F, 'acceptCharset'),
+        button: { __proto__: null, formaction: getter(B, 'formAction'), formmethod: getter(B, 'formMethod'),
+          formenctype: getter(B, 'formEnctype'), formtarget: getter(B, 'formTarget') },
+        input: { __proto__: null, formaction: getter(I, 'formAction'), formmethod: getter(I, 'formMethod'),
+          formenctype: getter(I, 'formEnctype'), formtarget: getter(I, 'formTarget') },
+        inputType: getter(I, 'type'),
+        hasAttribute: W.Element.prototype.hasAttribute,
+        getAttribute: W.Element.prototype.getAttribute,
+        querySelector: W.Document.prototype.querySelector,
+        characterSet: getter(W.Document.prototype, 'characterSet'),
+        fileName: getter(W.File.prototype, 'name'),
+        blobSize: getter(W.Blob.prototype, 'size'),
+        blobType: getter(W.Blob.prototype, 'type'),
+        toLower: StringCtor.prototype.toLowerCase,
+        trim: StringCtor.prototype.trim,
+        split: StringCtor.prototype.split,
+        doc: W.document
+      };
+    } catch (e) {
+      return;
+    }
+    function call(fn, self, args) { return apply(fn, self, args || []); }
+    function lower(s) { return call(g.toLower, StringCtor(s)); }
+    // A submit button's formaction/formmethod/formenctype/formtarget, if set.
+    function override(submitter, attr) {
+      if (!submitter || !call(g.hasAttribute, submitter, [attr])) return undefined;
+      try { return call(g.button[attr], submitter); } catch (e) {}
+      try { return call(g.input[attr], submitter); } catch (e) {}
+      return undefined;
+    }
+    function isImageButton(el) {
+      try { return lower(call(g.inputType, el)) === 'image'; } catch (e) { return false; }
+    }
+    function isUtf8(form) {
+      var accept = call(g.trim, StringCtor(call(g.acceptCharset, form)));
+      if (accept !== '') {
+        // The first charset listed wins, as in Chromium.
+        var first = lower(call(g.split, accept, [/[\s,]+/])[0]);
+        return first === 'utf-8' || first === 'utf8' || first === 'unicode-1-1-utf-8';
+      }
+      return call(g.characterSet, g.doc) === 'UTF-8';
+    }
+    function navigatesThisWindow(form, submitter) {
+      var t = override(submitter, 'formtarget');
+      if (t === undefined) t = call(g.formTarget, form);
+      if (t === '') {
+        var base = call(g.querySelector, g.doc, ['base[target]']);
+        if (base) t = call(g.getAttribute, base, ['target']) || '';
+      }
+      t = lower(t);
+      return t === '' || t === '_self' || t === '_top' || t === '_parent';
+    }
+    function report(form, fd, submitter) {
+      var method = override(submitter, 'formmethod');
+      if (method === undefined) method = call(g.method, form);
+      if (lower(method) !== 'post' || !navigatesThisWindow(form, submitter)) return;
+      var action = override(submitter, 'formaction');
+      if (action === undefined) action = call(g.action, form);
+      var enctype = override(submitter, 'formenctype');
+      if (enctype === undefined) enctype = call(g.enctype, form);
+      var msg = { k: 'form', action: StringCtor(action) };
+      var skip = isImageButton(submitter) || !isUtf8(form);
+      var list = [];
+      if (!skip) {
+        try {
+          var it = call(g.entries, fd);
+          for (;;) {
+            var r = call(g.next, it);
+            if (r.done) break;
+            var name = r.value[0];
+            var value = r.value[1];
+            if (typeof value === 'string') {
+              list[list.length] = [name, value];
+            } else {
+              var size = call(g.blobSize, value);
+              if (size !== 0 && lower(enctype) === 'multipart/form-data') { skip = true; break; }
+              list[list.length] = [name, { f: call(g.fileName, value), t: call(g.blobType, value), s: size }];
+            }
+          }
+        } catch (e) {
+          skip = true;
+        }
+      }
+      if (skip) {
+        msg.skip = true;
+      } else {
+        msg.enctype = lower(enctype);
+        msg.entries = list;
+      }
+      try { apply(channelPost, channel, [toJson(msg)]); } catch (e) {}
+    }
+    var lastForm = null;
+    var lastSubmitter = null;
+    call(g.listen, W, ['submit', function (ev) {
+      if (!ev.isTrusted) return;
+      lastForm = call(g.target, ev);
+      lastSubmitter = call(g.submitter, ev);
+      apply(setTimeoutFn, W, [function () { lastForm = null; lastSubmitter = null; }, 0]);
+    }, true]);
+    call(g.listen, W, ['formdata', function (ev) {
+      if (!ev.isTrusted) return;
+      var form = call(g.target, ev);
+      var fd = call(g.formData, ev);
+      var submitter = form === lastForm ? lastSubmitter : null;
+      apply(setTimeoutFn, W, [function () { report(form, fd, submitter); }, 0]);
+    }, true]);
+  }
 
   function hidden(value) {
     return { __proto__: null, value: value, writable: false, enumerable: false, configurable: false };
