@@ -128,6 +128,7 @@ sealed class WebViewEvent {
           method: map['method'] as String? ?? '',
           args: _parseArgs(map['args'], map['argsJson']),
           pageUrl: map['pageUrl'] as String?,
+          frameId: (map['frameId'] as num?)?.toInt() ?? 0,
         );
       case 'onFullscreenChanged':
         return FullscreenChangedEvent(map['isFullscreen'] as bool? ?? false);
@@ -281,6 +282,7 @@ final class ExtensionApiCallEvent extends WebViewEvent {
     required this.method,
     this.args = const <String, dynamic>{},
     this.pageUrl,
+    this.frameId = 0,
   });
 
   final String requestId;
@@ -291,6 +293,10 @@ final class ExtensionApiCallEvent extends WebViewEvent {
 
   /// URL of the page that made the call, as reported by the native WebView.
   final String? pageUrl;
+
+  /// 0: the tab's top document; otherwise the frame of an extension page
+  /// shown inside it.
+  final int frameId;
 }
 
 final class FullscreenChangedEvent extends WebViewEvent {

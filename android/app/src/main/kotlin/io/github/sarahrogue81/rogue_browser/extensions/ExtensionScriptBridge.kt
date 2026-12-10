@@ -364,7 +364,13 @@ class ExtensionScriptBridge internal constructor(
             })();
             """.trimIndent()
         }
-        return Injection.Ready(listOf(js), isolated = false)
+        // User CSS reaches into shadow trees, as Chrome's does (see UserStyleSheets).
+        val script = if (origin == "USER") {
+            UserStyleSheets.injectionJs("${ext.id.lowercase(Locale.ROOT)}:$digest", text, remove, js)
+        } else {
+            js
+        }
+        return Injection.Ready(listOf(script), isolated = false)
     }
 
     /** IDs of the extensions with content scripts (JS or CSS) for [url] in [profileId]. */
@@ -1337,6 +1343,7 @@ internal object ChromeShimSupport {
         manifestJson: String,
         token: String?,
         i18nJson: String? = null,
+        inFrame: Boolean = false,
     ): String {
         val factory = buildChromeApiFactoryJs()
         val idQuoted = JSONObject.quote(extensionId).replace("</", "<\\/")
@@ -1348,10 +1355,58 @@ $factory
   var api = window.__rogueCreateChromeApi($idQuoted, $manifestLiteral, $tokenLiteral, ${ExtensionI18nSupport.literal(i18nJson)});
   window.chrome = api;
   window.__rogueChromeShimReady = true;
+  // Chrome's extension pages are secure contexts; WebView doesn't know the
+  // chrome-extension: scheme and treats them as insecure, so it leaves out
+  // what only secure contexts get. crypto.randomUUID needs nothing more
+  // than getRandomValues, so it is given here (a version 4 UUID).
+  var cryptoObj = window.crypto;
+  if (cryptoObj && typeof cryptoObj.randomUUID !== 'function' && typeof cryptoObj.getRandomValues === 'function') {
+    cryptoObj.randomUUID = function randomUUID() {
+      var b = cryptoObj.getRandomValues(new Uint8Array(16));
+      b[6] = (b[6] & 0x0f) | 0x40;
+      b[8] = (b[8] & 0x3f) | 0x80;
+      var h = '';
+      for (var i = 0; i < 16; i++) h += (b[i] < 16 ? '0' : '') + b[i].toString(16);
+      return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
+    };
+  }
   // WebView's fetch rejects the chrome-extension: scheme ("URL scheme is
   // not supported"); Chrome serves an extension page its own files (and
   // other extensions' web_accessible_resources). Native reads them.
   var token = $tokenLiteral;
+  // In a frame, native can't run script here, so this page collects its
+  // answers itself while any call is waiting.
+  if (${if (inFrame) "true" else "false"} && token) {
+    var frameBridge = window.__rogueNative;
+    var pendingApiCalls = window.__roguePendingApiCalls || {};
+    var polling = false;
+    var pollAnswers = function () {
+      var raw = '[]';
+      try { raw = frameBridge.pollExtensionFrame(token); } catch (e) {}
+      var answers = [];
+      try { answers = JSON.parse(raw || '[]'); } catch (e) {}
+      for (var i = 0; i < answers.length; i++) {
+        var a = answers[i];
+        window.__rogueResolveExtensionCall(a.id, a.result, a.error === undefined ? null : a.error);
+      }
+    };
+    var poll = function () {
+      if (polling) return;
+      polling = true;
+      var tick = function () {
+        pollAnswers();
+        if (Object.keys(pendingApiCalls).length === 0) { polling = false; return; }
+        setTimeout(tick, 16);
+      };
+      setTimeout(tick, 0);
+    };
+    var callNative = window.__rogueCallExtensionApi;
+    window.__rogueCallExtensionApi = function () {
+      var p = callNative.apply(this, arguments);
+      poll();
+      return p;
+    };
+  }
   var nativeFetch = window.fetch;
   if (token && typeof nativeFetch === 'function') {
     var RequestCtor = window.Request;

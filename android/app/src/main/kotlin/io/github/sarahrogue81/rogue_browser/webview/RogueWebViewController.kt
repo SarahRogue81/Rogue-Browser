@@ -29,6 +29,7 @@ import io.github.sarahrogue81.rogue_browser.extensions.ContentScriptBootstrap
 import io.github.sarahrogue81.rogue_browser.extensions.ChromeShimSupport
 import io.github.sarahrogue81.rogue_browser.extensions.ContentScriptModuleLoader
 import io.github.sarahrogue81.rogue_browser.extensions.ExtensionScriptBridge
+import io.github.sarahrogue81.rogue_browser.extensions.UserStyleSheets
 import io.github.sarahrogue81.rogue_browser.extensions.ExtensionScriptInjector
 import io.github.sarahrogue81.rogue_browser.extensions.WebRequestObserver
 import io.github.sarahrogue81.rogue_browser.extensions.FormPostBodies
@@ -764,11 +765,12 @@ class RogueWebViewController(
         }
     }
 
-    /** See [PageIdentity]. */
+    /** See [PageIdentity] and [UserStyleSheets]. */
     private fun installPageIdentity() {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
         try {
             WebViewCompat.addDocumentStartJavaScript(webView, PageIdentity.JS, setOf("*"))
+            WebViewCompat.addDocumentStartJavaScript(webView, UserStyleSheets.JS, setOf("*"))
         } catch (_: Exception) {
         }
     }
@@ -1024,6 +1026,10 @@ class RogueWebViewController(
                 if (disposed) return@post
                 val result = resource?.let { serializeForJs(it.toAnswer()) } ?: "null"
                 val error = if (resource == null) JSONObject.quote("Failed to fetch") else "null"
+                if (caller.frameId != 0) {
+                    callers.queueFrameReply(webView, caller, frameReplyJson(jsRequestId, result, error))
+                    return@post
+                }
                 webView.evaluateJavascript(
                     "window.__rogueResolveExtensionCall && window.__rogueResolveExtensionCall(" +
                         "${JSONObject.quote(jsRequestId)}, $result, $error);",
@@ -1050,9 +1056,14 @@ class RogueWebViewController(
                 "method" to method,
                 "argsJson" to argsJson,
                 "pageUrl" to caller.pageUrl,
+                "frameId" to caller.frameId,
             ),
         )
     }
+
+    /** An answer for a framed extension page's poll ([result], [error]: JS literals). */
+    private fun frameReplyJson(jsRequestId: String, result: String, error: String): String =
+        "{\"id\":${JSONObject.quote(jsRequestId)},\"result\":$result,\"error\":$error}"
 
     /** Dart's answer to a call, delivered only to the caller that made it. */
     private fun respondExtensionCall(requestId: String, value: Any?, error: String?) {
@@ -1067,6 +1078,14 @@ class RogueWebViewController(
             ExtensionCallerRegistry.Kind.EXTENSION_PAGE -> {
                 val resultLiteral = serializeForJs(value)
                 val errorLiteral = if (error != null) JSONObject.quote(error) else "null"
+                if (call.caller.frameId != 0) {
+                    callers.queueFrameReply(
+                        webView,
+                        call.caller,
+                        frameReplyJson(call.jsRequestId, resultLiteral, errorLiteral),
+                    )
+                    return
+                }
                 "window.__rogueResolveExtensionCall && window.__rogueResolveExtensionCall(" +
                     "${JSONObject.quote(call.jsRequestId)}, $resultLiteral, $errorLiteral);"
             }
@@ -1185,6 +1204,14 @@ class RogueWebViewController(
                 )
             }
         }
+
+        /**
+         * The answers waiting for an extension page in a frame (see
+         * ExtensionCallerRegistry.Caller.frameId), as a JSON array. Answered
+         * at once, from the registry, on the caller's thread.
+         */
+        @JavascriptInterface
+        fun pollExtensionFrame(token: String?): String = callers.takeFrameReplies(webView, token)
 
         @JavascriptInterface
         fun notifyMediaState(stateJson: String?) {

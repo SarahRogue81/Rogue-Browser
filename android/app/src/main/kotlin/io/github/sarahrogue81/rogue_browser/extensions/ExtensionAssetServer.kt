@@ -101,6 +101,7 @@ class ExtensionAssetServer internal constructor(
             isMainFrame = request.isForMainFrame,
             viewKey = webView,
             fetchDest = DnrRequestInterceptor.fetchDestFromHeaders(headers),
+            accept = headers?.entries?.firstOrNull { it.key.equals("Accept", ignoreCase = true) }?.value,
         )
     }
 
@@ -116,6 +117,7 @@ class ExtensionAssetServer internal constructor(
         isMainFrame: Boolean = true,
         viewKey: Any? = null,
         fetchDest: String? = null,
+        accept: String? = null,
     ): WebResourceResponse? {
         val uri = try {
             Uri.parse(url)
@@ -185,14 +187,17 @@ class ExtensionAssetServer internal constructor(
         // Only a page gets the chrome API: HTML fetched as data (a web
         // page or content script fetch()ing a web-accessible template) is
         // served as it is, as in Chrome.
-        val isDocument = generatedHtml != null ||
+        val isDocument = generatedHtml != null || isFrameLoad(isMainFrame, fetchDest, accept) ||
             isDocumentLoad(isMainFrame, fetchDest, initiatorUrl, entry.extensionId)
         if (mimeType == "text/html" && entry.manifestJson != null && isDocument) {
             val html = generatedHtml ?: target.readText(Charsets.UTF_8)
             // Only a document gets a token: a web page that fetch()es a
-            // web-accessible HTML file must not read one out of it.
+            // web-accessible HTML file must not read one out of it. A frame's
+            // document is served without CORS, so a page that fetch()es it
+            // anyway gets a response it can't read.
+            if (!isMainFrame && viewKey != null) navigationGuard.noteExtensionFrame(viewKey, entry.extensionId)
             val token = if (viewKey != null) {
-                callers.issuePageToken(viewKey, entry.extensionId, url)
+                callers.issuePageToken(viewKey, entry.extensionId, url, inFrame = !isMainFrame)
             } else {
                 null
             }
@@ -201,6 +206,7 @@ class ExtensionAssetServer internal constructor(
                 manifestJson = entry.manifestJson,
                 token = token,
                 i18nJson = entry.i18nJson,
+                inFrame = !isMainFrame,
             )
             val injectedHtml = injectHeadShim(html, shimJs)
             val bytes = injectedHtml.toByteArray(Charsets.UTF_8)
@@ -209,7 +215,7 @@ class ExtensionAssetServer internal constructor(
                 "utf-8",
                 200,
                 "OK",
-                headers,
+                if (isMainFrame) headers else mapOf("Cache-Control" to "no-store"),
                 ByteArrayInputStream(bytes),
             )
         }
@@ -305,6 +311,13 @@ class ExtensionAssetServer internal constructor(
             if (ownPage &&
                 (initiator == null || !isWebOrOtherExtension(initiator.scheme))
             ) {
+                return true
+            }
+            // The extension's page in a frame of this view (such as uBlock
+            // Origin Lite's element picker on a web page) loading its own
+            // files: WebView names no initiator for them, as for its own
+            // top-level page. A web page's requests usually carry a Referer.
+            if (initiator == null && navigationGuard.hasExtensionFrame(viewKey, entry.extensionId)) {
                 return true
             }
         }
@@ -437,6 +450,27 @@ class ExtensionAssetServer internal constructor(
     internal companion object {
         /** web_accessible_resources match patterns that cover every site. */
         private val ALL_SITES_PATTERNS = setOf("<all_urls>", "*://*/*")
+
+        /**
+         * Whether an extension page is being loaded into a frame (of a web
+         * page, such as uBlock Origin Lite's element picker, or of another
+         * page). WebView gives a frame's request no `Sec-Fetch-Dest`,
+         * `Origin` or `Referer`; it shows by asking for HTML, which a page's
+         * fetch() may also claim, so such documents are served without
+         * CORS (see the caller): the page can't read them.
+         */
+        fun isFrameLoad(
+            isMainFrame: Boolean,
+            fetchDest: String?,
+            accept: String?,
+        ): Boolean {
+            if (isMainFrame) return false
+            return when (fetchDest?.trim()?.lowercase(Locale.ROOT)) {
+                "iframe", "frame" -> true
+                null, "" -> accept?.trim()?.lowercase(Locale.ROOT)?.startsWith("text/html") == true
+                else -> false
+            }
+        }
 
         /**
          * Whether a request for an extension HTML page loads it as a document

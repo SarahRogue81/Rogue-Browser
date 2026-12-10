@@ -37,8 +37,8 @@ class ExtensionPageShimTest {
     @After
     fun tearDown() = ctx.close()
 
-    private fun loadShim(t: String?) {
-        ctx.eval("js", ChromeShimSupport.buildExtensionShimJs(ext, """{"name":"X"}""", t))
+    private fun loadShim(t: String?, inFrame: Boolean = false) {
+        ctx.eval("js", ChromeShimSupport.buildExtensionShimJs(ext, """{"name":"X"}""", t, inFrame = inFrame))
     }
 
     @Test
@@ -261,5 +261,59 @@ class ExtensionPageShimTest {
         assertFalse(ctx.eval("js", "typeof window.__rogueNative.postExtensionMessage === 'function'").asBoolean())
         assertFalse(ChromeShimSupport.buildChromeApiFactoryJs().contains("postExtensionMessage"))
         assertFalse(ChromeShimSupport.buildChromeApiFactoryJs().contains("RogueExtensionBridge"))
+    }
+
+    @Test
+    fun aFramedPagePollsForItsAnswersWhileCallsWait() {
+        val polls = mutableListOf<String>()
+        val answers = ArrayDeque<String>()
+        ctx.getBindings("js").putMember(
+            "nativePoll",
+            ProxyExecutable { args -> polls.add(args[0].toString()); answers.removeFirstOrNull() ?: "[]" },
+        )
+        ctx.eval(
+            "js",
+            """
+            window.__rogueNative.pollExtensionFrame = function (t) { return nativePoll(t); };
+            var timers = [];
+            window.setTimeout = function (f) { timers.push(f); return timers.length; };
+            window.runTimers = function () { var t = timers; timers = []; t.forEach(function (f) { f(); }); return timers.length; };
+            """.trimIndent(),
+        )
+        loadShim(token, inFrame = true)
+        ctx.eval("js", "chrome.runtime.sendMessage({ what: 'toolOverlayPairing' }).then(function (r) { report('paired', r.password); });")
+        assertEquals(1, calls.size)
+        val id = org.json.JSONObject.quote(calls[0][1])
+        // Nothing yet: it keeps asking.
+        assertEquals(1, ctx.eval("js", "runTimers()").asInt())
+        answers.add("[{\"id\":$id,\"result\":{\"password\":\"pw\"},\"error\":null}]")
+        // The answer comes: the call resolves and the polling stops.
+        assertEquals(0, ctx.eval("js", "runTimers()").asInt())
+        assertEquals(listOf("paired | pw"), reported)
+        assertTrue(polls.isNotEmpty() && polls.all { it == token })
+    }
+
+    @Test
+    fun aTopLevelPageDoesNotPoll() {
+        ctx.eval("js", "window.__rogueNative.pollExtensionFrame = function () { report('polled'); return '[]'; }; window.setTimeout = function (f) { f(); };")
+        loadShim(token)
+        ctx.eval("js", "chrome.runtime.sendMessage({})")
+        assertTrue(reported.isEmpty())
+    }
+
+    @Test
+    fun cryptoRandomUuidIsGivenWhenTheInsecureContextLacksIt() {
+        ctx.eval(
+            "js",
+            """
+            var n = 0;
+            window.crypto = { getRandomValues: function (a) { for (var i = 0; i < a.length; i++) a[i] = (n++ * 37) & 255; return a; } };
+            """.trimIndent(),
+        )
+        loadShim(token)
+        val a = ctx.eval("js", "crypto.randomUUID()").asString()
+        val b = ctx.eval("js", "crypto.randomUUID()").asString()
+        assertTrue(a, a.matches(Regex("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")))
+        assertTrue(a != b)
     }
 }

@@ -975,6 +975,7 @@ class ExtensionService implements ExtensionServicePort {
     Map<String, dynamic> args = const <String, dynamic>{},
     String? callerUrl,
     String? callerTabId,
+    int callerFrameId = 0,
   }) =>
       _dispatchApiCall(
         extensionId: extensionId,
@@ -984,6 +985,7 @@ class ExtensionService implements ExtensionServicePort {
         args: args,
         callerUrl: callerUrl,
         callerTabId: callerTabId,
+        callerFrameId: callerFrameId,
         fromBackground: false,
       );
 
@@ -1074,6 +1076,7 @@ class ExtensionService implements ExtensionServicePort {
     required Map<String, dynamic> args,
     required String? callerUrl,
     required String? callerTabId,
+    int callerFrameId = 0,
     required bool fromBackground,
   }) async {
     final record = _findRecord(extensionId);
@@ -1124,6 +1127,7 @@ class ExtensionService implements ExtensionServicePort {
           args,
           callerUrl: callerUrl,
           callerTabId: callerTabId,
+          callerFrameId: callerFrameId,
           fromBackground: fromBackground,
         );
       case 'tabs':
@@ -2848,6 +2852,7 @@ class ExtensionService implements ExtensionServicePort {
     Map<String, dynamic> args, {
     String? callerUrl,
     String? callerTabId,
+    int callerFrameId = 0,
     bool fromBackground = false,
   }) async {
     switch (method) {
@@ -2883,6 +2888,7 @@ class ExtensionService implements ExtensionServicePort {
           args,
           callerUrl: callerUrl,
           callerTabId: callerTabId,
+          callerFrameId: callerFrameId,
           fromBackground: fromBackground,
         );
 
@@ -2957,6 +2963,7 @@ class ExtensionService implements ExtensionServicePort {
     Map<String, dynamic> args, {
     required String? callerUrl,
     required String? callerTabId,
+    int callerFrameId = 0,
     required bool fromBackground,
   }) async {
     final message = args['message'];
@@ -2985,7 +2992,8 @@ class ExtensionService implements ExtensionServicePort {
       final tab = await _tabDelegate.describeTab(profileId, callerTabId);
       if (tab != null) {
         sender['tab'] = tab;
-        sender['frameId'] = 0;
+        // An extension page in a frame has its own frame ID, as in Chrome.
+        sender['frameId'] = callerFrameId;
       }
     }
     sender['documentLifecycle'] = 'active';

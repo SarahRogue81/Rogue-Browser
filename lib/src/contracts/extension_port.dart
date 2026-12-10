@@ -99,6 +99,10 @@ abstract interface class ExtensionServicePort {
     /// The app's ID of the tab the calling page is in, when it is in one
     /// (it becomes `sender.tab` for runtime messages).
     String? callerTabId,
+
+    /// The calling page's frame in that tab: 0 for the top document, or an
+    /// extension page's frame inside it (`sender.frameId`).
+    int callerFrameId = 0,
   });
   Future<void> syncNative(String profileId);
   String? resolveExtensionAssetUrl(String extensionId, String relativePath);

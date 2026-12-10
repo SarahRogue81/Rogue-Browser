@@ -24,6 +24,9 @@ internal class ExtensionNavigationGuard {
 
         /** Extension whose page is the current top-level document, if any. */
         var mainFrameExtensionId: String? = null
+
+        /** Extensions with a page in a frame of the current top-level document. */
+        val framedExtensionIds = HashSet<String>()
     }
 
     private val states = WeakHashMap<Any, ViewState>()
@@ -38,8 +41,21 @@ internal class ExtensionNavigationGuard {
 
     /** A top-level request for a non-extension URL: the extension page is gone. */
     fun noteWebMainFrame(view: Any) {
-        synchronized(states) { states[view]?.mainFrameExtensionId = null }
+        synchronized(states) {
+            val s = states[view] ?: return
+            s.mainFrameExtensionId = null
+            s.framedExtensionIds.clear()
+        }
     }
+
+    /** The asset server served a page of [extensionId] as a frame's document in [view]. */
+    fun noteExtensionFrame(view: Any, extensionId: String) {
+        synchronized(states) { state(view).framedExtensionIds.add(extensionId.lowercase(Locale.ROOT)) }
+    }
+
+    /** Whether a page of [extensionId] is in a frame of [view]'s current document. */
+    fun hasExtensionFrame(view: Any, extensionId: String): Boolean =
+        synchronized(states) { states[view]?.framedExtensionIds?.contains(extensionId.lowercase(Locale.ROOT)) == true }
 
     fun isAllowedMainFrame(view: Any, url: String): Boolean {
         val key = navigationKey(url) ?: return false
@@ -55,6 +71,7 @@ internal class ExtensionNavigationGuard {
         synchronized(states) {
             val s = state(view)
             s.mainFrameExtensionId = extensionId.lowercase(Locale.ROOT)
+            s.framedExtensionIds.clear()
             if (key != null) remember(s, key)
         }
     }
