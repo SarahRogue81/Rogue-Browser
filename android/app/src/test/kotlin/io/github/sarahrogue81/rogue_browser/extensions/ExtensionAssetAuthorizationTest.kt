@@ -176,4 +176,30 @@ class ExtensionAssetAuthorizationTest {
         assertNull(ExtensionNavigationGuard.navigationKey("https://sarah-rogue.me/"))
         assertNull(ExtensionNavigationGuard.navigationKey("chrome-extension:///x"))
     }
+
+    @Test
+    fun anExtensionPageInAWebPagesFrameLoadsItsOwnFiles() {
+        // uBlock Origin Lite's element picker: a web-accessible page in a
+        // frame of a web page, whose scripts WebView requests naming no one.
+        server.navigationGuard.noteWebMainFrame(tab)
+        assertFalse(allowed("js/zapper-ui.js", mainFrame = false))
+        server.navigationGuard.noteExtensionFrame(tab, ext.uppercase())
+        assertTrue(allowed("js/zapper-ui.js", mainFrame = false))
+        // A web page naming itself still gets only what it may.
+        assertFalse(allowed("js/zapper-ui.js", initiator = "https://sarah-rogue.me/", mainFrame = false))
+        assertFalse(allowed("js/zapper-ui.js", mainFrame = false, view = otherTab))
+        // The next page of the tab starts without the frame.
+        server.navigationGuard.noteWebMainFrame(tab)
+        assertFalse(allowed("js/zapper-ui.js", mainFrame = false))
+    }
+
+    @Test
+    fun aFramesDocumentLoadIsToldFromAFetch() {
+        assertTrue(ExtensionAssetServer.isFrameLoad(false, "iframe", null))
+        assertTrue(ExtensionAssetServer.isFrameLoad(false, null, "text/html,application/xhtml+xml"))
+        assertFalse(ExtensionAssetServer.isFrameLoad(true, "iframe", "text/html"))
+        assertFalse(ExtensionAssetServer.isFrameLoad(false, "script", "text/html"))
+        assertFalse(ExtensionAssetServer.isFrameLoad(false, null, "*/*"))
+        assertFalse(ExtensionAssetServer.isFrameLoad(false, null, null))
+    }
 }

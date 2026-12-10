@@ -36,6 +36,12 @@ internal class ExtensionCallerRegistry(
         val extensionId: String,
         val pageUrl: String,
         val kind: Kind,
+        /**
+         * 0: the top document. Otherwise an extension page in a frame (of a
+         * web page or another page): WebView can't run script in a frame,
+         * so its answers wait in [ViewState.frameReplies] until it asks.
+         */
+        val frameId: Int = 0,
     )
 
     /** A call waiting for Dart's answer, routed back to the caller that made it. */
@@ -54,6 +60,10 @@ internal class ExtensionCallerRegistry(
         /** Extension-page tokens, oldest first. */
         val pageTokens = LinkedHashMap<String, Caller>()
         val pending = LinkedHashMap<String, PendingCall>()
+
+        /** Answers for extension pages in frames, by token, as JSON objects. */
+        val frameReplies = HashMap<String, MutableList<String>>()
+        var nextFrameId = 1
     }
 
     private val states = WeakHashMap<Any, ViewState>()
@@ -108,20 +118,47 @@ internal class ExtensionCallerRegistry(
     fun contentScriptCaller(view: Any, extensionId: String): Caller? =
         synchronized(states) { states[view]?.contentScripts?.get(extensionId.lowercase(Locale.ROOT)) }
 
-    /** A token for an extension page about to be served as a document in [view]. */
-    fun issuePageToken(view: Any, extensionId: String, pageUrl: String): String {
-        val caller = Caller(newToken(), extensionId.lowercase(Locale.ROOT), pageUrl, Kind.EXTENSION_PAGE)
+    /**
+     * A token for an extension page about to be served as a document in
+     * [view]; [inFrame]: as a frame's document, which gets a frame ID.
+     */
+    fun issuePageToken(view: Any, extensionId: String, pageUrl: String, inFrame: Boolean = false): String {
         synchronized(states) {
             val s = state(view)
+            val frameId = if (inFrame) s.nextFrameId++ else 0
+            val caller = Caller(newToken(), extensionId.lowercase(Locale.ROOT), pageUrl, Kind.EXTENSION_PAGE, frameId)
             s.pageTokens[caller.token] = caller
             s.byToken[caller.token] = caller
             while (s.pageTokens.size > MAX_PAGE_TOKENS_PER_VIEW) {
                 val oldest = s.pageTokens.keys.first()
                 s.pageTokens.remove(oldest)
                 s.byToken.remove(oldest)
+                s.frameReplies.remove(oldest)
             }
+            return caller.token
         }
-        return caller.token
+    }
+
+    /** Keeps [replyJson] for the framed page [caller] until it polls. */
+    fun queueFrameReply(view: Any, caller: Caller, replyJson: String) {
+        synchronized(states) {
+            val s = states[view] ?: return
+            if (s.byToken[caller.token] == null) return
+            val list = s.frameReplies.getOrPut(caller.token) { mutableListOf() }
+            list.add(replyJson)
+            while (list.size > MAX_PENDING_PER_VIEW) list.removeAt(0)
+        }
+    }
+
+    /**
+     * The answers waiting for the framed page with [token], as a JSON array
+     * (empty if the token isn't a framed page's of [view]).
+     */
+    fun takeFrameReplies(view: Any, token: String?): String {
+        val caller = resolve(view, token, Kind.EXTENSION_PAGE) ?: return "[]"
+        if (caller.frameId == 0) return "[]"
+        val list = synchronized(states) { states[view]?.frameReplies?.remove(caller.token) } ?: return "[]"
+        return list.joinToString(",", "[", "]")
     }
 
     /** The caller [token] stands for, if it was issued for [view] as [kind]. */

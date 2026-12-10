@@ -1636,7 +1636,7 @@ void main() {
 
       tearDown(() => service.dispose());
 
-      Future<Object?> send({String? tabId, String? url}) =>
+      Future<Object?> send({String? tabId, String? url, int frameId = 0}) =>
           service.handleJsApiCall(
             extensionId: extId,
             profileId: 'p1',
@@ -1648,7 +1648,22 @@ void main() {
             },
             callerUrl: url ?? 'chrome-extension://$extId/popup.html',
             callerTabId: tabId,
+            callerFrameId: frameId,
           );
+
+      test('an extension page in a frame of a tab names its frame', () async {
+        nativeReply = <String, Object?>{'kind': 'response', 'valueJson': '1'};
+        await send(
+          tabId: 'tab-a',
+          url: 'chrome-extension://$extId/zapper-ui.html',
+          frameId: 3,
+        );
+        final sender = jsonDecode(
+          (dispatched!.arguments as Map)['senderJson'] as String,
+        ) as Map;
+        expect(sender['frameId'], 3);
+        expect((sender['tab'] as Map)['appTabId'], 'tab-a');
+      });
 
       test(
         'delivers the message with Chrome\'s sender and returns the answer',

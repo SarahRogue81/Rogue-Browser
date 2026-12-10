@@ -101,4 +101,28 @@ class ExtensionCallerRegistryTest {
         assertFalse(ExtensionCallerRegistry.isSameOrigin("https://a.test/", "null"))
         assertFalse(ExtensionCallerRegistry.isSameOrigin("not a url", "https://a.test"))
     }
+
+    @Test
+    fun framedPagesGetFrameIdsAndCollectTheirOwnAnswers() {
+        val top = reg.issuePageToken(tab, ext, "chrome-extension://$ext/popup.html")
+        val f1 = reg.issuePageToken(tab, ext, "chrome-extension://$ext/zapper-ui.html", inFrame = true)
+        val f2 = reg.issuePageToken(tab, ext, "chrome-extension://$ext/picker-ui.html", inFrame = true)
+        assertEquals(0, reg.resolve(tab, top, Kind.EXTENSION_PAGE)!!.frameId)
+        val c1 = reg.resolve(tab, f1, Kind.EXTENSION_PAGE)!!
+        assertEquals(1, c1.frameId)
+        assertEquals(2, reg.resolve(tab, f2, Kind.EXTENSION_PAGE)!!.frameId)
+
+        reg.queueFrameReply(tab, c1, """{"id":"a","result":1,"error":null}""")
+        reg.queueFrameReply(tab, c1, """{"id":"b","result":2,"error":null}""")
+        // Only that frame's token, in its own view, gets them, once.
+        assertEquals("[]", reg.takeFrameReplies(otherTab, f1))
+        assertEquals("[]", reg.takeFrameReplies(tab, f2))
+        assertEquals("[]", reg.takeFrameReplies(tab, top))
+        assertEquals("[]", reg.takeFrameReplies(tab, null))
+        assertEquals(
+            """[{"id":"a","result":1,"error":null},{"id":"b","result":2,"error":null}]""",
+            reg.takeFrameReplies(tab, f1),
+        )
+        assertEquals("[]", reg.takeFrameReplies(tab, f1))
+    }
 }

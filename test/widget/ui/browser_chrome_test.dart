@@ -490,6 +490,7 @@ class _FakeExtensionService implements ExtensionServicePort {
     Map<String, dynamic> args = const <String, dynamic>{},
     String? callerUrl,
     String? callerTabId,
+    int callerFrameId = 0,
   }) async {
     if (pendingJsApiCompleter != null) {
       return pendingJsApiCompleter!.future;
