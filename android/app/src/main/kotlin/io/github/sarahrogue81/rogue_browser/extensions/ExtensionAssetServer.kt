@@ -378,6 +378,9 @@ class ExtensionAssetServer internal constructor(
         return Regex(sb.toString()).matches(value)
     }
 
+    /** The Content-Type the asset server serves [path] with. */
+    internal fun mimeTypeOf(path: String): String = detectMimeType(path)
+
     private fun detectMimeType(path: String): String {
         val ext = path.substringAfterLast('.', "").lowercase(Locale.ROOT)
         return when (ext) {

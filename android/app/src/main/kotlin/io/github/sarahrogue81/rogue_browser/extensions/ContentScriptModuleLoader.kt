@@ -47,6 +47,28 @@ object ContentScriptModuleLoader {
         return Result.Defined(ContentScriptBootstrap.buildModuleDefineJs(token, canonicalUrl, module))
     }
 
+    /** A file a content script fetches: its MIME type and bytes, or null if Chrome wouldn't serve it. */
+    class Resource(val mimeType: String, val bytes: ByteArray)
+
+    /** Reads [url] for a content script on [pageUrl]: a `web_accessible_resources` file for that page. */
+    fun resource(pageUrl: String, url: String): Resource? {
+        val uri = try { Uri.parse(url) } catch (_: Exception) { null }
+        if (uri == null || uri.scheme != "chrome-extension") return null
+        val ext = uri.host?.lowercase(Locale.ROOT) ?: return null
+        val rel = (uri.path ?: "").trimStart('/')
+        val server = assetServer ?: return null
+        val file = server.contentScriptModuleFile(ext, rel, pageUrl) ?: return null
+        if (!file.isFile || file.length() > MAX_RESOURCE_BYTES) return null
+        return try {
+            Resource(server.mimeTypeOf(rel), file.readBytes())
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** Sent as base64 through the page's message channel. */
+    private const val MAX_RESOURCE_BYTES = 32L * 1024 * 1024
+
     private fun transform(file: File): JsModuleTransform.Module {
         val key = file.path
         val modified = file.lastModified()

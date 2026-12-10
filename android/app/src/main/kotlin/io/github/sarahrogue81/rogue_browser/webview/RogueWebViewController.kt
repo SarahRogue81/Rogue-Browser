@@ -830,6 +830,10 @@ class RogueWebViewController(
             loadContentScriptModule(caller, msg.optString("id"), msg.optString("a", "{}"))
             return
         }
+        if (msg.optString("ns") == ContentScriptBootstrap.RESOURCE_NAMESPACE) {
+            fetchContentScriptResource(caller, msg.optString("id"), msg.optString("a", "{}"))
+            return
+        }
         emitExtensionApiCall(
             caller = caller,
             jsRequestId = msg.optString("id"),
@@ -863,6 +867,31 @@ class RogueWebViewController(
                 }
                 webView.evaluateJavascript(
                     ContentScriptBootstrap.buildDeliverJs(caller.token, jsRequestId, if (error == null) "null" else null, error),
+                    null,
+                )
+            }
+        }
+    }
+
+    /** An extension file a content script fetches, read off the main thread. */
+    private fun fetchContentScriptResource(caller: ExtensionCallerRegistry.Caller, jsRequestId: String, argsJson: String) {
+        val url = try {
+            JSONObject(argsJson).optString("url")
+        } catch (_: Exception) {
+            ""
+        }
+        moduleExecutor.execute {
+            val resource = ContentScriptModuleLoader.resource(caller.pageUrl, url)
+            val resultJson = resource?.let {
+                JSONObject()
+                    .put("type", it.mimeType)
+                    .put("body", android.util.Base64.encodeToString(it.bytes, android.util.Base64.NO_WRAP))
+                    .toString()
+            }
+            mainHandler.post {
+                if (disposed) return@post
+                webView.evaluateJavascript(
+                    ContentScriptBootstrap.buildDeliverJs(caller.token, jsRequestId, resultJson, if (resultJson == null) "Failed to fetch" else null),
                     null,
                 )
             }
