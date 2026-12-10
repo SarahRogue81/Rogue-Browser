@@ -2252,6 +2252,56 @@ void main() {
       });
     });
 
+    test('calls changing the same rules wait for each other', () async {
+      // Malwarebytes turns its protections off and on together: each call
+      // must see what the one before it left.
+      await Future.wait(<Future<Object?>>[
+        dnr('updateEnabledRulesets', <String, Object?>{
+          'disableRulesetIds': <String>['on'],
+        }),
+        dnr('updateEnabledRulesets', <String, Object?>{
+          'enableRulesetIds': <String>['ads'],
+        }),
+      ]);
+      expect(await dnr('getEnabledRulesets'), <String>['ads']);
+      await Future.wait(<Future<Object?>>[
+        dnr('updateEnabledRulesets', <String, Object?>{
+          'enableRulesetIds': <String>['on'],
+        }),
+        dnr('updateEnabledRulesets', <String, Object?>{
+          'disableRulesetIds': <String>['ads'],
+        }),
+      ]);
+      expect(await dnr('getEnabledRulesets'), <String>['on']);
+
+      await Future.wait(<Future<Object?>>[
+        dnr('updateDynamicRules', <String, Object?>{
+          'addRules': <Object?>[block(20, '||a.test^')],
+        }),
+        dnr('updateDynamicRules', <String, Object?>{
+          'addRules': <Object?>[block(21, '||b.test^')],
+        }),
+        dnr('updateSessionRules', <String, Object?>{
+          'addRules': <Object?>[block(22, '||c.test^')],
+        }),
+      ]);
+      expect(nativeRules(), <String, List<int>>{
+        's:on': <int>[1],
+        'd:p1': <int>[20, 21],
+        'x:p1': <int>[22],
+      });
+      // One failing call doesn't stop the next.
+      final failed = dnr('updateEnabledRulesets', <String, Object?>{
+        'enableRulesetIds': <String>['nope'],
+      });
+      final next = dnr('updateEnabledRulesets', <String, Object?>{
+        'enableRulesetIds': <String>['ads'],
+      });
+      await expectLater(failed, chromeError('Invalid ruleset id: nope.'));
+      await next;
+      expect(await dnr('getEnabledRulesets'), <String>['on', 'ads']);
+    });
+
     test('dynamic rules are kept; session rules are not', () async {
       await dnr('updateDynamicRules', <String, Object?>{
         'addRules': <Object?>[block(10, '||a.test^'), block(11, '||b.test^')],
