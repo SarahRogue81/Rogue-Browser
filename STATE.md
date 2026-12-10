@@ -11,38 +11,22 @@ As of 2026-12-09. Written at the end of the Claude Code session on the Google Cl
 - **`main` is at `dfc4b4a`**, which merges PR #5 (`m7-hardening`, 21 commits) and Dependabot's Kotlin 2.5.0 bump (PR #6). The `m7-hardening` branch is deleted on GitHub.
 - **Milestones:** M1–M6 and the E2E suite are done. M7 phase 1 (E2E tiers 1–4) and release verification are done. M7 phase 2 (Tier 5 hardening) went much further: real extensions now run their background service workers, the extensions UI follows Chromium's, and personal Google accounts can sign in. Extensions don't work fully on a device yet (see [What's wrong](#whats-wrong)).
 - **Tests on the VM at the last commit (`a169114`):** `flutter analyze` 0 issues, `ROGUE_VERIFY_APKS=true flutter test` 510/510, Android JVM unit tests 93/93. These weren't rerun after the Kotlin 2.5.0 bump merged.
-- **The release workflow is broken**: see the next section.
+- **The release workflow** failed on the merge; fixed on branch `ci-release-workflow`. See the next section.
 
-## The release workflow failed on the merge
+## The release workflow
 
-`.github/workflows/release.yml` runs on every push to `main` (and on `v*` tags and `workflow_dispatch`). It builds the release APK and uploads it to the `latest` GitHub release. Its run for the merge ([run 48334900642](https://github.com/SarahRogue81/Rogue-Browser/actions/runs/48334900642)) failed at **Set up Android SDK 37**, before building anything, so nothing was published.
+The merge of PR #5 ran `release.yml` ([run 48334900642](https://github.com/SarahRogue81/Rogue-Browser/actions/runs/48334900642)), which failed at **Set up Android SDK 37**: `android-actions/setup-android@v4` got its `packages` as a multi-line block and passed it to `sdkmanager` as one package name. Nothing was published.
 
-The cause: `android-actions/setup-android@v4` was given its `packages` as a multi-line YAML block, and passed the whole block to `sdkmanager` as one package name:
+Fixed on branch `ci-release-workflow` (2026-12-09):
+- No SDK install step: the `ubuntu-latest` image already has `platform-tools`, `platforms;android-37.0` and `build-tools;37.0.0` in `$ANDROID_HOME`, so `setup-android` (and the deprecated `sdkmanager` it runs) is gone. A **Check Android SDK 37** step fails clearly if the image ever drops them. The app pins **NDK r30 (`30.0.16248370`, the stable LTS)** in `android/app/build.gradle.kts` instead of Flutter's default 28.2; the image ships it too, so CI downloads no NDK, and the check step confirms it. `checkout` and `setup-java` are on v7 and v6 (Node 24). The workflow handles no zip files; it only publishes the raw APK.
+- It no longer runs on pushes to `main`. It runs on pull requests, on `v*` tags and by hand, and **only a pushed `v*` tag uploads** `Rogue-Browser-release.apk` to the `latest` release. There's no plan to release for a while.
+- The keystore step also writes `android/key.properties` from the secrets before the tests, because two packaging tests require that file, and the cleanup step deletes it.
 
-```
-Warning: Failed to find package 'cmdline-tools;latest
-platform-tools
-platforms;android-37.0
-build-tools;37.0.0'
-```
-
-The likely fix is to give the packages on one line, separated by spaces (`cmdline-tools` is installed by the action itself):
-
-```yaml
-      - name: Set up Android SDK 37
-        uses: android-actions/setup-android@v4
-        with:
-          packages: 'platform-tools platforms;android-37.0 build-tools;37.0.0'
-```
-
-**Before pushing that fix, decide whether you want a release.** A working workflow publishes `Rogue-Browser-release.apk` to the `latest` release on every push to `main`. Commits that shouldn't release can say `[skip ci]` in their message. Other points:
-- Its later steps (keystore decode, Flutter build) have never run in CI either.
-- It needs the secrets `ROGUE_KEYSTORE_BASE64`, `ROGUE_STORE_PASSWORD`, `ROGUE_KEY_PASSWORD` and `ROGUE_KEY_ALIAS`.
-- It uses Flutter 3.50.1, Java 21 and SDK 37, the same as the VM.
+It needs the secrets `ROGUE_KEYSTORE_BASE64`, `ROGUE_STORE_PASSWORD`, `ROGUE_KEY_PASSWORD` and `ROGUE_KEY_ALIAS`, and uses Flutter 3.50.1 (the tests pin that version; the local machine has 3.50.2), Java 21 and SDK 37.
 
 ## Setting up the local machine
 
-- **Flutter 3.50.1** (stable, Dart 3.14.0), **JDK 21**, Android **SDK 37** with build-tools 37.0.0.
+- **Flutter 3.50.1** (stable, Dart 3.14.0), **JDK 21**, Android **SDK 37** with build-tools 37.0.0, and **NDK 30.0.16248370** (r30 LTS; install with `android sdk install ndk/30.0.16248370`).
 - `compileSdk`, `minSdk` and `targetSdk` are all 37: **the app only installs on Android 17 (API 37)**.
 - `androidx.webkit` 1.14.0. The content-script isolation needs the WebView features `DOCUMENT_START_SCRIPT` and `WEB_MESSAGE_LISTENER`; without them content scripts are switched off.
 - **Release signing:** `android/key.properties` (git-ignored) holds `storePassword`, `keyPassword`, `keyAlias=upload` and `storeFile`. On the VM, `storeFile` is `/home/sarah_rogue16/upload-keystore.jks`. Copy the keystore and `key.properties` to the local machine and fix the path. Without them the release build and the APK-packaging tests fail.
@@ -138,7 +122,7 @@ This is the known limit in the PR ("Content scripts that read `globalThis.chrome
 ## Next steps
 
 1. Set up the local machine (above), then run all the tests and the two builds on `main`.
-2. Decide about releases, then fix `release.yml` (above).
+2. ~~Decide about releases, then fix `release.yml`~~: no releases for now; fixed so only `v*` tags publish (above).
 3. Turn on WebView debugging, install LanguageTool, and confirm problem 1 in DevTools: the console of `languagetool.org/editor` should show the error from `extension-loader.js`.
 4. Fix problem 1 (option 1, then 2), checking each step against LanguageTool on the device.
 5. Work through the list in problem 2.
@@ -150,6 +134,7 @@ This is the known limit in the PR ("Content scripts that read `globalThis.chrome
 ## Working rules from this session
 
 - Match Chrome/Chromium behaviour and wording; when in doubt, check `~/chromium/desktop/src` (Chromium's source code) for answers. also included is `~/chromium/android/src`, if needed. failing that, do what Chrome does.
-- Pushes to `main` run `release.yml`, which publishes the APK once fixed. Work on a branch and merge by PR when a release is intended.
+- Commit and push on a branch and merge by PR; never commit to `main` directly. Only a pushed `v*` tag publishes a release, and there's no plan to release for a while.
+- The target is **Googlebook OS laptops**, not phones or tablets. `minSdk` 37 and `targetSdk` 37; when SDK 38 is stable, the target becomes 38 and the minimum stays 37.
 - Verify each commit on its own: analyze, all Dart tests with `ROGUE_VERIFY_APKS=true` and fresh APKs, and the JVM tests.
 - No agent teams: one Claude session does the work directly.

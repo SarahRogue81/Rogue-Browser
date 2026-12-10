@@ -1,9 +1,11 @@
 name: Release Rogue Browser
 
+# Builds, tests and signs on pull requests and on demand, but only a pushed
+# v* tag publishes: the APK is uploaded to the `latest` release in that case
+# alone.
 on:
+  pull_request:
   push:
-    branches:
-      - main
     tags:
       - 'v*'
   workflow_dispatch:
@@ -17,22 +19,28 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Java 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Set up Android SDK 37
-        uses: android-actions/setup-android@v4
-        with:
-          packages: |
-            cmdline-tools;latest
-            platform-tools
-            platforms;android-37.0
-            build-tools;37.0.0
+      - name: Check Android SDK 37
+        # The ubuntu-latest image ships the Android SDK in $ANDROID_HOME with
+        # these packages, so nothing is downloaded or installed here (and the
+        # deprecated sdkmanager isn't needed). That includes NDK r30
+        # (30.0.16248370), which android/app/build.gradle.kts pins.
+        run: |
+          : "${ANDROID_HOME:?ANDROID_HOME is not set on this runner}"
+          for pkg in 'platform-tools' 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;30.0.16248370'; do
+            if [ ! -f "$ANDROID_HOME/${pkg//;//}/package.xml" ]; then
+              echo "::error::$pkg is missing from the runner image's Android SDK"
+              exit 1
+            fi
+            echo "found $pkg"
+          done
 
       - name: Set up Flutter 3.50.1
         uses: subosito/flutter-action@v2
@@ -44,16 +52,28 @@ jobs:
       - name: Install Dart dependencies
         run: flutter pub get
 
+      - name: Decode release keystore
+        env:
+          ROGUE_KEYSTORE_BASE64: ${{ secrets.ROGUE_KEYSTORE_BASE64 }}
+          ROGUE_STORE_PASSWORD: ${{ secrets.ROGUE_STORE_PASSWORD }}
+          ROGUE_KEY_PASSWORD: ${{ secrets.ROGUE_KEY_PASSWORD }}
+          ROGUE_KEY_ALIAS: ${{ secrets.ROGUE_KEY_ALIAS }}
+        run: |
+          umask 077
+          echo "$ROGUE_KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/upload-keystore.jks"
+          # The packaging tests and Gradle read android/key.properties, as on a
+          # developer machine.
+          {
+            echo "storeFile=${{ runner.temp }}/upload-keystore.jks"
+            echo "storePassword=$ROGUE_STORE_PASSWORD"
+            echo "keyPassword=$ROGUE_KEY_PASSWORD"
+            echo "keyAlias=$ROGUE_KEY_ALIAS"
+          } > android/key.properties
+
       - name: Analyze & Run Tests
         run: |
           flutter analyze
           flutter test
-
-      - name: Decode release keystore
-        env:
-          ROGUE_KEYSTORE_BASE64: ${{ secrets.ROGUE_KEYSTORE_BASE64 }}
-        run: |
-          echo "$ROGUE_KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/upload-keystore.jks"
 
       - name: Build release fat APK
         env:
@@ -65,9 +85,10 @@ jobs:
 
       - name: Clean up decoded keystore
         if: always()
-        run: rm -f "${{ runner.temp }}/upload-keystore.jks"
+        run: rm -f "${{ runner.temp }}/upload-keystore.jks" android/key.properties
 
       - name: Upload raw APK to latest release
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v3
         with:
           tag_name: latest

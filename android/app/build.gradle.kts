@@ -39,7 +39,9 @@ val releaseKeyAlias: String? =
 android {
     namespace = "io.github.sarahrogue81.rogue_browser"
     compileSdk = 37
-    ndkVersion = flutter.ndkVersion
+    // NDK r30, the stable LTS. The ubuntu-latest Actions image ships this
+    // exact version, so CI builds without downloading an NDK.
+    ndkVersion = "30.0.16248370"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
