@@ -1,6 +1,7 @@
 package io.github.sarahrogue81.rogue_browser
 
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -79,6 +80,13 @@ class RogueBrowserPlugin :
         val messenger = binding.binaryMessenger
         val appContext = binding.applicationContext
         io.github.sarahrogue81.rogue_browser.webview.BrowserIdentity.applyToServiceWorkers()
+        // Debug builds only: lets chrome://inspect (Chrome DevTools over adb)
+        // reach every WebView, including extension pages and the hidden
+        // background-worker WebViews. Release builds aren't debuggable, so
+        // this stays off there. Nothing here is visible to web pages.
+        if ((appContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            WebView.setWebContentsDebuggingEnabled(true)
+        }
 
         val factory = RogueWebViewFactory(
             messenger = messenger,
