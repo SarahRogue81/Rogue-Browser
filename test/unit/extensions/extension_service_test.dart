@@ -3200,6 +3200,201 @@ void main() {
     });
   });
 
+  group('chrome.contextMenus in the page menu', () {
+    late ExtensionService service;
+    late String id;
+
+    setUp(() async {
+      service = ExtensionService(
+        persistenceStore: store,
+        platformPort: platformPort,
+        tabDelegate: _FakeTabDelegate(),
+      );
+      await service.initialize();
+      id = (await service.installFromCrxBytes(
+        fixtures.buildCrx3FromEntries(<String, List<int>>{
+          'manifest.json': utf8.encode(
+            jsonEncode(<String, Object?>{
+              'manifest_version': 3,
+              'name': 'Menus',
+              'version': '1.0.0',
+              'background': <String, Object?>{'service_worker': 'bg.js'},
+              'permissions': <String>['contextMenus'],
+            }),
+          ),
+          'bg.js': utf8.encode('// worker'),
+        }, keySeed: 'context_menus'),
+        profileId: 'p1',
+      )).extension!.id;
+    });
+
+    Future<Object?> menus(String method, [List<Object?> args = const []]) =>
+        service.handleBackgroundApiCall(
+          extensionId: id,
+          profileId: 'p1',
+          namespace: 'contextMenus',
+          method: method,
+          args: <String, dynamic>{'args': args},
+        );
+
+    List<Map<String, Object?>> nativeItems() {
+      final a =
+          recordedCalls
+                  .lastWhere((c) => c.method == 'setContextMenuItems')
+                  .arguments
+              as Map;
+      expect(a['profileId'], 'p1');
+      return (jsonDecode(a['itemsJson'] as String) as List)
+          .cast<Map<String, Object?>>();
+    }
+
+    Map<String, Object?> clicked() {
+      final a =
+          recordedCalls
+                  .lastWhere((c) => c.method == 'fireBackgroundEvent')
+                  .arguments
+              as Map;
+      expect(a['name'], 'contextMenus.onClicked');
+      final args = jsonDecode(a['argsJson'] as String) as List;
+      expect((args[1] as Map)['id'], 7);
+      return (args[0] as Map).cast<String, Object?>();
+    }
+
+    test('native gets the items as they change', () async {
+      await menus('create', <Object?>[
+        <String, Object?>{'id': 'top', 'title': 'Top'},
+      ]);
+      await menus('create', <Object?>[
+        <String, Object?>{
+          'id': 5,
+          'parentId': 'top',
+          'title': 'Look up "%s"',
+          'contexts': <String>['selection'],
+          'documentUrlPatterns': <String>['https://sarah-rogue.me/*'],
+        },
+      ]);
+      expect(nativeItems(), <Map<String, Object?>>[
+        <String, Object?>{
+          'extensionId': id,
+          'key': 'top',
+          'parentKey': null,
+          'title': 'Top',
+          'type': 'normal',
+          'contexts': <String>['page'],
+          'enabled': true,
+          'visible': true,
+          'checked': false,
+          'documentUrlPatterns': <String>[],
+        },
+        <String, Object?>{
+          'extensionId': id,
+          'key': '5',
+          'parentKey': 'top',
+          'title': 'Look up "%s"',
+          'type': 'normal',
+          'contexts': <String>['selection'],
+          'enabled': true,
+          'visible': true,
+          'checked': false,
+          'documentUrlPatterns': <String>['https://sarah-rogue.me/*'],
+        },
+      ]);
+
+      await menus('update', <Object?>[
+        'top',
+        <String, Object?>{'visible': false},
+      ]);
+      expect(nativeItems().first['visible'], isFalse);
+      await menus('remove', <Object?>[5]);
+      expect(nativeItems().map((i) => i['key']), <String>['top']);
+
+      await service.uninstall(id);
+      expect(nativeItems(), isEmpty);
+    });
+
+    test('a click fires onClicked as Chrome does', () async {
+      await menus('create', <Object?>[
+        <String, Object?>{
+          'id': 9,
+          'title': 'Check',
+          'contexts': <String>['selection'],
+        },
+      ]);
+      await service.clickPageMenuItem(
+        extensionId: id,
+        profileId: 'p1',
+        itemKey: '9',
+        appTabId: 'app-tab',
+        pageUrl: 'https://sarah-rogue.me/',
+        selectionText: 'welcome',
+      );
+      expect(clicked(), <String, Object?>{
+        'menuItemId': 9,
+        'pageUrl': 'https://sarah-rogue.me/',
+        'selectionText': 'welcome',
+        'editable': false,
+        'frameId': 0,
+      });
+
+      // A disabled item does nothing.
+      recordedCalls.clear();
+      await menus('update', <Object?>[
+        9,
+        <String, Object?>{'enabled': false},
+      ]);
+      await service.clickPageMenuItem(
+        extensionId: id,
+        profileId: 'p1',
+        itemKey: '9',
+        appTabId: 'app-tab',
+      );
+      expect(
+        recordedCalls.where((c) => c.method == 'fireBackgroundEvent'),
+        isEmpty,
+      );
+    });
+
+    test('checkbox and radio items change state as in Chrome', () async {
+      await menus('create', <Object?>[
+        <String, Object?>{'id': 'box', 'type': 'checkbox', 'title': 'Box'},
+      ]);
+      for (final r in <String>['r1', 'r2', 'r3']) {
+        await menus('create', <Object?>[
+          <String, Object?>{
+            'id': r,
+            'type': 'radio',
+            'title': r,
+            'checked': r == 'r1',
+          },
+        ]);
+      }
+      Future<void> click(String key) => service.clickPageMenuItem(
+        extensionId: id,
+        profileId: 'p1',
+        itemKey: key,
+        appTabId: 'app-tab',
+        editable: true,
+      );
+
+      await click('box');
+      expect(clicked(), containsPair('wasChecked', false));
+      expect(clicked(), containsPair('checked', true));
+      expect(clicked(), containsPair('editable', true));
+      await click('box');
+      expect(clicked(), containsPair('checked', false));
+
+      await click('r3');
+      expect(clicked(), containsPair('wasChecked', false));
+      expect(clicked(), containsPair('checked', true));
+      expect(
+        <String, Object?>{
+          for (final i in nativeItems()) '${i['key']}': i['checked'],
+        },
+        <String, Object?>{'box': false, 'r1': false, 'r2': false, 'r3': true},
+      );
+    });
+  });
+
   group('chrome.action', () {
     Uint8List crx({List<String> permissions = const <String>[]}) =>
         fixtures.buildCrx3FromEntries(<String, List<int>>{

@@ -370,6 +370,22 @@ class _PwaShellState extends State<PwaShell> {
       case CloseWindowEvent():
       case ExtensionPageSizeEvent():
         break;
+      case ExtensionMenuItemClickedEvent():
+        final extService = _extensionService;
+        if (extService is ExtensionService) {
+          unawaited(
+            extService
+                .clickPageMenuItem(
+                  extensionId: event.extensionId,
+                  profileId: widget.profileId,
+                  itemKey: event.itemKey,
+                  pageUrl: event.pageUrl,
+                  selectionText: event.selectionText,
+                  editable: event.editable,
+                )
+                .catchError((Object _) {}),
+          );
+        }
       case HttpAuthRequestEvent():
         unawaited(answerHttpAuth(context, controller, event));
     }

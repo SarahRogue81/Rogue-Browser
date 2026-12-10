@@ -99,6 +99,17 @@ class ExtensionBridgeChannel internal constructor(
                 }
             }
 
+            "setContextMenuItems" -> {
+                val a = call.arguments as? Map<*, *>
+                val profileId = a?.get("profileId") as? String
+                if (profileId == null) {
+                    result.error("INVALID_ARGS", "setContextMenuItems requires profileId", null)
+                } else {
+                    ExtensionContextMenus.set(profileId, (a["itemsJson"] as? String) ?: "[]")
+                    result.success(null)
+                }
+            }
+
             "fireBackgroundEvent" -> {
                 val a = call.arguments as? Map<*, *>
                 val profileId = a?.get("profileId") as? String
