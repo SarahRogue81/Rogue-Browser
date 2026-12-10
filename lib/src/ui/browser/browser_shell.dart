@@ -91,6 +91,9 @@ class _BrowserShellState extends State<BrowserShell> {
   final Map<String, StreamSubscription<WebViewEvent>> _eventSubsByTabId =
       <String, StreamSubscription<WebViewEvent>>{};
   final Map<String, String> _controllerInitialUrlByTabId = <String, String>{};
+
+  /// Tabs opened by window.open, until their view adopts the opened window.
+  final Map<String, int> _adoptWindowIdByTabId = <String, int>{};
   final Map<String, FindResult> _findResultsByTabId = <String, FindResult>{};
   final Set<String> _fullscreenTabIds = <String>{};
   final Map<String, MediaState> _mediaStateByTabId = <String, MediaState>{};
@@ -493,6 +496,7 @@ class _BrowserShellState extends State<BrowserShell> {
       unawaited(controller.dispose().catchError((Object _) {}));
     }
     _controllerInitialUrlByTabId.remove(tabId);
+    _adoptWindowIdByTabId.remove(tabId);
     _findResultsByTabId.remove(tabId);
     _fullscreenTabIds.remove(tabId);
     _mediaStateByTabId.remove(tabId);
@@ -542,6 +546,17 @@ class _BrowserShellState extends State<BrowserShell> {
         setState(() {
           _mediaStateByTabId[tabId] = event.state;
         });
+      case CreateWindowEvent():
+        // As Chrome opens a window: a new tab, in the opener's profile,
+        // showing the WebView the page already loads into.
+        final opened = tabManager.createTab(
+          url: 'about:blank',
+          profileId: tab.profileId,
+          isIncognito: tab.isIncognito,
+        );
+        _adoptWindowIdByTabId[opened.id] = event.windowId;
+      case CloseWindowEvent():
+        _closeTab(tabId);
     }
   }
 
@@ -1386,9 +1401,13 @@ class _BrowserShellState extends State<BrowserShell> {
         incognito: tab.isIncognito,
         initialUrl: tab.url,
         userAgent: _effectiveUserAgent(),
+        supportsNewWindows: true,
+        adoptWindowId: _adoptWindowIdByTabId[tab.id],
       ),
-      onControllerCreated: (controller) =>
-          _onWebViewControllerCreated(tab.id, controller),
+      onControllerCreated: (controller) {
+        _adoptWindowIdByTabId.remove(tab.id);
+        _onWebViewControllerCreated(tab.id, controller);
+      },
     );
   }
 

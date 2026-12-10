@@ -103,6 +103,11 @@ internal class ExtensionBackgroundHost(
         start(profileId, config, page.channel)
     }
 
+    /** A chrome.storage change, for the worker's storage.onChanged listeners. */
+    fun storageChanged(profileId: String, extensionId: String, area: String, changesJson: String) = onMain {
+        pages[key(profileId, extensionId)]?.storageChanged(extensionId, area, changesJson)
+    }
+
     fun fireEvent(profileId: String, extensionId: String, name: String, argsJson: String) = onMain {
         pages[key(profileId, extensionId)]?.fire(name, argsJson)
     }
@@ -268,6 +273,14 @@ internal class ExtensionBackgroundHost(
             run(
                 "window.__rogueFireExtensionEvent && window.__rogueFireExtensionEvent(" +
                     JSONObject.quote(name) + ", " + argsJson + ");",
+            )
+        }
+
+        fun storageChanged(extensionId: String, area: String, changesJson: String) {
+            run(
+                "window.__rogueStorageChanged && window.__rogueStorageChanged(" +
+                    JSONObject.quote(extensionId.lowercase(java.util.Locale.ROOT)) + ", " +
+                    JSONObject.quote(area) + ", " + changesJson + ");",
             )
         }
 

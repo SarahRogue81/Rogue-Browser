@@ -431,6 +431,8 @@ class TabManager extends ChangeNotifier {
       case ExtensionApiCallEvent():
       case FullscreenChangedEvent():
       case MediaStateChangedEvent():
+      case CreateWindowEvent():
+      case CloseWindowEvent():
         break;
     }
   }

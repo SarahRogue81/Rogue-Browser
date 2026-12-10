@@ -85,6 +85,9 @@ internal object ContentScriptBootstrap {
     /** Native defines a module a content script asked for: `DEFINE(token, url, deps, factory)`. */
     val DEFINE: String = randomName()
 
+    /** Native reports a storage change: `STORAGE_CHANGED(token, area, changesJson)`. */
+    val STORAGE_CHANGED: String = randomName()
+
     /** The namespace content scripts use for module loads (handled natively). */
     const val MODULE_NAMESPACE = "__module"
 
@@ -350,6 +353,7 @@ internal object ContentScriptBootstrap {
 
     var onMessage = makeEvent(extId);
     var onChanged = makeEvent(extId);
+    port.storageChanged = function (areaName, changes) { onChanged.fire(changes, areaName); };
     port.onMessage = onMessage;
 
     put(runtime, 'id', extId);
@@ -406,21 +410,8 @@ internal object ContentScriptBootstrap {
       }));
       put(area, 'set', harden(function set(items, callback) {
         var payload = items === undefined || items === null ? { __proto__: null } : items;
-        var p = call('storage', 'set', { __proto__: null, area: areaName, items: payload });
-        p = apply(promiseThen, p, [function (res) {
-          var ks = keys(payload);
-          if (ks.length > 0) {
-            var changes = {};
-            for (var i = 0; i < ks.length; i++) {
-              var change = {};
-              put(change, 'newValue', payload[ks[i]]);
-              put(changes, ks[i], change);
-            }
-            onChanged.fire(changes, areaName);
-          }
-          return res;
-        }]);
-        return settle(p, callback);
+        // onChanged comes from native ([STORAGE_CHANGED]), for every context.
+        return settle(call('storage', 'set', { __proto__: null, area: areaName, items: payload }), callback);
       }));
       put(area, 'remove', harden(function remove(keysArg, callback) {
         return settle(call('storage', 'remove', { __proto__: null, area: areaName, keys: keysArg }), callback);
@@ -721,6 +712,16 @@ internal object ContentScriptBootstrap {
     entry.resolve(value);
   }
 
+  // Native reports a storage change (any context's) to a port's onChanged.
+  function storageChanged(token, areaName, changesJson) {
+    if (typeof token !== 'string' || typeof areaName !== 'string' || typeof changesJson !== 'string') return;
+    var port = ports[token];
+    if (port === undefined || port.token !== token) return;
+    var changes;
+    try { changes = fromJson(changesJson); } catch (e) { return; }
+    port.storageChanged(areaName, changes);
+  }
+
   // Native delivers a message to an extension's content scripts; returns
   // the JSON of a synchronous sendResponse, or null.
   function dispatch(token, messageJson, senderJson) {
@@ -752,6 +753,7 @@ internal object ContentScriptBootstrap {
   expose('$DELIVER', deliver);
   expose('$DISPATCH', dispatch);
   expose('$DEFINE', define);
+  expose('$STORAGE_CHANGED', storageChanged);
 })();
 """.trimIndent()
 
@@ -820,6 +822,13 @@ internal object ContentScriptBootstrap {
             JSONObject.quote(jsRequestId) + ", " +
             (resultJson?.let { JSONObject.quote(it) } ?: "null") + ", " +
             (error?.let { JSONObject.quote(it) } ?: "null") + ");"
+
+    /** A chrome.storage change for a page's content scripts, for `evaluateJavascript`. */
+    fun buildStorageChangedJs(token: String, area: String, changesJson: String): String =
+        "$STORAGE_CHANGED(" +
+            JSONObject.quote(token) + ", " +
+            JSONObject.quote(area) + ", " +
+            JSONObject.quote(changesJson) + ");"
 
     /** A runtime message to an extension's content scripts, for `evaluateJavascript`. */
     fun buildDispatchJs(token: String, messageJson: String, senderJson: String): String =

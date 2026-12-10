@@ -452,6 +452,27 @@ class ContentScriptBootstrapTest {
     }
 
     @Test
+    fun storageOnChangedComesFromNativeWithTheToken() {
+        runContentScript(
+            """
+            chrome.storage.onChanged.addListener(function (changes, area) {
+              report(area, JSON.stringify(changes));
+            });
+            chrome.storage.sync.set({ k: 1 });
+            """.trimIndent(),
+        )
+        // The write itself doesn't fire onChanged: native reports every
+        // context's changes (this one's too), with old and new values.
+        deliver(posted.single().getString("id"), "null")
+        assertTrue(reported.isEmpty())
+        // A page without the token can't fake one.
+        eval(ContentScriptBootstrap.buildStorageChangedJs("f".repeat(32), "sync", """{"k":{"newValue":"forged"}}"""))
+        assertTrue(reported.isEmpty())
+        eval(ContentScriptBootstrap.buildStorageChangedJs(token, "sync", """{"k":{"oldValue":0,"newValue":1}}"""))
+        assertEquals(listOf("""sync | {"k":{"oldValue":0,"newValue":1}}"""), reported)
+    }
+
+    @Test
     fun pageCannotForgeAnswersOrMessages() {
         runContentScript(
             """

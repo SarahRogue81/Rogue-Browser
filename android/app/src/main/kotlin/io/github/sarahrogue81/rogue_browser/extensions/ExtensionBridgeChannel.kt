@@ -59,6 +59,24 @@ class ExtensionBridgeChannel internal constructor(
                 }
             }
 
+            "dispatchStorageChanged" -> {
+                // Every context of the extension: its worker, its pages and
+                // its content scripts (see RogueWebViewController).
+                val a = call.arguments as? Map<*, *>
+                val profileId = a?.get("profileId") as? String
+                val extensionId = a?.get("extensionId") as? String
+                val area = a?.get("area") as? String
+                val changesJson = a?.get("changesJson") as? String
+                if (profileId == null || extensionId == null || area == null || changesJson == null) {
+                    result.error("INVALID_ARGS", "dispatchStorageChanged requires profileId, extensionId, area, changesJson", null)
+                } else {
+                    backgroundHost?.storageChanged(profileId, extensionId, area, changesJson)
+                    io.github.sarahrogue81.rogue_browser.webview.RogueWebViewController
+                        .dispatchStorageChanged(profileId, extensionId, area, changesJson)
+                    result.success(null)
+                }
+            }
+
             "dispatchBackgroundMessage" -> {
                 val a = call.arguments as? Map<*, *>
                 val profileId = a?.get("profileId") as? String
