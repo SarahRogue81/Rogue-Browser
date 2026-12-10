@@ -81,20 +81,25 @@ All of it is merged to `main`. Each commit message explains its change in detail
 
 **Confirmed on the device:** LanguageTool's checker circle and coloured underlines in Discord; login from its options page; the account shows Premium.
 
+**Rogue's own requests** go through Android's `HttpEngine` (Chromium's network stack, `RogueHttp`): Chrome's TLS, HTTP/2, QUIC and brotli, with WebView's `Accept-Language` and navigation `Priority`. **HTTP sign-in:** Chrome's "Sign in" dialog (`http_auth_dialog.dart`) answers WebView's challenges; what the user enters is kept for the session (`HttpAuthCache`, incognito forgotten with its last tab) so Rogue's own requests answer Basic challenges, and send credentials unasked under a directory where they worked, as Chrome does. `<meta>` policies in the head are relaxed like header ones. **Confirmed on the device** against a local test server: the dialog, sign-in through WebView, then Rogue answering with the credentials (retry, then preemptive); meta and header policies still block a `data:` control while the extension's script and styles load.
+
 **Form POSTs** (on the branch after `f9bcff5`): the top document's bootstrap reports each POST form submission from the browser's `formdata` event (`FormPostBodies`), `FormPostEncoder` encodes it as Chromium does, and the page loader sends it itself so the page's CSP can admit extensions. 307/308 resend the body (Origin turns `null` across origins), and an extension's DNR redirect of a main-frame POST keeps method and body, through a hop page that replaces its own history entry, so Back works as in Chrome. **Confirmed on the device** against httpbin.org: urlencoded, multipart and text/plain bodies are byte-identical to WebView's own submission of the same form, 307/308/303 behave as in Chrome, and one Back returns to the form. The DNR path wasn't tried on the device (no installed extension has redirect rules).
 
 ## What's open
 
 Worked through one at a time, in the order the user picks.
 
-1. **Page loading through Rogue** (`ExtensionPageLoader`): GET and form POST navigations are covered. Still missing: HTTP authentication prompts, CSP set by `<meta>` (not relaxed), and `'strict-dynamic'` policies. Also seen: Rogue's own requests send `Accept-Encoding: gzip` where Chrome sends `gzip, deflate, br, zstd`, which a server could notice.
-   - Form POSTs Rogue can't reproduce exactly are left to WebView (page CSP stays): a file to upload, a charset other than UTF-8, an image button, a form targeting another window or submitted from a frame.
-   - An extension's DNR redirect of a POST **subresource** (`fetch`/XHR) still becomes a GET: WebView shows no body for those. Main-frame POSTs keep their method and body.
+1. **Page loading through Rogue** (`ExtensionPageLoader`) covers GET and form POST navigations, `<meta>` CSP, and HTTP sign-in. `'strict-dynamic'` needed nothing: scripts an extension adds with `createElement` are allowed under it, and the relaxing covers the rest (checked on the device). Left:
+   - Form POSTs Rogue can't reproduce exactly go to WebView (page CSP stays): a file to upload, a charset other than UTF-8, an image button, a form targeting another window or submitted from a frame.
+   - An extension's DNR redirect of a `fetch`/XHR POST still becomes a GET: WebView shows no body for subresources, and capturing them would mean wrapping `fetch` and `XMLHttpRequest` in the page's world. Main-frame POSTs keep method and body.
+   - `Accept-Encoding` lacks `zstd`: Android's HttpEngine (Cronet) doesn't offer it and replaces the header.
+   - HTTP sign-in: only Basic is answered by Rogue's own requests; Digest, NTLM and Negotiate go through WebView (the page's CSP stays). Chrome's password manager isn't offered in the dialog.
 2. **`chrome.action` badges** (`setBadgeText`, `setBadgeBackgroundColor`) aren't supported.
 3. **`world: "MAIN"` content scripts** haven't been checked.
 4. **`chrome.alarms`** isn't confirmed to fire. LanguageTool's hourly `CHECK_FOR_PAID_SUBSCRIPTION` alarm is an easy test.
-5. **No PR yet** for `content-script-globals`.
+5. **PR #8** for `content-script-globals` is open (not merged).
 6. **Cleanup:** `browser_shell.dart`'s `_adoptWindowIdByTabId` isn't cleared on the `_controllerInitialUrlByTabId.clear()` / `removeWhere` paths.
+7. **`X-Requested-With`:** every request WebView sends itself (iframes, `fetch`, images...) carries `X-Requested-With: <package>`, which Chrome never sends. `BrowserIdentity` turns it off through `REQUESTED_WITH_HEADER_ALLOW_LIST`, which WebView 158 reports as unsupported, so that does nothing; androidx.webkit 1.18 offers nothing else.
 
 Then: **Malwarebytes** (the second extension tested, after LanguageTool; see CONVO.md).
 

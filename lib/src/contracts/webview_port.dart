@@ -133,6 +133,13 @@ sealed class WebViewEvent {
         );
       case 'onCloseWindow':
         return const CloseWindowEvent();
+      case 'onHttpAuthRequest':
+        return HttpAuthRequestEvent(
+          requestId: map['requestId'] as String? ?? '',
+          host: map['host'] as String? ?? '',
+          realm: map['realm'] as String? ?? '',
+          origin: map['origin'] as String?,
+        );
       case 'onMediaStateChanged':
         final rawState = map['state'];
         final stateMap = rawState is Map
@@ -306,6 +313,24 @@ final class CloseWindowEvent extends WebViewEvent {
   const CloseWindowEvent();
 }
 
+/// A server asked for HTTP authentication: show Chrome's "Sign in" dialog,
+/// then answer with [WebViewControllerPort.respondHttpAuth].
+final class HttpAuthRequestEvent extends WebViewEvent {
+  const HttpAuthRequestEvent({
+    required this.requestId,
+    required this.host,
+    required this.realm,
+    this.origin,
+  });
+
+  final String requestId;
+  final String host;
+  final String realm;
+
+  /// "scheme://host[:port]" of the request, when known; else only [host] is.
+  final String? origin;
+}
+
 abstract interface class WebViewControllerPort {
   int get viewId;
   Stream<WebViewEvent> get events;
@@ -341,6 +366,14 @@ abstract interface class WebViewControllerPort {
     String extensionId,
     String messageJson,
   );
+
+  /// Answers an [HttpAuthRequestEvent]: signs in with [username] and
+  /// [password], or cancels when either is null.
+  Future<void> respondHttpAuth(
+    String requestId, {
+    String? username,
+    String? password,
+  });
 
   /// Answers a [CwsApiCallEvent]: [result] must be JSON-compatible.
   Future<void> respondCwsCall(

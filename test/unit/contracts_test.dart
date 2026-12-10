@@ -380,6 +380,32 @@ void main() {
       );
     });
 
+    test('HTTP authentication request event', () {
+      expect(
+        WebViewEvent.fromMap(const {
+          'type': 'onHttpAuthRequest',
+          'requestId': 'r1',
+          'host': 'example.com',
+          'realm': 'Staff',
+          'origin': 'http://example.com:8080',
+        }),
+        isA<HttpAuthRequestEvent>()
+            .having((e) => e.requestId, 'requestId', 'r1')
+            .having((e) => e.host, 'host', 'example.com')
+            .having((e) => e.realm, 'realm', 'Staff')
+            .having((e) => e.origin, 'origin', 'http://example.com:8080'),
+      );
+      expect(
+        (WebViewEvent.fromMap(const {
+          'type': 'onHttpAuthRequest',
+          'requestId': 'r2',
+          'host': 'h',
+          'realm': '',
+        }) as HttpAuthRequestEvent).origin,
+        isNull,
+      );
+    });
+
     test('window.open and window.close events and creation params', () {
       expect(
         WebViewEvent.fromMap(const {

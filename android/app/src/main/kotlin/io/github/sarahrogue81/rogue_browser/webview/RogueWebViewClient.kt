@@ -3,6 +3,7 @@ package io.github.sarahrogue81.rogue_browser.webview
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.webkit.HttpAuthHandler
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -16,13 +17,38 @@ class RogueWebViewClient(
     private val webRequestHookProvider: () -> WebRequestHook?,
     private val pageLifecycleHookProvider: () -> PageLifecycleHook?,
     private val emitEvent: (Map<String, Any?>) -> Unit,
+    /** WebView's HTTP authentication challenges: (handler, host, realm, origin if known). */
+    private val onHttpAuthRequest: ((HttpAuthHandler, String, String, String?) -> Unit)? = null,
 ) : WebViewClient() {
+
+    /**
+     * The origin last requested for each host: WebView names only the host
+     * when it asks for credentials, and Chrome's dialog shows the origin.
+     */
+    private val originByHost = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     override fun shouldInterceptRequest(
         view: WebView,
         request: WebResourceRequest,
     ): WebResourceResponse? {
+        request.url?.let { u ->
+            val host = u.host
+            if (host != null && (u.scheme == "http" || u.scheme == "https")) {
+                if (originByHost.size > 500) originByHost.clear()
+                originByHost[host.lowercase()] = "${u.scheme}://${host.lowercase()}${if (u.port != -1) ":${u.port}" else ""}"
+            }
+        }
         return webRequestHookProvider()?.intercept(view, request, profileIdProvider())
+    }
+
+    override fun onReceivedHttpAuthRequest(view: WebView, handler: HttpAuthHandler, host: String?, realm: String?) {
+        val ask = onHttpAuthRequest
+        if (ask == null) {
+            handler.cancel()
+            return
+        }
+        val h = host ?: ""
+        ask(handler, h, realm ?: "", originByHost[h.lowercase()])
     }
 
     override fun shouldOverrideUrlLoading(

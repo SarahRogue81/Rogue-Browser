@@ -16,6 +16,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.HttpAuthHandler
 import android.webkit.JavascriptInterface
 import android.webkit.URLUtil
 import android.webkit.WebSettings
@@ -27,6 +28,7 @@ import io.github.sarahrogue81.rogue_browser.contracts.PageLifecycleHook
 import io.github.sarahrogue81.rogue_browser.extensions.ContentScriptBootstrap
 import io.github.sarahrogue81.rogue_browser.extensions.ContentScriptModuleLoader
 import io.github.sarahrogue81.rogue_browser.extensions.FormPostBodies
+import io.github.sarahrogue81.rogue_browser.extensions.HttpAuthCache
 import io.github.sarahrogue81.rogue_browser.extensions.ExtensionPageLoader
 import io.github.sarahrogue81.rogue_browser.extensions.CwsInstallShim
 import io.github.sarahrogue81.rogue_browser.extensions.ExtensionCallerRegistry
@@ -143,12 +145,41 @@ class RogueWebViewController(
         },
     )
 
+    /** HTTP authentication waiting for the user's answer, by request id (main thread). */
+    private class PendingAuth(val handler: HttpAuthHandler, val host: String, val realm: String)
+
+    private val pendingAuth = HashMap<String, PendingAuth>()
+
     private val webViewClient = RogueWebViewClient(
         profileIdProvider = { profileId },
         webRequestHookProvider = webRequestHookProvider,
         pageLifecycleHookProvider = pageLifecycleHookProvider,
         emitEvent = { event -> emitEvent(event) },
+        onHttpAuthRequest = { handler, host, realm, origin -> askForHttpAuth(handler, host, realm, origin) },
     )
+
+    /**
+     * Shows Chrome's "Sign in" dialog (in Flutter) for a challenge WebView
+     * received; answered by "respondHttpAuth". Credentials the user gives
+     * also go to [HttpAuthCache] for the requests Rogue sends itself.
+     */
+    private fun askForHttpAuth(handler: HttpAuthHandler, host: String, realm: String, origin: String?) {
+        if (disposed) {
+            handler.cancel()
+            return
+        }
+        val id = java.util.UUID.randomUUID().toString()
+        pendingAuth[id] = PendingAuth(handler, host, realm)
+        emitEvent(
+            mapOf(
+                "type" to "onHttpAuthRequest",
+                "requestId" to id,
+                "host" to host,
+                "realm" to realm,
+                "origin" to origin,
+            ),
+        )
+    }
 
     init {
         if (viewId >= 0) bind(viewId)
@@ -179,6 +210,7 @@ class RogueWebViewController(
             webView,
             BrowserIdentity.apply(webView.settings, initialUserAgent, context),
         )
+        HttpAuthCache.setPartition(webView, HttpAuthCache.partition(profileId, incognito))
 
         CookieManager.getInstance().apply {
             setAcceptCookie(true)
@@ -374,6 +406,7 @@ class RogueWebViewController(
                 val newIncognito = call.argument<Boolean>("incognito") ?: false
                 profileId = newProfileId
                 incognito = newIncognito
+                HttpAuthCache.setPartition(webView, HttpAuthCache.partition(newProfileId, newIncognito))
                 CookieManager.getInstance().setAcceptThirdPartyCookies(webView, !newIncognito)
                 result.success(null)
             }
@@ -459,6 +492,25 @@ class RogueWebViewController(
                 respondExtensionCall(requestId, responseValue, error)
                 result.success(null)
             }
+            "respondHttpAuth" -> {
+                val pending = pendingAuth.remove(call.argument<String>("requestId") ?: "")
+                val username = call.argument<String>("username")
+                val password = call.argument<String>("password")
+                if (pending != null) {
+                    if (username == null || password == null) {
+                        pending.handler.cancel()
+                    } else {
+                        HttpAuthCache.remember(
+                            HttpAuthCache.partition(profileId, incognito),
+                            pending.host,
+                            pending.realm,
+                            HttpAuthCache.Credentials(username, password),
+                        )
+                        pending.handler.proceed(username, password)
+                    }
+                }
+                result.success(null)
+            }
             "dispose" -> {
                 dispose()
                 result.success(null)
@@ -489,7 +541,14 @@ class RogueWebViewController(
         if (disposed) return
         disposed = true
         moduleExecutor.shutdownNow()
-        synchronized(live) { live.remove(this) }
+        for (p in pendingAuth.values) p.handler.cancel()
+        pendingAuth.clear()
+        val incognitoLeft = synchronized(live) {
+            live.remove(this)
+            live.any { it.incognito }
+        }
+        // Chrome forgets incognito's credentials with its last window.
+        if (incognito && !incognitoLeft) HttpAuthCache.clearIncognito()
         methodChannel?.setMethodCallHandler(null)
         eventChannel?.setStreamHandler(null)
         mainHandler.post {

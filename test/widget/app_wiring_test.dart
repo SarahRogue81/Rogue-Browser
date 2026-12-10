@@ -64,6 +64,13 @@ class _TestWebViewController implements WebViewControllerPort {
   }
 
   @override
+  Future<void> respondHttpAuth(
+    String requestId, {
+    String? username,
+    String? password,
+  }) async {}
+
+  @override
   Future<void> respondCwsCall(
     String requestId, {
     Object? result,

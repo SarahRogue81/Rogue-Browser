@@ -9,6 +9,7 @@ import '../../contracts/extension_port.dart';
 import '../../contracts/models.dart';
 import '../../contracts/platform_port.dart';
 import '../../contracts/webview_port.dart';
+import '../http_auth_dialog.dart';
 import '../../extensions/cws_store_api.dart';
 import '../../extensions/extension_service.dart';
 import '../../native/method_channel_downloads.dart';
@@ -368,6 +369,8 @@ class _PwaShellState extends State<PwaShell> {
       case CreateWindowEvent():
       case CloseWindowEvent():
         break;
+      case HttpAuthRequestEvent():
+        unawaited(answerHttpAuth(context, controller, event));
     }
   }
 

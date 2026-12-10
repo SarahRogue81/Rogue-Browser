@@ -452,7 +452,7 @@ class DnrRequestInterceptor(
     private fun proxyExternalRedirect(targetUrl: String): WebResourceResponse {
         var connection: HttpURLConnection? = null
         return try {
-            connection = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
+            connection = RogueHttp.open(URL(targetUrl)).apply {
                 connectTimeout = 5000
                 readTimeout = 5000
                 requestMethod = "GET"
