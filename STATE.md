@@ -149,7 +149,7 @@ This is the known limit in the PR ("Content scripts that read `globalThis.chrome
 
 ## Working rules from this session
 
-- Match Chrome/Chromium behaviour and wording; when in doubt, check `~/chromium/src` (Chromium's source code) for answers. failing that, do what Chrome does.
+- Match Chrome/Chromium behaviour and wording; when in doubt, check `~/chromium/desktop/src` (Chromium's source code) for answers. also included is `~/chromium/android/src`, if needed. failing that, do what Chrome does.
 - Pushes to `main` run `release.yml`, which publishes the APK once fixed. Work on a branch and merge by PR when a release is intended.
 - Verify each commit on its own: analyze, all Dart tests with `ROGUE_VERIFY_APKS=true` and fresh APKs, and the JVM tests.
 - No agent teams: one Claude session does the work directly.
