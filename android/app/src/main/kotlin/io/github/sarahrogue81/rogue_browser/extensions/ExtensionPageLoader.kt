@@ -155,7 +155,7 @@ class ExtensionPageLoader(
                         .firstOrNull { it.key.equals("Referer", ignoreCase = true) }?.value
                     return resubmit(webView, url, target, post, referer)
                 }
-                return redirectPage(target)
+                return redirectPage(webView, url, target)
             }
         }
 
@@ -290,8 +290,10 @@ class ExtensionPageLoader(
          * The response to a request redirected to [target] as a GET: a page
          * that refreshes to it at once. A refresh during load replaces the
          * page's history entry, so Back skips it, as with Chrome's redirects.
+         * No content script runs in it ([RedirectStandIns]).
          */
-        internal fun redirectPage(target: String): WebResourceResponse {
+        internal fun redirectPage(webView: WebView, from: String, target: String): WebResourceResponse {
+            RedirectStandIns.answered(webView, from)
             val html = "<!DOCTYPE html><meta http-equiv=\"refresh\" content=\"0; url=${attr(target)}\">"
             return WebResourceResponse(
                 "text/html",
@@ -323,6 +325,7 @@ class ExtensionPageLoader(
             post: FormPostBodies.Body,
             referer: String?,
         ): WebResourceResponse {
+            RedirectStandIns.answered(webView, from)
             FormPostBodies.record(
                 webView,
                 target,

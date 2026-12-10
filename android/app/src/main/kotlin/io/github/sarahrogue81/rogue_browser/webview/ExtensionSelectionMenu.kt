@@ -1,6 +1,9 @@
 package io.github.sarahrogue81.rogue_browser.webview
 
+import android.graphics.BitmapFactory
 import android.graphics.Rect
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.view.ActionMode
 import android.view.Menu
 import android.view.MenuItem
@@ -46,10 +49,11 @@ internal class ExtensionSelectionMenu(
 
         override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
             val changed = callback.onPrepareActionMode(mode, menu)
-            menu.removeGroup(GROUP)
-            shown.forEachIndexed { i, s ->
+            removeOurs(menu)
+            shown.take(ID_LIMIT).forEachIndexed { i, s ->
                 menu.add(GROUP, ID_BASE + i, Menu.CATEGORY_SECONDARY + i, s.title).apply {
                     isEnabled = s.enabled
+                    s.iconFile?.let(::icon)?.let { setIcon(it) }
                     if (s.checkable) {
                         isCheckable = true
                         isChecked = s.checked
@@ -60,7 +64,7 @@ internal class ExtensionSelectionMenu(
         }
 
         override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
-            if (item.groupId != GROUP) return callback.onActionItemClicked(mode, item)
+            if (!isOurs(item.itemId)) return callback.onActionItemClicked(mode, item)
             val chosen = shown.getOrNull(item.itemId - ID_BASE)
             val text = selectionText
             val inEditable = editable
@@ -90,10 +94,39 @@ internal class ExtensionSelectionMenu(
         }
     }
 
+    /** Extension icons by file, decoded once and sized for a menu (Chrome's are 16 dp). */
+    private val icons = HashMap<String, Drawable?>()
+
+    private fun icon(file: String): Drawable? = icons.getOrPut(file) {
+        val bitmap = try {
+            BitmapFactory.decodeFile(file)
+        } catch (_: Exception) {
+            null
+        } ?: return@getOrPut null
+        val px = (ICON_DP * webView.resources.displayMetrics.density).toInt().coerceAtLeast(1)
+        BitmapDrawable(webView.resources, android.graphics.Bitmap.createScaledBitmap(bitmap, px, px, true))
+    }
+
     companion object {
-        /** Menu group of the extensions' items (any ID WebView doesn't use). */
-        const val GROUP = 0x52427845
+        private const val ICON_DP = 16f
+
+        /**
+         * The extensions' items go in the text-assist group: the floating
+         * toolbar draws an item's icon only there, and Chrome shows the
+         * extension's icon by its items. They are told apart by their IDs.
+         */
+        private const val GROUP = android.R.id.textAssist
         private const val ID_BASE = 0x52420000
+        private const val ID_LIMIT = 0x1000
+
+        private fun isOurs(id: Int) = id >= ID_BASE && id < ID_BASE + ID_LIMIT
+
+        private fun removeOurs(menu: Menu) {
+            for (i in menu.size() - 1 downTo 0) {
+                val id = menu.getItem(i).itemId
+                if (isOurs(id)) menu.removeItem(id)
+            }
+        }
 
         /** The selection and whether it's in editable text, as Chrome's menu params have them. */
         private const val CONTEXT_JS = """
@@ -112,35 +145,10 @@ internal class ExtensionSelectionMenu(
             })();
         """
 
-        private const val SAVE_SELECTION_JS = """
-            (function(){
-              var el = document.activeElement, sel = window.getSelection(), ranges = [];
-              for (var i = 0; sel && i < sel.rangeCount; i++) ranges.push(sel.getRangeAt(i).cloneRange());
-              var field = el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') && typeof el.selectionStart === 'number';
-              window[Symbol.for('rogue.menuSelection')] = {
-                el: field ? el : null,
-                start: field ? el.selectionStart : 0,
-                end: field ? el.selectionEnd : 0,
-                ranges: ranges
-              };
-            })();
-        """
-
-        private const val RESTORE_SELECTION_JS = """
-            (function(){
-              var key = Symbol.for('rogue.menuSelection'), saved = window[key];
-              delete window[key];
-              if (!saved) return;
-              if (saved.el) {
-                try { saved.el.setSelectionRange(saved.start, saved.end); } catch (e) {}
-                return;
-              }
-              var sel = window.getSelection();
-              if (!sel) return;
-              sel.removeAllRanges();
-              saved.ranges.forEach(function (r) { sel.addRange(r); });
-            })();
-        """
+        /** Where the selection waits while the menu closes (closing clears it). */
+        private const val SAVED_KEY = "rogue.menuSelection"
+        private val SAVE_SELECTION_JS = SelectionSnapshot.save(SAVED_KEY)
+        private val RESTORE_SELECTION_JS = SelectionSnapshot.restore(SAVED_KEY)
 
         /** evaluateJavascript's answer: a JSON string holding CONTEXT_JS's JSON. */
         fun parse(raw: String?): Pair<String, Boolean>? = try {

@@ -3218,11 +3218,13 @@ void main() {
               'manifest_version': 3,
               'name': 'Menus',
               'version': '1.0.0',
+              'icons': <String, String>{'16': 'icon.png'},
               'background': <String, Object?>{'service_worker': 'bg.js'},
               'permissions': <String>['contextMenus'],
             }),
           ),
           'bg.js': utf8.encode('// worker'),
+          'icon.png': <int>[0x89, 0x50, 0x4e, 0x47],
         }, keySeed: 'context_menus'),
         profileId: 'p1',
       )).extension!.id;
@@ -3273,32 +3275,40 @@ void main() {
           'documentUrlPatterns': <String>['https://sarah-rogue.me/*'],
         },
       ]);
-      expect(nativeItems(), <Map<String, Object?>>[
-        <String, Object?>{
-          'extensionId': id,
-          'key': 'top',
-          'parentKey': null,
-          'title': 'Top',
-          'type': 'normal',
-          'contexts': <String>['page'],
-          'enabled': true,
-          'visible': true,
-          'checked': false,
-          'documentUrlPatterns': <String>[],
-        },
-        <String, Object?>{
-          'extensionId': id,
-          'key': '5',
-          'parentKey': 'top',
-          'title': 'Look up "%s"',
-          'type': 'normal',
-          'contexts': <String>['selection'],
-          'enabled': true,
-          'visible': true,
-          'checked': false,
-          'documentUrlPatterns': <String>['https://sarah-rogue.me/*'],
-        },
-      ]);
+      final icon = nativeItems().first['iconFile']! as String;
+      expect(p.basename(icon), 'icon.png');
+      expect(File(icon).existsSync(), isTrue);
+      expect(
+        nativeItems().map(
+          (i) => Map<String, Object?>.of(i)..remove('iconFile'),
+        ),
+        <Map<String, Object?>>[
+          <String, Object?>{
+            'extensionId': id,
+            'key': 'top',
+            'parentKey': null,
+            'title': 'Top',
+            'type': 'normal',
+            'contexts': <String>['page'],
+            'enabled': true,
+            'visible': true,
+            'checked': false,
+            'documentUrlPatterns': <String>[],
+          },
+          <String, Object?>{
+            'extensionId': id,
+            'key': '5',
+            'parentKey': 'top',
+            'title': 'Look up "%s"',
+            'type': 'normal',
+            'contexts': <String>['selection'],
+            'enabled': true,
+            'visible': true,
+            'checked': false,
+            'documentUrlPatterns': <String>['https://sarah-rogue.me/*'],
+          },
+        ],
+      );
 
       await menus('update', <Object?>[
         'top',

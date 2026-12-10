@@ -21,6 +21,8 @@ internal object ExtensionContextMenus {
         val visible: Boolean,
         val checked: Boolean,
         val documentUrlPatterns: List<String>,
+        /** The extension's own icon file, shown by the item as Chrome does. */
+        val iconFile: String? = null,
     )
 
     /** An item to show, its title with the selection put in. */
@@ -31,6 +33,7 @@ internal object ExtensionContextMenus {
         val enabled: Boolean,
         val checkable: Boolean,
         val checked: Boolean,
+        val iconFile: String? = null,
     )
 
     /** Chrome's limit for an item's title in the menu (ContextMenuMatcher). */
@@ -68,6 +71,7 @@ internal object ExtensionContextMenus {
                 visible = o.optBoolean("visible", true),
                 checked = o.optBoolean("checked", false),
                 documentUrlPatterns = strings(o, "documentUrlPatterns"),
+                iconFile = if (o.isNull("iconFile")) null else o.optString("iconFile").ifEmpty { null },
             )
         }
         return out
@@ -105,6 +109,7 @@ internal object ExtensionContextMenus {
                 enabled = item.enabled,
                 checkable = item.type == "checkbox" || item.type == "radio",
                 checked = item.checked,
+                iconFile = item.iconFile,
             )
         }
         children[null].orEmpty().forEach(::walk)
