@@ -20,6 +20,7 @@ import 'crx3_parser.dart';
 import 'cws_store_api.dart';
 import 'dnr_compiler.dart';
 import 'dnr_runtime.dart';
+import 'extension_action.dart';
 import 'extension_alarms.dart';
 import 'extension_error_log.dart';
 import 'extension_i18n.dart';
@@ -64,6 +65,9 @@ abstract interface class ExtensionTabDelegate {
   /// The web view showing the tab with extension tab ID [tabId] in
   /// [profileId], for `chrome.scripting`; null if there is none.
   WebViewControllerPort? controllerForTab(String profileId, int tabId);
+
+  /// The extension tab ID of the app's tab [appTabId], or null.
+  int? extensionTabIdFor(String appTabId);
 }
 
 /// An error a `chrome.*` call reports to the extension; [message] is what
@@ -178,6 +182,41 @@ class ExtensionService implements ExtensionServicePort {
     store: _persistenceStore,
     invoke: _invokeChannelForResult,
   );
+
+  /// Every extension's toolbar button (`chrome.action`), as it should show.
+  final ExtensionActionStore actions = ExtensionActionStore();
+
+  /// Opens an extension's popup on the active tab, for `action.openPopup`;
+  /// set by the browser window. False if it couldn't (one is already open).
+  Future<bool> Function(String extensionId, String profileId)?
+  actionPopupOpener;
+
+  /// What [ext]'s toolbar button shows on the app's tab [appTabId].
+  ExtensionActionView actionView(
+    ExtensionRecord ext,
+    String profileId,
+    String? appTabId,
+  ) => actions.view(
+    profileId: profileId,
+    extensionId: ext.id,
+    title: _actionTitle(ext),
+    popupPath: ext.popupPath,
+    tabId: appTabId == null ? null : _tabDelegate?.extensionTabIdFor(appTabId),
+    showDnrCount: _dnr.displaysActionCount(ext, profileId),
+  );
+
+  /// The app's tab [appTabId] started a new page ([closed]: it closed):
+  /// what extensions set for that tab goes, as in Chrome.
+  void onTabNewPage(String appTabId, {bool closed = false}) {
+    final tabId = _tabDelegate?.extensionTabIdFor(appTabId);
+    if (tabId != null) actions.clearTab(tabId, closed: closed);
+  }
+
+  /// The manifest's `default_title`, or the extension's name.
+  String _actionTitle(ExtensionRecord ext) {
+    final title = _manifestsByExt[ext.id]?.action?.defaultTitle;
+    return title != null && title.isNotEmpty ? title : ext.name;
+  }
 
   static const String uiPrefsStorageKey = 'extensions_ui_prefs';
   static const String runtimeGrantsStorageKey = 'extensions_runtime_grants';
@@ -594,6 +633,7 @@ class ExtensionService implements ExtensionServicePort {
     final removed = _installed.removeAt(idx);
     _compiledDnrByExt.remove(extensionId);
     await _dnr.removeExtension(extensionId);
+    actions.removeExtension(extensionId);
     _manifestsByExt.remove(extensionId);
     _rawManifestJsonByExt.remove(extensionId);
     _i18nByExt.remove(extensionId);
@@ -677,6 +717,7 @@ class ExtensionService implements ExtensionServicePort {
       updated[profileId] = enabled;
       return record.copyWith(enabledByProfile: updated);
     });
+    if (!enabled) actions.removeExtension(extensionId);
     await syncNative(profileId);
   }
 
@@ -964,6 +1005,11 @@ class ExtensionService implements ExtensionServicePort {
       );
       return null;
     }
+    if (call.method == 'onDnrActionCounts') {
+      final a = Map<String, dynamic>.from(call.arguments as Map);
+      _deliverDnrActionCounts(a['updates'] as List? ?? const <dynamic>[]);
+      return null;
+    }
     if (call.method == 'onWebRequestEvents') {
       final a = Map<String, dynamic>.from(call.arguments as Map);
       await _deliverWebRequestEvents(
@@ -1097,10 +1143,7 @@ class ExtensionService implements ExtensionServicePort {
           fromBackground: fromBackground,
         );
       case 'action':
-        if (method == 'getUserSettings') {
-          return <String, dynamic>{'isOnToolbar': record.isPinnedFor(profileId)};
-        }
-        throw _notSupportedYet(namespace, method);
+        return _handleActionCall(record, profileId, method, _positional(args));
       case 'windows':
         return _handleWindowsCall(record, profileId, method, _positional(args));
       case 'extension':
@@ -1130,6 +1173,9 @@ class ExtensionService implements ExtensionServicePort {
           );
           if (outcome.changed) {
             await _dnr.syncProfile(profileId, _dnrExtensions(profileId));
+          }
+          if (method == 'setExtensionActionOptions') {
+            _applyActionCountOptions(record, profileId, _positional(args));
           }
           return outcome.result;
         } on DnrApiException catch (e) {
@@ -2349,6 +2395,7 @@ class ExtensionService implements ExtensionServicePort {
   /// Releases internal stream resources when the service is torn down.
   Future<void> dispose() async {
     _alarms.dispose();
+    actions.dispose();
     errorLog.dispose();
     await _newInstalls.close();
     await _extensionsController.close();
@@ -3119,6 +3166,207 @@ class ExtensionService implements ExtensionServicePort {
 
   /// [tabId], or with none the current window's active tab, as Chrome
   /// defaults it.
+  /// `chrome.action`, as Chrome's ExtensionActionFunction: a first
+  /// argument that is a tab ID or details with an optional `tabId`; a tab
+  /// ID other than -1 must name a tab.
+  Future<Object?> _handleActionCall(
+    ExtensionRecord record,
+    String profileId,
+    String method,
+    List<dynamic> args,
+  ) async {
+    if (_manifestsByExt[record.id]?.action == null) {
+      throw const ExtensionApiException(
+        'This extension has no action specified.',
+      );
+    }
+    switch (method) {
+      case 'getUserSettings':
+        return <String, dynamic>{'isOnToolbar': record.isPinnedFor(profileId)};
+      case 'openPopup':
+        return _openActionPopup(record, profileId, args);
+    }
+    int? tabId;
+    var details = <String, dynamic>{};
+    final first = args.isEmpty ? null : args.first;
+    if (first is int) {
+      tabId = first;
+    } else if (first is Map) {
+      details = Map<String, dynamic>.from(first);
+      final value = details['tabId'];
+      if (value is int) {
+        tabId = value;
+      } else if (value != null) {
+        throw ExtensionApiException('Error in invocation of action.$method.');
+      }
+    } else if (first != null) {
+      throw ExtensionApiException('Error in invocation of action.$method.');
+    }
+    if (tabId == -1) tabId = null;
+    if (tabId != null) _tabController(profileId, tabId);
+    try {
+      return actions.handle(
+        profileId: profileId,
+        extensionId: record.id,
+        title: _actionTitle(record),
+        popupPath: record.popupPath,
+        method: method,
+        details: details,
+        tabId: tabId,
+        showDnrCount: _dnr.displaysActionCount(record, profileId),
+        canReadDnrCount:
+            _manifestsByExt[record.id]?.permissions.contains(
+              'declarativeNetRequestFeedback',
+            ) ??
+            false,
+        popupUrl: (path) => 'chrome-extension://${record.id}/$path',
+        resolvePopup: (popup) => _extensionPagePath(record.id, popup),
+      );
+    } on ExtensionActionException catch (e) {
+      throw ExtensionApiException(e.message);
+    }
+  }
+
+  /// [url], a path in the extension or one of its own URLs, as a path
+  /// (with any query); null if it isn't one of [extensionId]'s pages.
+  static String? _extensionPagePath(String extensionId, String url) {
+    final base = Uri.parse('chrome-extension://$extensionId/');
+    final Uri resolved;
+    try {
+      resolved = base.resolve(url);
+    } on FormatException {
+      return null;
+    }
+    if (resolved.scheme != 'chrome-extension' || resolved.host != extensionId) {
+      return null;
+    }
+    final path = resolved.path.replaceFirst(RegExp(r'^/+'), '');
+    if (path.isEmpty) return null;
+    return resolved.hasQuery ? '$path?${resolved.query}' : path;
+  }
+
+  /// `action.openPopup`: the popup of the active tab, in the browser
+  /// window, with Chrome's errors.
+  Future<Object?> _openActionPopup(
+    ExtensionRecord record,
+    String profileId,
+    List<dynamic> args,
+  ) async {
+    final options = args.isEmpty ? null : args.first;
+    if (options != null && options is! Map) {
+      throw const ExtensionApiException(
+        'Error in invocation of action.openPopup.',
+      );
+    }
+    final opener = actionPopupOpener;
+    final int activeTab;
+    try {
+      activeTab = await _tabIdOrActive(profileId, null);
+    } on ExtensionApiException {
+      throw const ExtensionApiException(
+        'Could not find an active browser window.',
+      );
+    }
+    if (opener == null) {
+      throw const ExtensionApiException(
+        'Could not find an active browser window.',
+      );
+    }
+    final view = actions.view(
+      profileId: profileId,
+      extensionId: record.id,
+      title: _actionTitle(record),
+      popupPath: record.popupPath,
+      tabId: activeTab,
+      showDnrCount: false,
+    );
+    if (view.popupPath == null || !view.enabled) {
+      throw const ExtensionApiException(
+        'Extension does not have a popup on the active tab.',
+      );
+    }
+    if (!await opener(record.id, profileId)) {
+      throw const ExtensionApiException(
+        'Failed to show popup either because there is an existing popup or '
+        'another error occurred.',
+      );
+    }
+    return null;
+  }
+
+  /// Native's latest counts of requests each extension's DNR rules acted
+  /// on, per tab.
+  void _deliverDnrActionCounts(List<dynamic> updates) {
+    for (final raw in updates) {
+      if (raw is! Map) continue;
+      final ext = _findRecord('${raw['extensionId']}');
+      final appTabId = raw['appTabId'];
+      final count = raw['count'];
+      if (ext == null || appTabId is! String || count is! int) continue;
+      final tabId = _tabDelegate?.extensionTabIdFor(appTabId);
+      if (tabId == null) continue;
+      actions.setDnrCount(
+        profileId: '${raw['profileId'] ?? 'default'}',
+        extensionId: ext.id,
+        title: _actionTitle(ext),
+        popupPath: ext.popupPath,
+        tabId: tabId,
+        count: count,
+      );
+    }
+  }
+
+  /// After `setExtensionActionOptions`: turning the count on shows the
+  /// counts so far in place of tabs' own badge text, and `tabUpdate`
+  /// changes a tab's count, as in Chrome.
+  void _applyActionCountOptions(
+    ExtensionRecord record,
+    String profileId,
+    List<dynamic> args,
+  ) {
+    final options = args.isNotEmpty && args.first is Map
+        ? Map<String, dynamic>.from(args.first as Map)
+        : const <String, dynamic>{};
+    final showing = _dnr.displaysActionCount(record, profileId);
+    if (options['displayActionCountAsBadgeText'] == true && showing) {
+      for (final tab in actions.dnrCountedTabs(profileId, record.id)) {
+        actions.setDnrCount(
+          profileId: profileId,
+          extensionId: record.id,
+          title: _actionTitle(record),
+          popupPath: record.popupPath,
+          tabId: tab,
+          count: actions.dnrCount(profileId, record.id, tab),
+          clearBadgeText: true,
+        );
+      }
+    }
+    final update = options['tabUpdate'];
+    if (update is Map && showing) {
+      final tabId = update['tabId'];
+      final increment = update['increment'];
+      if (tabId is! int || increment is! int) {
+        throw const ExtensionApiException(
+          'Error in invocation of declarativeNetRequest.'
+          'setExtensionActionOptions.',
+        );
+      }
+      _tabController(profileId, tabId);
+      final before = actions.dnrCount(profileId, record.id, tabId);
+      final after = before + increment < 0 ? 0 : before + increment;
+      if (after != before) {
+        actions.setDnrCount(
+          profileId: profileId,
+          extensionId: record.id,
+          title: _actionTitle(record),
+          popupPath: record.popupPath,
+          tabId: tabId,
+          count: after,
+        );
+      }
+    }
+  }
+
   Future<int> _tabIdOrActive(String profileId, int? tabId) async {
     if (tabId != null) return tabId;
     final active = await _tabDelegate?.queryTabs(profileId, <String, dynamic>{

@@ -957,6 +957,11 @@ class TabManagerExtensionDelegate implements ExtensionTabDelegate {
     }
     return tabManager.closeTab(mappedId) != null;
   }
+
+  @override
+  int? extensionTabIdFor(String appTabId) =>
+      _tabIdToInt[appTabId] ??
+      (tabManager.tabById(appTabId) == null ? null : idForTab(appTabId));
 }
 
 class _PwaExtensionTabDelegate implements ExtensionTabDelegate {
@@ -1090,6 +1095,10 @@ class _PwaExtensionTabDelegate implements ExtensionTabDelegate {
   @override
   WebViewControllerPort? controllerForTab(String profileId, int tabId) =>
       profileId == this.profileId && tabId == 1 ? controllerLookup() : null;
+
+  /// The app window's only tab.
+  @override
+  int? extensionTabIdFor(String appTabId) => 1;
 }
 
 /// Resilient wrapper around [DownloadPlatformPort] so host-Linux widget tests

@@ -4,7 +4,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../contracts/app_keys.dart';
 import '../../contracts/models.dart';
-import '../extension_icon.dart';
+import '../../extensions/extension_action.dart';
+import '../extension_action_icon.dart';
 import 'omnibox.dart';
 import 'profile_popover.dart';
 
@@ -32,6 +33,8 @@ class BrowserToolbar extends StatelessWidget {
     required this.onOpenDownloadsBubble,
     required this.onOpenProfilePopover,
     required this.buildBrowserMenu,
+    this.actionViewFor,
+    this.actionChanges,
   });
 
   final BrowserTab activeTab;
@@ -59,6 +62,11 @@ class BrowserToolbar extends StatelessWidget {
   final VoidCallback onOpenDownloadsBubble;
   final VoidCallback onOpenProfilePopover;
   final Widget Function(bool compact) buildBrowserMenu;
+
+  /// What each pinned extension's button shows on the active tab
+  /// (`chrome.action`), and what tells it that changed.
+  final ExtensionActionView Function(ExtensionRecord extension)? actionViewFor;
+  final Listenable? actionChanges;
 
   @override
   Widget build(BuildContext context) {
@@ -229,16 +237,29 @@ class BrowserToolbar extends StatelessWidget {
             onLongPressStart: onExtensionContextMenu == null
                 ? null
                 : (d) => onExtensionContextMenu!(ext, d.globalPosition),
-            child: IconButton(
-              key: AppKeys.pinnedExtensionButton(ext.id),
-              tooltip: ext.name,
-              icon: ExtensionIcon(extension: ext, size: iconSize - 2),
-              style: style,
-              constraints: BoxConstraints.tightFor(
-                width: buttonSize,
-                height: buttonSize,
-              ),
-              onPressed: () => onOpenExtensionPopup(ext),
+            child: ListenableBuilder(
+              listenable: actionChanges ?? const _NoChanges(),
+              builder: (context, _) {
+                final view = actionViewFor?.call(ext);
+                return IconButton(
+                  key: AppKeys.pinnedExtensionButton(ext.id),
+                  tooltip: view?.title ?? ext.name,
+                  icon: ExtensionActionIcon(
+                    extension: ext,
+                    view: view,
+                    size: iconSize - 2,
+                  ),
+                  style: style,
+                  constraints: BoxConstraints.tightFor(
+                    width: buttonSize,
+                    height: buttonSize,
+                  ),
+                  // A disabled action does nothing when clicked, as in Chrome.
+                  onPressed: view != null && !view.enabled
+                      ? () {}
+                      : () => onOpenExtensionPopup(ext),
+                );
+              },
             ),
           ),
         )
@@ -410,4 +431,13 @@ class _ActionButtons extends StatelessWidget {
       ],
     );
   }
+}
+
+/// A Listenable that never changes, for a toolbar without action state.
+class _NoChanges implements Listenable {
+  const _NoChanges();
+  @override
+  void addListener(VoidCallback listener) {}
+  @override
+  void removeListener(VoidCallback listener) {}
 }

@@ -269,6 +269,10 @@ class DnrRequestInterceptor(
         val headers = request.requestHeaders
         val resourceType = inferResourceType(request.isForMainFrame, headers, uri.path)
         val initiatorUrl = initiatorFromHeaders(headers)
+        val appTabId = WebRequestObserver.appTabIdOf(webView)
+        if (request.isForMainFrame && appTabId != null) {
+            DnrActionCounter.onNewPage(profileId, appTabId)
+        }
 
         val match = evaluate(
             url = url,
@@ -278,6 +282,22 @@ class DnrRequestInterceptor(
             profileId = profileId,
         ) ?: return null
 
+        val response = respond(webView, request, match, initiatorUrl)
+        // Counted as Chrome counts: an action taken, in a tab.
+        val extensionId = match.rule.extensionId
+        if (response != null && appTabId != null && extensionId.isNotEmpty()) {
+            DnrActionCounter.record(profileId, appTabId, extensionId)
+        }
+        return response
+    }
+
+    private fun respond(
+        webView: WebView,
+        request: WebResourceRequest,
+        match: DnrMatchResult,
+        initiatorUrl: String?,
+    ): WebResourceResponse? {
+        val headers = request.requestHeaders
         return when (match.actionType) {
             "block" -> WebResourceResponse(
                 "text/plain",
