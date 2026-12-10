@@ -152,6 +152,14 @@ sealed class WebViewEvent {
           realm: map['realm'] as String? ?? '',
           origin: map['origin'] as String?,
         );
+      case 'onExtensionMenuItemClicked':
+        return ExtensionMenuItemClickedEvent(
+          extensionId: map['extensionId'] as String? ?? '',
+          itemKey: map['itemKey'] as String? ?? '',
+          pageUrl: map['pageUrl'] as String?,
+          selectionText: map['selectionText'] as String? ?? '',
+          editable: map['editable'] as bool? ?? false,
+        );
       case 'onMediaStateChanged':
         final rawState = map['state'];
         final stateMap = rawState is Map
@@ -346,6 +354,26 @@ final class HttpAuthRequestEvent extends WebViewEvent {
 
   /// "scheme://host[:port]" of the request, when known; else only [host] is.
   final String? origin;
+}
+
+/// The user chose an extension's item in the menu over the page's text:
+/// [ExtensionService.clickPageMenuItem] fires its contextMenus.onClicked.
+final class ExtensionMenuItemClickedEvent extends WebViewEvent {
+  const ExtensionMenuItemClickedEvent({
+    required this.extensionId,
+    required this.itemKey,
+    this.pageUrl,
+    this.selectionText = '',
+    this.editable = false,
+  });
+
+  final String extensionId;
+
+  /// The item's key in the extension's items (its ID as a string).
+  final String itemKey;
+  final String? pageUrl;
+  final String selectionText;
+  final bool editable;
 }
 
 /// The size an extension page's content wants, in CSS pixels: its

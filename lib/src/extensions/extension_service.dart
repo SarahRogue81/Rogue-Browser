@@ -653,7 +653,14 @@ class ExtensionService implements ExtensionServicePort {
     _installEvents.remove(extensionId);
     errorLog.clear(extensionId);
     _sessionStorage.removeWhere((k, _) => k.startsWith('$extensionId/'));
+    final menuProfiles = <String>{
+      for (final k in _contextMenus.keys)
+        if (k.startsWith('$extensionId/')) k.substring(extensionId.length + 1),
+    };
     _contextMenus.removeWhere((k, _) => k.startsWith('$extensionId/'));
+    for (final profileId in menuProfiles) {
+      await _syncContextMenus(profileId);
+    }
     _clickGrants.removeWhere((k, _) => k.startsWith('$extensionId/'));
     if (_runtimeGrants.keys.any((k) => k.startsWith('$extensionId/'))) {
       _runtimeGrants.removeWhere((k, _) => k.startsWith('$extensionId/'));
@@ -914,6 +921,80 @@ class ExtensionService implements ExtensionServicePort {
           ?tab,
         ]),
       });
+  }
+
+  /// The user chose [itemKey], one of [extensionId]'s context-menu items,
+  /// in the menu over a page's text on the tab with the app's ID
+  /// [appTabId]: Chrome's contextMenus.onClicked (MenuManager::ExecuteCommand).
+  Future<void> clickPageMenuItem({
+    required String extensionId,
+    required String profileId,
+    required String itemKey,
+    String? appTabId,
+    String? pageUrl,
+    String selectionText = '',
+    bool editable = false,
+  }) async {
+    final ext = _findRecord(extensionId);
+    final items = _contextMenus['$extensionId/$profileId'];
+    final item = items?[itemKey];
+    if (ext == null || !ext.isEnabledFor(profileId) || item == null) return;
+    if (item['enabled'] == false) return;
+
+    final type = item['type'];
+    final wasChecked = item['checked'] == true;
+    if (type == 'checkbox') {
+      item['checked'] = !wasChecked;
+    } else if (type == 'radio') {
+      // A radio item's group: the radio items next to it with its parent.
+      final siblings = items!.values
+          .where((i) => '${i['parentId']}' == '${item['parentId']}')
+          .toList();
+      final at = siblings.indexOf(item);
+      for (var i = at - 1; i >= 0 && siblings[i]['type'] == 'radio'; i--) {
+        siblings[i]['checked'] = false;
+      }
+      for (
+        var i = at + 1;
+        i < siblings.length && siblings[i]['type'] == 'radio';
+        i++
+      ) {
+        siblings[i]['checked'] = false;
+      }
+      item['checked'] = true;
+    }
+    if (type == 'checkbox' || type == 'radio') {
+      await _syncContextMenus(profileId);
+    }
+
+    var tab = appTabId == null
+        ? null
+        : await _tabDelegate?.describeTab(profileId, appTabId);
+    if (tab != null) {
+      tab = Map<String, dynamic>.from(
+        _redactTabsResult(ext, profileId, tab) as Map,
+      );
+    }
+    await _invokeChannel('fireBackgroundEvent', <String, dynamic>{
+      'profileId': profileId,
+      'extensionId': extensionId,
+      'name': 'contextMenus.onClicked',
+      'argsJson': jsonEncode(<Object?>[
+        <String, dynamic>{
+          'menuItemId': item['id'],
+          if (item['parentId'] != null) 'parentMenuItemId': item['parentId'],
+          if (pageUrl != null && pageUrl.isNotEmpty) 'pageUrl': pageUrl,
+          if (selectionText.isNotEmpty) 'selectionText': selectionText,
+          'editable': editable,
+          if (tab != null) 'frameId': 0,
+          if (type == 'checkbox' || type == 'radio') ...<String, dynamic>{
+            'wasChecked': wasChecked,
+            'checked': item['checked'],
+          },
+        },
+        ?tab,
+      ]),
+    });
   }
 
   @override
@@ -2222,6 +2303,7 @@ class ExtensionService implements ExtensionServicePort {
           );
         }
         items[key] = props;
+        await _syncContextMenus(profileId);
         return null;
       case 'update':
         final item = items['$id'];
@@ -2231,14 +2313,17 @@ class ExtensionService implements ExtensionServicePort {
         if (args.length > 1 && args[1] is Map) {
           item.addAll(Map<String, dynamic>.from(args[1] as Map));
         }
+        await _syncContextMenus(profileId);
         return null;
       case 'remove':
         if (items.remove('$id') == null) {
           throw ExtensionApiException('Cannot find menu item with id $id');
         }
+        await _syncContextMenus(profileId);
         return null;
       case 'removeAll':
         items.clear();
+        await _syncContextMenus(profileId);
         return null;
       default:
         throw _notSupportedYet('contextMenus', method);
@@ -2343,6 +2428,51 @@ class ExtensionService implements ExtensionServicePort {
       'cwsInterceptorJs': ChromeApiJs.buildCwsInterceptorJs(),
     });
     await _dnr.syncProfile(profileId, _dnrExtensions(profileId));
+    await _syncContextMenus(profileId);
+  }
+
+  /// What native last got for each profile's context-menu items.
+  final Map<String, String> _contextMenusSynced = <String, String>{};
+
+  /// [profileId]'s enabled extensions' context-menu items, in the order
+  /// they were made, for the menu native shows over a page's text.
+  Future<void> _syncContextMenus(String profileId) async {
+    final items = <Map<String, dynamic>>[
+      for (final ext in _installed)
+        if (ext.isEnabledFor(profileId))
+          for (final e
+              in (_contextMenus['${ext.id}/$profileId'] ??
+                      const <String, Map<String, dynamic>>{})
+                  .entries)
+            <String, dynamic>{
+              'extensionId': ext.id,
+              'key': e.key,
+              'parentKey': e.value['parentId'] == null
+                  ? null
+                  : '${e.value['parentId']}',
+              'title': '${e.value['title'] ?? ''}',
+              'type': '${e.value['type'] ?? 'normal'}',
+              'contexts': switch (e.value['contexts']) {
+                final List<dynamic> list => list.map((c) => '$c').toList(),
+                final String one => <String>[one],
+                _ => const <String>['page'],
+              },
+              'enabled': e.value['enabled'] != false,
+              'visible': e.value['visible'] != false,
+              'checked': e.value['checked'] == true,
+              'documentUrlPatterns': switch (e.value['documentUrlPatterns']) {
+                final List<dynamic> list => list.map((p) => '$p').toList(),
+                _ => const <String>[],
+              },
+            },
+    ];
+    final encoded = jsonEncode(items);
+    if (_contextMenusSynced[profileId] == encoded) return;
+    _contextMenusSynced[profileId] = encoded;
+    await _invokeChannel('setContextMenuItems', <String, dynamic>{
+      'profileId': profileId,
+      'itemsJson': encoded,
+    });
   }
 
   /// [profileId]'s enabled extensions with their manifests, for DNR.

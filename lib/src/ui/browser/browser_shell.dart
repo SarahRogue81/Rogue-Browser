@@ -581,6 +581,22 @@ class _BrowserShellState extends State<BrowserShell> {
         _closeTab(tabId);
       case ExtensionPageSizeEvent():
         break;
+      case ExtensionMenuItemClickedEvent():
+        if (extService is ExtensionService) {
+          unawaited(
+            extService
+                .clickPageMenuItem(
+                  extensionId: event.extensionId,
+                  profileId: tab.profileId,
+                  itemKey: event.itemKey,
+                  appTabId: tabId,
+                  pageUrl: event.pageUrl,
+                  selectionText: event.selectionText,
+                  editable: event.editable,
+                )
+                .catchError((Object _) {}),
+          );
+        }
       case HttpAuthRequestEvent():
         unawaited(answerHttpAuth(context, controller, event));
     }

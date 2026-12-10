@@ -27,6 +27,7 @@ import androidx.webkit.WebViewFeature
 import io.github.sarahrogue81.rogue_browser.contracts.PageLifecycleHook
 import io.github.sarahrogue81.rogue_browser.extensions.ContentScriptBootstrap
 import io.github.sarahrogue81.rogue_browser.extensions.ChromeShimSupport
+import io.github.sarahrogue81.rogue_browser.extensions.ExtensionContextMenus
 import io.github.sarahrogue81.rogue_browser.extensions.ContentScriptModuleLoader
 import io.github.sarahrogue81.rogue_browser.extensions.ExtensionScriptBridge
 import io.github.sarahrogue81.rogue_browser.extensions.UserStyleSheets
@@ -255,6 +256,27 @@ class RogueWebViewController(
 
         webView.webChromeClient = chromeClient
         webView.webViewClient = webViewClient
+
+        // Chrome's context menu has extensions' items; an extension's popup
+        // and incognito (where extensions are off by default) have none.
+        if (!isExtensionPopup) {
+            (webView as RogueWebView).selectionMenu = ExtensionSelectionMenu(
+                webView = webView,
+                items = { if (incognito) emptyList() else ExtensionContextMenus.itemsFor(profileId) },
+                onClick = { item, selectionText, editable ->
+                    emitEvent(
+                        mapOf(
+                            "type" to "onExtensionMenuItemClicked",
+                            "extensionId" to item.extensionId,
+                            "itemKey" to item.key,
+                            "pageUrl" to webView.url,
+                            "selectionText" to selectionText,
+                            "editable" to editable,
+                        ),
+                    )
+                },
+            )
+        }
 
         webView.setFindListener { activeMatchOrdinal, numberOfMatches, isDoneCounting ->
             emitEvent(
