@@ -232,9 +232,55 @@ class DnrRuntime {
     return over;
   }
 
+  /// Calls that change an extension's rules, waiting their turn: one
+  /// queue for its rulesets, one for its dynamic and session rules.
+  final Map<String, Future<void>> _queues = <String, Future<void>>{};
+
+  /// The queue [method] waits in, as Chrome's `RulesMonitorService` has
+  /// them; null for calls that don't wait.
+  static String? _queueOf(String method) => switch (method) {
+    'updateEnabledRulesets' ||
+    'updateStaticRules' ||
+    'getDisabledRuleIds' => 'rulesets',
+    'updateDynamicRules' || 'updateSessionRules' => 'rules',
+    _ => null,
+  };
+
   /// A `chrome.declarativeNetRequest` call. Returns true in [changed]'s
   /// stead when native's rules must be resent: callers resync then.
+  ///
+  /// As in Chrome, an extension's calls that change the same rules run one
+  /// at a time, in the order they came: each reads what the last one left.
+  /// (Malwarebytes turns its three protections on or off together.)
   Future<({dynamic result, bool changed})> handle({
+    required ExtensionRecord record,
+    required Mv3Manifest manifest,
+    required String profileId,
+    required String method,
+    required List<dynamic> args,
+    required Iterable<(ExtensionRecord, Mv3Manifest)> enabledExtensions,
+  }) {
+    Future<({dynamic result, bool changed})> run() => _handle(
+      record: record,
+      manifest: manifest,
+      profileId: profileId,
+      method: method,
+      args: args,
+      enabledExtensions: enabledExtensions,
+    );
+    final queue = _queueOf(method);
+    if (queue == null) return run();
+    final key = '${record.id}/$profileId/$queue';
+    final result = (_queues[key] ?? Future<void>.value()).then((_) => run());
+    final Future<void> tail = result.then<void>((_) {}, onError: (_) {});
+    _queues[key] = tail;
+    tail.whenComplete(() {
+      if (identical(_queues[key], tail)) _queues.remove(key);
+    });
+    return result;
+  }
+
+  Future<({dynamic result, bool changed})> _handle({
     required ExtensionRecord record,
     required Mv3Manifest manifest,
     required String profileId,
