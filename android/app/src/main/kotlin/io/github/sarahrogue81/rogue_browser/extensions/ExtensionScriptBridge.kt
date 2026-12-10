@@ -107,6 +107,8 @@ class ExtensionScriptBridge internal constructor(
     override fun onPageStarted(webView: WebView, url: String, profileId: String) {
         // A new document: the previous one's content-script tokens are void.
         callers.newDocument(webView)
+        // No document stands for a redirect in Chrome, so nothing runs there.
+        if (RedirectStandIns.started(webView, url)) return
 
         val uri = try {
             Uri.parse(url)
@@ -133,6 +135,7 @@ class ExtensionScriptBridge internal constructor(
     }
 
     override fun onPageFinished(webView: WebView, url: String, profileId: String) {
+        if (RedirectStandIns.isShowing(webView, url)) return
         val uri = try {
             Uri.parse(url)
         } catch (_: Exception) {

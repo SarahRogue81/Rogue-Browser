@@ -368,7 +368,7 @@ class DnrRequestInterceptor(
         }
         // Without its body a POST can only go on as a GET.
         return if (request.isForMainFrame) {
-            ExtensionPageLoader.redirectPage(targetUrl)
+            ExtensionPageLoader.redirectPage(webView, request.url.toString(), targetUrl)
                 .also { it.responseHeaders = it.responseHeaders + ("X-Rogue-Dnr" to actionType) }
         } else {
             proxyExternalRedirect(targetUrl)
