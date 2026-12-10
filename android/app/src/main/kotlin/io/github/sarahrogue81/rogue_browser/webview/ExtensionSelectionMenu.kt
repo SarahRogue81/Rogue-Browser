@@ -145,35 +145,10 @@ internal class ExtensionSelectionMenu(
             })();
         """
 
-        private const val SAVE_SELECTION_JS = """
-            (function(){
-              var el = document.activeElement, sel = window.getSelection(), ranges = [];
-              for (var i = 0; sel && i < sel.rangeCount; i++) ranges.push(sel.getRangeAt(i).cloneRange());
-              var field = el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') && typeof el.selectionStart === 'number';
-              window[Symbol.for('rogue.menuSelection')] = {
-                el: field ? el : null,
-                start: field ? el.selectionStart : 0,
-                end: field ? el.selectionEnd : 0,
-                ranges: ranges
-              };
-            })();
-        """
-
-        private const val RESTORE_SELECTION_JS = """
-            (function(){
-              var key = Symbol.for('rogue.menuSelection'), saved = window[key];
-              delete window[key];
-              if (!saved) return;
-              if (saved.el) {
-                try { saved.el.setSelectionRange(saved.start, saved.end); } catch (e) {}
-                return;
-              }
-              var sel = window.getSelection();
-              if (!sel) return;
-              sel.removeAllRanges();
-              saved.ranges.forEach(function (r) { sel.addRange(r); });
-            })();
-        """
+        /** Where the selection waits while the menu closes (closing clears it). */
+        private const val SAVED_KEY = "rogue.menuSelection"
+        private val SAVE_SELECTION_JS = SelectionSnapshot.save(SAVED_KEY)
+        private val RESTORE_SELECTION_JS = SelectionSnapshot.restore(SAVED_KEY)
 
         /** evaluateJavascript's answer: a JSON string holding CONTEXT_JS's JSON. */
         fun parse(raw: String?): Pair<String, Boolean>? = try {
