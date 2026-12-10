@@ -28,16 +28,16 @@ class HttpAuthCacheTest {
     @Test
     fun sentUnaskedUnderTheDirectoryWhereTheyWorked() {
         val p = "profile-sent"
-        HttpAuthCache.remember(p, "Example.com", "Staff", creds())
-        assertEquals("ana", HttpAuthCache.lookup(p, "example.com", "Staff")?.username)
-        assertNull(HttpAuthCache.preemptive(p, "https://example.com/a/b/page.html"))
-        HttpAuthCache.worked(p, "https://example.com/a/b/page.html?q=1", "Staff")
-        assertEquals("Staff", HttpAuthCache.preemptive(p, "https://example.com/a/b/other")?.first)
-        assertEquals("Staff", HttpAuthCache.preemptive(p, "https://example.com/a/b/c/deeper")?.first)
-        assertNull(HttpAuthCache.preemptive(p, "https://example.com/a/elsewhere"))
+        HttpAuthCache.remember(p, "Sarah-rogue.me", "Staff", creds())
+        assertEquals("ana", HttpAuthCache.lookup(p, "sarah-rogue.me", "Staff")?.username)
+        assertNull(HttpAuthCache.preemptive(p, "https://sarah-rogue.me/a/b/page.html"))
+        HttpAuthCache.worked(p, "https://sarah-rogue.me/a/b/page.html?q=1", "Staff")
+        assertEquals("Staff", HttpAuthCache.preemptive(p, "https://sarah-rogue.me/a/b/other")?.first)
+        assertEquals("Staff", HttpAuthCache.preemptive(p, "https://sarah-rogue.me/a/b/c/deeper")?.first)
+        assertNull(HttpAuthCache.preemptive(p, "https://sarah-rogue.me/a/elsewhere"))
         // Another scheme is another origin; another profile another cache.
-        assertNull(HttpAuthCache.preemptive(p, "http://example.com/a/b/other"))
-        assertNull(HttpAuthCache.preemptive("profile-other", "https://example.com/a/b/other"))
+        assertNull(HttpAuthCache.preemptive(p, "http://sarah-rogue.me/a/b/other"))
+        assertNull(HttpAuthCache.preemptive("profile-other", "https://sarah-rogue.me/a/b/other"))
     }
 
     @Test

@@ -65,9 +65,9 @@ void main() {
         expect(initialIds, isNotEmpty);
         final tab1Id = initialIds.first;
 
-        await rig.enterOmniboxText(tester, 'https://tab-one.example.com');
+        await rig.enterOmniboxText(tester, 'https://tab-one.sarah-rogue.me');
         rig.activeWebView?.emitPageFinished(
-          'https://tab-one.example.com',
+          'https://tab-one.sarah-rogue.me',
           title: 'Tab One',
         );
         await tester.pumpAndSettle();
@@ -78,15 +78,15 @@ void main() {
         final tab2Id = idsAfterNewTab.firstWhere((id) => id != tab1Id);
         expect(find.byKey(AppKeys.tabItem(tab2Id)), findsOneWidget);
 
-        await rig.enterOmniboxText(tester, 'https://tab-two.example.com');
+        await rig.enterOmniboxText(tester, 'https://tab-two.sarah-rogue.me');
         rig.activeWebView?.emitPageFinished(
-          'https://tab-two.example.com',
+          'https://tab-two.sarah-rogue.me',
           title: 'Tab Two',
         );
         await tester.pumpAndSettle();
         expect(
           rig.activeWebView?.loadedUrls,
-          contains('https://tab-two.example.com'),
+          contains('https://tab-two.sarah-rogue.me'),
         );
 
         // Switch back to tab 1 and verify active URL updates.
@@ -101,7 +101,7 @@ void main() {
         );
         expect(
           omniboxAfterSwitch1.controller.text,
-          contains('tab-one.example.com'),
+          contains('tab-one.sarah-rogue.me'),
         );
 
         // Switch back to tab 2 and verify active URL updates.
@@ -116,7 +116,7 @@ void main() {
         );
         expect(
           omniboxAfterSwitch2.controller.text,
-          contains('tab-two.example.com'),
+          contains('tab-two.sarah-rogue.me'),
         );
 
         // Pin tab 1 via tabPinButton.
@@ -176,7 +176,7 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        const targetUrl = 'https://bookmarks.example.com/';
+        const targetUrl = 'https://bookmarks.sarah-rogue.me/';
         await rig.enterOmniboxText(tester, targetUrl);
         rig.activeWebView!.emitPageFinished(targetUrl, title: 'Bookmark Site');
         await tester.pumpAndSettle();
@@ -226,10 +226,10 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        await rig.enterOmniboxText(tester, 'https://example.com');
+        await rig.enterOmniboxText(tester, 'https://sarah-rogue.me');
         expect(
           rig.activeWebView?.loadedUrls.last,
-          equals('https://example.com'),
+          equals('https://sarah-rogue.me'),
         );
 
         await rig.enterOmniboxText(tester, 'flutter test');
@@ -272,7 +272,7 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        await rig.enterOmniboxText(tester, 'https://example.com/share');
+        await rig.enterOmniboxText(tester, 'https://sarah-rogue.me/share');
         await tester.tap(find.byKey(AppKeys.browserMenuButton));
         await tester.pumpAndSettle();
 
@@ -296,7 +296,7 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        const url = 'https://example.com/copy-target';
+        const url = 'https://sarah-rogue.me/copy-target';
         await rig.enterOmniboxText(tester, url);
 
         await tester.tap(find.byKey(AppKeys.browserMenuButton));
@@ -316,7 +316,7 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        const url = 'https://example.com/qr-target';
+        const url = 'https://sarah-rogue.me/qr-target';
         await rig.enterOmniboxText(tester, url);
 
         await tester.tap(find.byKey(AppKeys.browserMenuButton));
@@ -350,13 +350,13 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        await rig.enterOmniboxText(tester, 'https://first.example.com');
+        await rig.enterOmniboxText(tester, 'https://first.sarah-rogue.me');
 
         // Ctrl+T: new tab
         await _sendShortcut(tester, LogicalKeyboardKey.keyT, ctrl: true);
         expect(find.byKey(AppKeys.newTabPage), findsOneWidget);
 
-        await rig.enterOmniboxText(tester, 'https://second.example.com');
+        await rig.enterOmniboxText(tester, 'https://second.sarah-rogue.me');
 
         // Ctrl+F: open Find bar
         await _sendShortcut(tester, LogicalKeyboardKey.keyF, ctrl: true);
@@ -374,17 +374,17 @@ void main() {
           tester.widget<EditableText>(omniboxEditable).focusNode.hasFocus,
           isTrue,
         );
-        tester.testTextInput.enterText('https://ctrl-l-focused.example.com');
+        tester.testTextInput.enterText('https://ctrl-l-focused.sarah-rogue.me');
         await tester.testTextInput.receiveAction(TextInputAction.done);
         await tester.pumpAndSettle();
         expect(
           rig.activeWebView?.loadedUrls.last,
-          equals('https://ctrl-l-focused.example.com'),
+          equals('https://ctrl-l-focused.sarah-rogue.me'),
         );
 
         // Ctrl+W: close second tab -> back to first
         await _sendShortcut(tester, LogicalKeyboardKey.keyW, ctrl: true);
-        expect(find.textContaining('first.example.com'), findsWidgets);
+        expect(find.textContaining('first.sarah-rogue.me'), findsWidgets);
 
         // Ctrl+Shift+T: reopen second tab
         await _sendShortcut(
@@ -393,7 +393,7 @@ void main() {
           ctrl: true,
           shift: true,
         );
-        expect(find.textContaining('ctrl-l-focused.example.com'), findsWidgets);
+        expect(find.textContaining('ctrl-l-focused.sarah-rogue.me'), findsWidgets);
       },
     );
 
@@ -451,7 +451,7 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        const workUrl = 'https://work-only.example.com/';
+        const workUrl = 'https://work-only.sarah-rogue.me/';
         await rig.enterOmniboxText(tester, workUrl);
         rig.activeWebView!.emitPageFinished(workUrl, title: 'Work Portal');
         await tester.pumpAndSettle();
@@ -486,7 +486,7 @@ void main() {
 
         await rig.enterOmniboxText(tester, RbRoutes.history);
         expect(find.byKey(AppKeys.historyPage), findsOneWidget);
-        expect(find.textContaining('work-only.example.com'), findsNothing);
+        expect(find.textContaining('work-only.sarah-rogue.me'), findsNothing);
       },
     );
 

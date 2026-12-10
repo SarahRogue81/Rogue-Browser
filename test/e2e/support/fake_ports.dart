@@ -1559,7 +1559,7 @@ class FakeExtensionServicePort implements ExtensionServicePort {
           <String, dynamic>{
             'id': 1,
             'active': true,
-            'url': 'https://example.com/',
+            'url': 'https://sarah-rogue.me/',
             'title': 'Example',
           },
         ];

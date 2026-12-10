@@ -813,7 +813,7 @@ Map<String, Uint8List> _defaultDnrBlockerEntries() {
       'priority': 1,
       'action': <String, Object?>{'type': 'block'},
       'condition': <String, Object?>{
-        'urlFilter': '||ads.example.com^',
+        'urlFilter': '||ads.sarah-rogue.me^',
         'resourceTypes': <String>['script', 'image', 'xmlhttprequest'],
       },
     },
@@ -888,21 +888,21 @@ Map<String, Uint8List> _defaultContentPopupEntries() {
     'icons': <String, String>{'48': 'icon48.png'},
     'content_scripts': <Map<String, Object?>>[
       <String, Object?>{
-        'matches': <String>['https://*.example.com/*', 'http://*.example.com/*'],
-        'exclude_matches': <String>['https://admin.example.com/*'],
+        'matches': <String>['https://*.sarah-rogue.me/*', 'http://*.sarah-rogue.me/*'],
+        'exclude_matches': <String>['https://admin.sarah-rogue.me/*'],
         'js': <String>['content_start.js'],
         'css': <String>['content.css'],
         'run_at': 'document_start',
       },
       <String, Object?>{
-        'matches': <String>['https://*.example.com/*'],
-        'exclude_matches': <String>['https://admin.example.com/*'],
+        'matches': <String>['https://*.sarah-rogue.me/*'],
+        'exclude_matches': <String>['https://admin.sarah-rogue.me/*'],
         'js': <String>['content_end.js'],
         'run_at': 'document_end',
       },
       <String, Object?>{
         'matches': <String>['<all_urls>'],
-        'exclude_matches': <String>['https://admin.example.com/*'],
+        'exclude_matches': <String>['https://admin.sarah-rogue.me/*'],
         'js': <String>['content_idle.js'],
         'run_at': 'document_idle',
       },

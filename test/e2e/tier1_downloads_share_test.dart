@@ -72,12 +72,12 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        await rig.enterOmniboxText(tester, 'https://example.com/files');
+        await rig.enterOmniboxText(tester, 'https://sarah-rogue.me/files');
         final controller = rig.activeWebView;
         expect(controller, isNotNull);
 
         controller!.emitDownloadRequested(
-          url: 'https://example.com/archive.zip',
+          url: 'https://sarah-rogue.me/archive.zip',
           suggestedFilename: 'archive.zip',
           mimeType: 'application/zip',
           contentLength: 4096,
@@ -121,7 +121,7 @@ void main() {
         )..writeAsStringSync(rig.loadFixtureString('sample_page.mht'));
 
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
-        await rig.enterOmniboxText(tester, 'https://example.com/sample.html');
+        await rig.enterOmniboxText(tester, 'https://sarah-rogue.me/sample.html');
         final controller = rig.activeWebView;
         expect(controller, isNotNull);
         controller!.onSaveWebArchive = (_) async => mhtTempFile.path;
@@ -155,7 +155,7 @@ void main() {
         final htmlFixture = rig.loadFixtureString('sample_page.html');
 
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
-        await rig.enterOmniboxText(tester, 'https://example.com/sample.html');
+        await rig.enterOmniboxText(tester, 'https://sarah-rogue.me/sample.html');
         final controller = rig.activeWebView;
         expect(controller, isNotNull);
         controller!.captureHtmlResponse = htmlFixture;
@@ -194,7 +194,7 @@ void main() {
             viewportSize: ViewportPresets.desktop,
           );
 
-          const articleUrl = 'https://example.com/article';
+          const articleUrl = 'https://sarah-rogue.me/article';
           await rig.enterOmniboxText(tester, articleUrl);
           rig.activeWebView!.emitPageFinished(
             articleUrl,
@@ -227,7 +227,7 @@ void main() {
             viewportSize: ViewportPresets.desktop,
           );
 
-          const appUrl = 'https://example.com/app';
+          const appUrl = 'https://sarah-rogue.me/app';
           await rig.enterOmniboxText(tester, appUrl);
           rig.activeWebView!.emitPageFinished(appUrl, title: 'Example Web App');
           await tester.pumpAndSettle();
@@ -265,7 +265,7 @@ void main() {
             viewportSize: ViewportPresets.desktop,
           );
 
-          const appUrl = 'https://pwa.example.com/board';
+          const appUrl = 'https://pwa.sarah-rogue.me/board';
           await rig.enterOmniboxText(tester, appUrl);
           rig.activeWebView!.emitPageFinished(appUrl, title: 'Board App');
           await tester.pumpAndSettle();
@@ -313,7 +313,7 @@ void main() {
             viewportSize: ViewportPresets.desktop,
           );
 
-          const linkUrl = 'https://docs.example.com/guide';
+          const linkUrl = 'https://docs.sarah-rogue.me/guide';
           await rig.enterOmniboxText(tester, linkUrl);
           rig.activeWebView!.emitPageFinished(linkUrl, title: 'Docs Guide');
           await tester.pumpAndSettle();
@@ -357,7 +357,7 @@ void main() {
             viewportSize: ViewportPresets.desktop,
           );
 
-          const pwaUrl = 'https://app.example.com/workspace';
+          const pwaUrl = 'https://app.sarah-rogue.me/workspace';
           await rig.enterOmniboxText(tester, pwaUrl);
           rig.activeWebView!.emitPageFinished(pwaUrl, title: 'Workspace App');
           await tester.pumpAndSettle();

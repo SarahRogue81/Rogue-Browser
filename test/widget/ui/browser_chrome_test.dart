@@ -745,16 +745,16 @@ void main() {
       // Explicit URL + bookmark star toggle + BookmarksBar navigation.
       await tester.enterText(
         find.byKey(AppKeys.omniboxField),
-        'https://example.com',
+        'https://sarah-rogue.me',
       );
       await tester.testTextInput.receiveAction(TextInputAction.go);
       await tester.pumpAndSettle();
-      expect(tabManager.activeTab!.url, 'https://example.com');
+      expect(tabManager.activeTab!.url, 'https://sarah-rogue.me');
 
       final controller = wvFactory.byTabId[tabManager.activeTabId!]!;
       controller.emit(
         const PageFinishedEvent(
-          'https://example.com',
+          'https://sarah-rogue.me',
           title: 'Example Domain',
           canGoBack: true,
           canGoForward: false,
@@ -773,7 +773,7 @@ void main() {
       // Bookmark star adds bookmark to BookmarksBar.
       await tester.tap(find.byKey(AppKeys.bookmarkStarButton));
       await tester.pumpAndSettle();
-      expect(repo.isBookmarked('https://example.com'), isTrue);
+      expect(repo.isBookmarked('https://sarah-rogue.me'), isTrue);
       final bm = repo.activeBookmarks.first;
       expect(find.byKey(AppKeys.bookmarkBarItem(bm.id)), findsOneWidget);
 
@@ -879,7 +879,7 @@ void main() {
       controller.emit(
         const CwsInstallRequestedEvent(
           extensionId: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
-          pageUrl: 'https://evil.example.com/install',
+          pageUrl: 'https://evil.sarah-rogue.me/install',
         ),
       );
       await tester.pumpAndSettle();
@@ -899,7 +899,7 @@ void main() {
       // DownloadRequested with askBeforeDownloading == false starts directly.
       controller.emit(
         const DownloadRequestedEvent(
-          url: 'https://example.com/archive.zip',
+          url: 'https://sarah-rogue.me/archive.zip',
           suggestedFilename: 'archive.zip',
           mimeType: 'application/zip',
         ),
@@ -927,7 +927,7 @@ void main() {
       await repo.patchSettings(askBeforeDownloading: true);
       controller.emit(
         const DownloadRequestedEvent(
-          url: 'https://example.com/report.pdf',
+          url: 'https://sarah-rogue.me/report.pdf',
           suggestedFilename: 'report.pdf',
           mimeType: 'application/pdf',
         ),
@@ -978,7 +978,7 @@ void main() {
       for (var i = 0; i < 15; i++) {
         await repo.addBookmark(
           title: 'Very Long Bookmark Name Number $i For Overflow Testing',
-          url: 'https://bookmark$i.example.com/path/to/resource',
+          url: 'https://bookmark$i.sarah-rogue.me/path/to/resource',
         );
       }
       extService.seed(
@@ -995,7 +995,7 @@ void main() {
       for (var i = 0; i < 25; i++) {
         tabManager.createTab(
           url:
-              'https://very-long-domain-$i.example.com/${'segment/' * 20}page.html',
+              'https://very-long-domain-$i.sarah-rogue.me/${'segment/' * 20}page.html',
           title: 'Extremely Long Tab Title Number $i That Must Ellipsize Cleanly',
         );
       }
@@ -1164,7 +1164,7 @@ void main() {
 
       controller.emit(
         const DownloadRequestedEvent(
-          url: 'https://example.com/file.zip',
+          url: 'https://sarah-rogue.me/file.zip',
           suggestedFilename: 'file.zip',
           mimeType: 'application/zip',
         ),

@@ -173,7 +173,7 @@ class ExtensionAssetAuthorizationTest {
     fun navigationKeyNormalizes() {
         assertEquals("$base/", ExtensionNavigationGuard.navigationKey("CHROME-EXTENSION://${ext.uppercase()}"))
         assertEquals("$base/a?b=1", ExtensionNavigationGuard.navigationKey("$base/a?b=1#frag"))
-        assertNull(ExtensionNavigationGuard.navigationKey("https://example.com/"))
+        assertNull(ExtensionNavigationGuard.navigationKey("https://sarah-rogue.me/"))
         assertNull(ExtensionNavigationGuard.navigationKey("chrome-extension:///x"))
     }
 }

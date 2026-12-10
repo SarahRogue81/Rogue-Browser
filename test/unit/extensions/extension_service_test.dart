@@ -80,7 +80,7 @@ class _FakeTabDelegate implements ExtensionTabDelegate {
   ) async => <String, dynamic>{
     'id': 7,
     'appTabId': appTabId,
-    'url': 'https://example.com/',
+    'url': 'https://sarah-rogue.me/',
   };
 
   @override
@@ -117,7 +117,7 @@ class _FakeTabDelegate implements ExtensionTabDelegate {
         'id': 1,
         'profileId': profileId,
         'active': true,
-        'url': 'https://example.com',
+        'url': 'https://sarah-rogue.me',
       },
     ];
   }
@@ -737,7 +737,7 @@ void main() {
       expect(
         service.getActiveExtensions(
           profileId: 'p1',
-          url: 'https://example.com',
+          url: 'https://sarah-rogue.me',
         ),
         hasLength(1),
       );
@@ -748,7 +748,7 @@ void main() {
       expect(
         service.getActiveExtensions(
           profileId: 'p2',
-          url: 'https://example.com',
+          url: 'https://sarah-rogue.me',
         ),
         isEmpty,
       );
@@ -1025,7 +1025,7 @@ void main() {
         );
 
         // Host access to the tab URL exposes url without "tabs".
-        expect((await query(dnrId)).single['url'], 'https://example.com');
+        expect((await query(dnrId)).single['url'], 'https://sarah-rogue.me');
 
         // Revoking host access redacts sensitive fields but keeps the tab.
         await service.setFullAccess(
@@ -1055,7 +1055,7 @@ void main() {
           profileId: 'p1',
           fullAccess: false,
         );
-        expect((await query(contentId)).single['url'], 'https://example.com');
+        expect((await query(contentId)).single['url'], 'https://sarah-rogue.me');
 
         await service.dispose();
       },
@@ -1072,8 +1072,8 @@ void main() {
         await File('test/fixtures/e2e/valid_dnr_blocker.crx').readAsBytes(),
         profileId: 'p1',
       )).extension!.id;
-      // Content scripts on *.example.com (start/end) and <all_urls> (idle),
-      // all excluding admin.example.com.
+      // Content scripts on *.sarah-rogue.me (start/end) and <all_urls> (idle),
+      // all excluding admin.sarah-rogue.me.
       final contentId = (await service.installFromCrxBytes(
         await File('test/fixtures/e2e/valid_content_popup.crx').readAsBytes(),
         profileId: 'p1',
@@ -1096,13 +1096,13 @@ void main() {
       );
 
       // A page its content scripts run on, and its own extension pages.
-      await manifestFrom(contentId, 'https://www.example.com/a');
+      await manifestFrom(contentId, 'https://www.sarah-rogue.me/a');
       await manifestFrom(contentId, 'https://unrelated.test/'); // <all_urls>
       await manifestFrom(contentId, 'chrome-extension://$contentId/popup.html');
 
-      // exclude_matches covers every script on admin.example.com.
+      // exclude_matches covers every script on admin.sarah-rogue.me.
       await expectLater(
-        manifestFrom(contentId, 'https://admin.example.com/'),
+        manifestFrom(contentId, 'https://admin.sarah-rogue.me/'),
         notActive,
       );
       // Another extension's page cannot act as this one.
@@ -1115,13 +1115,13 @@ void main() {
       await expectLater(manifestFrom(contentId, ''), notActive);
       // A web page cannot borrow an extension that injects nothing into it.
       await expectLater(
-        manifestFrom(dnrId, 'https://www.example.com/a'),
+        manifestFrom(dnrId, 'https://www.sarah-rogue.me/a'),
         notActive,
       );
       await manifestFrom(dnrId, 'chrome-extension://$dnrId/popup.html');
 
       // Turning off full access withholds the <all_urls> script, so the
-      // unrelated site loses access while *.example.com keeps it.
+      // unrelated site loses access while *.sarah-rogue.me keeps it.
       await service.setFullAccess(
         extensionId: contentId,
         profileId: 'p1',
@@ -1131,7 +1131,7 @@ void main() {
         manifestFrom(contentId, 'https://unrelated.test/'),
         notActive,
       );
-      await manifestFrom(contentId, 'https://www.example.com/a');
+      await manifestFrom(contentId, 'https://www.sarah-rogue.me/a');
 
       await service.dispose();
     });
@@ -1176,8 +1176,8 @@ void main() {
       expect(restricted, hasLength(3));
       for (final script in restricted) {
         expect(script['matches'], isNot(contains('<all_urls>')));
-        expect(script['matches'], contains('https://*.example.com/*'));
-        expect(script['excludeMatches'], ['https://admin.example.com/*']);
+        expect(script['matches'], contains('https://*.sarah-rogue.me/*'));
+        expect(script['excludeMatches'], ['https://admin.sarah-rogue.me/*']);
       }
 
       await service.setFullAccess(
@@ -1194,7 +1194,7 @@ void main() {
   group('site access, pinning new extensions, optional permissions', () {
     Uint8List crx({
       String name = 'Sites',
-      List<String> hosts = const <String>['https://*.example.com/*'],
+      List<String> hosts = const <String>['https://*.sarah-rogue.me/*'],
       List<String> optional = const <String>[],
       List<String> optionalHosts = const <String>[],
       String seed = 'site_access',
@@ -1238,7 +1238,7 @@ void main() {
         final id = await install(service, crx());
         final ext = service.installedExtensions.single;
         expect(ext.siteAccessFor('p1'), SiteAccess.onSpecificSites);
-        expect(runsOn(service, id, 'https://a.example.com/x'), isTrue);
+        expect(runsOn(service, id, 'https://a.sarah-rogue.me/x'), isTrue);
 
         await service.setSiteAccess(
           extensionId: id,
@@ -1249,14 +1249,14 @@ void main() {
           service.installedExtensions.single.siteAccessFor('p1'),
           SiteAccess.onClick,
         );
-        expect(runsOn(service, id, 'https://a.example.com/x'), isFalse);
+        expect(runsOn(service, id, 'https://a.sarah-rogue.me/x'), isFalse);
 
         // A click lets it run on that site (origin) only, once.
         expect(
           await service.grantOnClick(
             extensionId: id,
             profileId: 'p1',
-            url: 'https://a.example.com/page',
+            url: 'https://a.sarah-rogue.me/page',
           ),
           isTrue,
         );
@@ -1264,12 +1264,12 @@ void main() {
           await service.grantOnClick(
             extensionId: id,
             profileId: 'p1',
-            url: 'https://a.example.com/other',
+            url: 'https://a.sarah-rogue.me/other',
           ),
           isFalse,
         );
-        expect(runsOn(service, id, 'https://a.example.com/y'), isTrue);
-        expect(runsOn(service, id, 'https://b.example.com/y'), isFalse);
+        expect(runsOn(service, id, 'https://a.sarah-rogue.me/y'), isTrue);
+        expect(runsOn(service, id, 'https://b.sarah-rogue.me/y'), isFalse);
         // Never beyond what it asked for.
         expect(
           await service.grantOnClick(
@@ -1284,10 +1284,10 @@ void main() {
           extensionId: id,
           profileId: 'p1',
           access: SiteAccess.onSpecificSites,
-          allowedSites: const <String>['https://b.example.com/*'],
+          allowedSites: const <String>['https://b.sarah-rogue.me/*'],
         );
-        expect(runsOn(service, id, 'https://b.example.com/y'), isTrue);
-        expect(runsOn(service, id, 'https://c.example.com/y'), isFalse);
+        expect(runsOn(service, id, 'https://b.sarah-rogue.me/y'), isTrue);
+        expect(runsOn(service, id, 'https://c.sarah-rogue.me/y'), isFalse);
         await service.dispose();
 
         // Persisted.
@@ -1295,7 +1295,7 @@ void main() {
         await restarted.initialize();
         expect(
           restarted.installedExtensions.single.allowedSitesFor('p1'),
-          <String>['https://b.example.com/*'],
+          <String>['https://b.sarah-rogue.me/*'],
         );
         await restarted.dispose();
       },
@@ -1464,7 +1464,7 @@ void main() {
     Uint8List workerCrx({
       String version = '1.0.0',
       List<String> permissions = const <String>['storage', 'alarms'],
-      List<String> hosts = const <String>['https://*.example.com/*'],
+      List<String> hosts = const <String>['https://*.sarah-rogue.me/*'],
       String seed = 'bg_worker',
     }) => fixtures.buildCrx3FromEntries(<String, List<int>>{
       'manifest.json': utf8.encode(
@@ -1654,7 +1654,7 @@ void main() {
             'tab': <String, Object?>{
               'id': 7,
               'appTabId': 'tab-a',
-              'url': 'https://example.com/',
+              'url': 'https://sarah-rogue.me/',
             },
             'frameId': 0,
             'documentLifecycle': 'active',
@@ -1906,7 +1906,7 @@ void main() {
           await call('permissions', 'contains', <Object?>[
             <String, Object?>{
               'permissions': <String>['storage'],
-              'origins': <String>['https://docs.example.com/*'],
+              'origins': <String>['https://docs.sarah-rogue.me/*'],
             },
           ]),
           isTrue,
@@ -1995,7 +1995,7 @@ void main() {
 
       test('the uninstall URL opens once the extension is gone', () async {
         await call('runtime', 'setUninstallURL', <Object?>[
-          'https://example.com/bye',
+          'https://sarah-rogue.me/bye',
         ]);
         final opened = <Map<String, dynamic>>[];
         final service2 = ExtensionService(
@@ -2005,7 +2005,7 @@ void main() {
         );
         await service2.initialize();
         await service2.uninstall(extId);
-        expect(opened.single['url'], 'https://example.com/bye');
+        expect(opened.single['url'], 'https://sarah-rogue.me/bye');
         expect(
           await store.listKeys(prefix: 'ext_uninstall_url_$extId'),
           isEmpty,
@@ -2018,7 +2018,7 @@ void main() {
   group('chrome.scripting', () {
     Uint8List crx({
       List<String> permissions = const <String>['scripting'],
-      List<String> hosts = const <String>['https://example.com/*'],
+      List<String> hosts = const <String>['https://sarah-rogue.me/*'],
     }) => fixtures.buildCrx3FromEntries(<String, List<int>>{
       'manifest.json': utf8.encode(
         jsonEncode(<String, Object?>{
@@ -2040,7 +2040,7 @@ void main() {
 
     Future<(ExtensionService, String)> setUpService({
       List<String> permissions = const <String>['scripting'],
-      List<String> hosts = const <String>['https://example.com/*'],
+      List<String> hosts = const <String>['https://sarah-rogue.me/*'],
     }) async {
       tab = _FakeWebViewController();
       final service = ExtensionService(
@@ -2290,7 +2290,7 @@ void main() {
 
       test('register, get, update and unregister, as Chrome', () async {
         final (service, id) = await setUpService(
-          hosts: const <String>['https://example.com/*'],
+          hosts: const <String>['https://sarah-rogue.me/*'],
         );
         await call(service, id, 'registerContentScripts', <dynamic>[
           <String, dynamic>{
@@ -2305,7 +2305,7 @@ void main() {
             'id': 'iso',
             'js': <String>['iso.js'],
             'css': <String>['look.css'],
-            'matches': <String>['https://example.com/*'],
+            'matches': <String>['https://sarah-rogue.me/*'],
             'persistAcrossSessions': false,
           },
         ]);
@@ -2325,7 +2325,7 @@ void main() {
           },
           <String, dynamic>{
             'id': 'iso',
-            'matches': <String>['https://example.com/*'],
+            'matches': <String>['https://sarah-rogue.me/*'],
             'js': <String>['iso.js'],
             'css': <String>['look.css'],
             'allFrames': false,
@@ -2350,7 +2350,7 @@ void main() {
         // Native gets them, limited to where the extension has host access.
         expect(synced(id), <Map<String, dynamic>>[
           <String, dynamic>{
-            'matches': <String>['https://example.com/*'],
+            'matches': <String>['https://sarah-rogue.me/*'],
             'excludeMatches': <String>[],
             'jsFiles': <String>['main.js'],
             'cssFiles': <String>[],
@@ -2359,7 +2359,7 @@ void main() {
             'world': 'MAIN',
           },
           <String, dynamic>{
-            'matches': <String>['https://example.com/*'],
+            'matches': <String>['https://sarah-rogue.me/*'],
             'excludeMatches': <String>[],
             'jsFiles': <String>['iso.js'],
             'cssFiles': <String>['look.css'],
@@ -2531,7 +2531,7 @@ void main() {
           'func': '() => 1',
         }),
         apiError(
-          'Cannot access contents of url "https://example.com". Extension '
+          'Cannot access contents of url "https://sarah-rogue.me". Extension '
           'manifest must request permission to access this host.',
         ),
       );

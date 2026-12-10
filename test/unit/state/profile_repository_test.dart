@@ -300,7 +300,7 @@ void main() {
       DownloadItem(
         id: 'dl_1',
         profileId: kDefaultProfileId,
-        url: 'https://example.com/a.zip',
+        url: 'https://sarah-rogue.me/a.zip',
         fileName: 'a.zip',
         mimeType: 'application/zip',
         startedAt: DateTime.utc(2026, 5, 1),
@@ -336,7 +336,7 @@ void main() {
       DownloadItem(
         id: 'dl_2',
         profileId: kDefaultProfileId,
-        url: 'https://example.com/b.zip',
+        url: 'https://sarah-rogue.me/b.zip',
         fileName: 'b.zip',
         mimeType: 'application/zip',
         startedAt: DateTime.utc(2026, 5, 1),
@@ -676,7 +676,7 @@ void main() {
       DownloadItem(
         id: 'dl_err',
         profileId: kDefaultProfileId,
-        url: 'https://example.com/file.zip',
+        url: 'https://sarah-rogue.me/file.zip',
         fileName: 'file.zip',
         mimeType: 'application/zip',
         startedAt: DateTime.utc(2026, 5, 1),

@@ -87,16 +87,16 @@ class FormPostTest {
     fun aReportedBodyIsTakenOnceByItsNavigation() {
         val view = Any()
         val report = JSONObject(
-            """{"k":"form","action":"https://example.com/post#frag","enctype":"application/x-www-form-urlencoded",
+            """{"k":"form","action":"https://sarah-rogue.me/post#frag","enctype":"application/x-www-form-urlencoded",
                "entries":[["a","1"],["f",{"f":"x.txt","t":"","s":0}]]}""",
         )
-        assertTrue(FormPostBodies.recordReport(view, report, "https://example.com"))
+        assertTrue(FormPostBodies.recordReport(view, report, "https://sarah-rogue.me"))
         // Another WebView's navigation doesn't get it.
-        assertNull(FormPostBodies.take(Any(), "https://example.com/post", 0))
-        val body = FormPostBodies.take(view, "https://example.com/post", 0)!!
+        assertNull(FormPostBodies.take(Any(), "https://sarah-rogue.me/post", 0))
+        val body = FormPostBodies.take(view, "https://sarah-rogue.me/post", 0)!!
         assertArrayEquals("a=1&f=x.txt".toByteArray(), body.bytes)
-        assertEquals("https://example.com", body.origin)
-        assertNull(FormPostBodies.take(view, "https://example.com/post", 0))
+        assertEquals("https://sarah-rogue.me", body.origin)
+        assertNull(FormPostBodies.take(view, "https://sarah-rogue.me/post", 0))
     }
 
     @Test

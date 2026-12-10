@@ -658,12 +658,12 @@ void main() {
       await _sendCtrlShortcut(tester, LogicalKeyboardKey.keyT, shift: true);
       expect(tabManager.activeProfileTabs.length, 1);
 
-      // Ctrl+T creates a new tab; navigate it to example.com, then Ctrl+W closes it.
+      // Ctrl+T creates a new tab; navigate it to sarah-rogue.me, then Ctrl+W closes it.
       await _sendCtrlShortcut(tester, LogicalKeyboardKey.keyT);
       expect(tabManager.activeProfileTabs.length, 2);
       tabManager.navigateFromOmnibox(
         tabManager.activeTabId!,
-        'https://example.com',
+        'https://sarah-rogue.me',
       );
       await tester.pumpAndSettle();
 
@@ -673,7 +673,7 @@ void main() {
       // Ctrl+Shift+T reopens the closed non-incognito tab.
       await _sendCtrlShortcut(tester, LogicalKeyboardKey.keyT, shift: true);
       expect(tabManager.activeProfileTabs.length, 2);
-      expect(tabManager.activeTab!.url, 'https://example.com');
+      expect(tabManager.activeTab!.url, 'https://sarah-rogue.me');
 
       // Ctrl+Shift+N opens incognito; closing it does NOT push to reopen stack.
       await _sendCtrlShortcut(tester, LogicalKeyboardKey.keyN, shift: true);
@@ -756,11 +756,11 @@ void main() {
       // Submit a URL via Omnibox (which unfocuses the Omnibox TextField).
       await tester.enterText(
         find.byKey(AppKeys.omniboxField),
-        'https://example.com',
+        'https://sarah-rogue.me',
       );
       await tester.testTextInput.receiveAction(TextInputAction.go);
       await tester.pumpAndSettle();
-      expect(tabManager.activeTab!.url, 'https://example.com');
+      expect(tabManager.activeTab!.url, 'https://sarah-rogue.me');
 
       // Immediately invoke shortcuts without clicking anywhere else.
       await _sendCtrlShortcut(tester, LogicalKeyboardKey.keyT);
@@ -768,19 +768,19 @@ void main() {
 
       await tester.enterText(
         find.byKey(AppKeys.omniboxField),
-        'https://second.example.com',
+        'https://second.sarah-rogue.me',
       );
       await tester.testTextInput.receiveAction(TextInputAction.go);
       await tester.pumpAndSettle();
-      expect(tabManager.activeTab!.url, 'https://second.example.com');
+      expect(tabManager.activeTab!.url, 'https://second.sarah-rogue.me');
 
       await _sendCtrlShortcut(tester, LogicalKeyboardKey.keyW);
       expect(tabManager.activeProfileTabs.length, 1);
-      expect(tabManager.activeTab!.url, 'https://example.com');
+      expect(tabManager.activeTab!.url, 'https://sarah-rogue.me');
 
       await _sendCtrlShortcut(tester, LogicalKeyboardKey.keyT, shift: true);
       expect(tabManager.activeProfileTabs.length, 2);
-      expect(tabManager.activeTab!.url, 'https://second.example.com');
+      expect(tabManager.activeTab!.url, 'https://second.sarah-rogue.me');
 
       await _sendCtrlShortcut(tester, LogicalKeyboardKey.keyF);
       expect(find.byKey(AppKeys.findBar), findsOneWidget);
@@ -843,7 +843,7 @@ void main() {
 
       await tester.enterText(
         find.byKey(AppKeys.omniboxField),
-        'https://work.example.com',
+        'https://work.sarah-rogue.me',
       );
       await tester.testTextInput.receiveAction(TextInputAction.go);
       await tester.pumpAndSettle();
@@ -895,7 +895,7 @@ void main() {
             persistenceStore: store,
             profileRepository: repo,
             tabManager: tabManager,
-            initialUrl: 'https://one.example.com',
+            initialUrl: 'https://one.sarah-rogue.me',
           ),
         ),
       );
@@ -905,7 +905,7 @@ void main() {
       final tab1Ctrl = wvFactory.byTabId[tab1Id]!;
 
       // Create second web tab and switch back to tab 1.
-      final tab2 = tabManager.createTab(url: 'https://two.example.com');
+      final tab2 = tabManager.createTab(url: 'https://two.sarah-rogue.me');
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(AppKeys.tabItem(tab1Id)));
       await tester.pumpAndSettle();

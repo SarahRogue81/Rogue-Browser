@@ -16,11 +16,11 @@ void main() {
       final rules = DnrCompiler.compileJsonString(rulesJson, extensionId: extId);
       expect(rules, hasLength(4));
 
-      // Rule 1: ||ads.example.com^ on script/image/xmlhttprequest
+      // Rule 1: ||ads.sarah-rogue.me^ on script/image/xmlhttprequest
       final blockAdScript = DnrEvaluator.evaluate(
         rules,
         const DnrRequestContext(
-          url: 'https://ads.example.com/banner.js',
+          url: 'https://ads.sarah-rogue.me/banner.js',
           resourceType: 'script',
         ),
       );
@@ -29,7 +29,7 @@ void main() {
       final blockSubAdImg = DnrEvaluator.evaluate(
         rules,
         const DnrRequestContext(
-          url: 'https://sub.ads.example.com/ad.png',
+          url: 'https://sub.ads.sarah-rogue.me/ad.png',
           resourceType: 'image',
         ),
       );
@@ -38,7 +38,7 @@ void main() {
       final allowBadAds = DnrEvaluator.evaluate(
         rules,
         const DnrRequestContext(
-          url: 'https://badads.example.com/a.js',
+          url: 'https://badads.sarah-rogue.me/a.js',
           resourceType: 'script',
         ),
       );
@@ -47,7 +47,7 @@ void main() {
       final allowMainFrameAds = DnrEvaluator.evaluate(
         rules,
         const DnrRequestContext(
-          url: 'https://ads.example.com/page',
+          url: 'https://ads.sarah-rogue.me/page',
           resourceType: 'main_frame',
         ),
       );
@@ -142,7 +142,7 @@ void main() {
             'id': 1,
             'priority': 1,
             'action': <String, dynamic>{'type': 'upgradeScheme'},
-            'condition': <String, dynamic>{'urlFilter': '||insecure.example.com^'},
+            'condition': <String, dynamic>{'urlFilter': '||insecure.sarah-rogue.me^'},
           },
           <String, dynamic>{
             'id': 2,
@@ -150,11 +150,11 @@ void main() {
             'action': <String, dynamic>{
               'type': 'redirect',
               'redirect': <String, dynamic>{
-                'regexSubstitution': r'https://mirror.example.com/\1',
+                'regexSubstitution': r'https://mirror.sarah-rogue.me/\1',
               },
             },
             'condition': <String, dynamic>{
-              'regexFilter': r'^https://cdn\.example\.com/v1/(.*)$',
+              'regexFilter': r'^https://cdn\.sarah-rogue\.me/v1/(.*)$',
             },
           },
         ],
@@ -163,23 +163,23 @@ void main() {
 
       final upgraded = DnrEvaluator.evaluate(
         rules,
-        const DnrRequestContext(url: 'http://insecure.example.com/a'),
+        const DnrRequestContext(url: 'http://insecure.sarah-rogue.me/a'),
       );
       expect(upgraded.decision, DnrDecision.upgradeScheme);
-      expect(upgraded.redirectUrl, 'https://insecure.example.com/a');
+      expect(upgraded.redirectUrl, 'https://insecure.sarah-rogue.me/a');
 
       final alreadyHttps = DnrEvaluator.evaluate(
         rules,
-        const DnrRequestContext(url: 'https://insecure.example.com/a'),
+        const DnrRequestContext(url: 'https://insecure.sarah-rogue.me/a'),
       );
       expect(alreadyHttps.decision, DnrDecision.noMatch);
 
       final regexSub = DnrEvaluator.evaluate(
         rules,
-        const DnrRequestContext(url: 'https://cdn.example.com/v1/lib.js'),
+        const DnrRequestContext(url: 'https://cdn.sarah-rogue.me/v1/lib.js'),
       );
       expect(regexSub.decision, DnrDecision.redirect);
-      expect(regexSub.redirectUrl, 'https://mirror.example.com/lib.js');
+      expect(regexSub.redirectUrl, 'https://mirror.sarah-rogue.me/lib.js');
     });
 
     test('supports modifyHeaders and applyHeaderModifications', () {
@@ -213,7 +213,7 @@ void main() {
                 },
               ],
             },
-            'condition': <String, dynamic>{'urlFilter': '||api.example.com^'},
+            'condition': <String, dynamic>{'urlFilter': '||api.sarah-rogue.me^'},
           },
         ],
         extensionId: extId,
@@ -221,7 +221,7 @@ void main() {
 
       final res = DnrEvaluator.evaluate(
         rules,
-        const DnrRequestContext(url: 'https://api.example.com/v1'),
+        const DnrRequestContext(url: 'https://api.sarah-rogue.me/v1'),
       );
       expect(res.requestHeaderOps, hasLength(3));
       expect(res.responseHeaderOps, hasLength(1));
@@ -246,7 +246,7 @@ void main() {
             'priority': 1,
             'action': <String, dynamic>{'type': 'block'},
             'condition': <String, dynamic>{
-              'urlFilter': '|https://exact.example.com/CaseSensitive|',
+              'urlFilter': '|https://exact.sarah-rogue.me/CaseSensitive|',
               'isUrlFilterCaseSensitive': true,
               'initiatorDomains': <String>['publisher.com'],
               'excludedInitiatorDomains': <String>['vip.publisher.com'],
@@ -261,7 +261,7 @@ void main() {
         DnrEvaluator.evaluate(
           rules,
           const DnrRequestContext(
-            url: 'https://exact.example.com/CaseSensitive',
+            url: 'https://exact.sarah-rogue.me/CaseSensitive',
             method: 'post',
             initiatorUrl: 'https://news.publisher.com/article',
           ),
@@ -274,7 +274,7 @@ void main() {
         DnrEvaluator.evaluate(
           rules,
           const DnrRequestContext(
-            url: 'https://exact.example.com/CaseSensitive',
+            url: 'https://exact.sarah-rogue.me/CaseSensitive',
             method: 'POST',
             initiatorUrl: 'https://vip.publisher.com/article',
           ),
@@ -287,7 +287,7 @@ void main() {
         DnrEvaluator.evaluate(
           rules,
           const DnrRequestContext(
-            url: 'https://exact.example.com/casesensitive',
+            url: 'https://exact.sarah-rogue.me/casesensitive',
             method: 'POST',
             initiatorUrl: 'https://publisher.com/',
           ),
@@ -386,7 +386,7 @@ void main() {
                 },
               ],
             },
-            'condition': <String, dynamic>{'urlFilter': '||api.example.com^'},
+            'condition': <String, dynamic>{'urlFilter': '||api.sarah-rogue.me^'},
           },
           <String, dynamic>{
             'id': 2,
@@ -415,7 +415,7 @@ void main() {
                 },
               ],
             },
-            'condition': <String, dynamic>{'urlFilter': '||api.example.com^'},
+            'condition': <String, dynamic>{'urlFilter': '||api.sarah-rogue.me^'},
           },
           // Equal priority tie-breaker: smaller rule id (3) beats larger rule id (4)
           <String, dynamic>{
@@ -431,7 +431,7 @@ void main() {
                 },
               ],
             },
-            'condition': <String, dynamic>{'urlFilter': '||api.example.com^'},
+            'condition': <String, dynamic>{'urlFilter': '||api.sarah-rogue.me^'},
           },
           <String, dynamic>{
             'id': 3,
@@ -446,7 +446,7 @@ void main() {
                 },
               ],
             },
-            'condition': <String, dynamic>{'urlFilter': '||api.example.com^'},
+            'condition': <String, dynamic>{'urlFilter': '||api.sarah-rogue.me^'},
           },
         ],
         extensionId: extId,
@@ -454,7 +454,7 @@ void main() {
 
       final res = DnrEvaluator.evaluate(
         rules,
-        const DnrRequestContext(url: 'https://api.example.com/v1'),
+        const DnrRequestContext(url: 'https://api.sarah-rogue.me/v1'),
       );
       final headers = DnrEvaluator.applyHeaderModifications(
         const <String, String>{
@@ -479,7 +479,7 @@ void main() {
             'priority': 1,
             'action': <String, dynamic>{'type': 'block'},
             'condition': <String, dynamic>{
-              'requestDomains': <String>['example.com'],
+              'requestDomains': <String>['sarah-rogue.me'],
             },
           },
         ],
@@ -490,7 +490,7 @@ void main() {
         DnrEvaluator.evaluate(
           rules,
           const DnrRequestContext(
-            url: 'https://example.com/search?q=hello world',
+            url: 'https://sarah-rogue.me/search?q=hello world',
           ),
         ).isBlocked,
         isTrue,
@@ -499,7 +499,7 @@ void main() {
         DnrEvaluator.evaluate(
           rules,
           const DnrRequestContext(
-            url: 'https://example.com/api?q=a|b',
+            url: 'https://sarah-rogue.me/api?q=a|b',
           ),
         ).isBlocked,
         isTrue,
@@ -542,7 +542,7 @@ void main() {
             'priority': 1,
             'action': <String, dynamic>{'type': 'block'},
             'condition': <String, dynamic>{
-              'requestDomains': <String>['example.com'],
+              'requestDomains': <String>['sarah-rogue.me'],
             },
           },
         ],
@@ -569,7 +569,7 @@ void main() {
       expect(
         DnrEvaluator.evaluate(
           domainRule,
-          const DnrRequestContext(url: 'http://example.com:abc/test'),
+          const DnrRequestContext(url: 'http://sarah-rogue.me:abc/test'),
         ).decision,
         DnrDecision.noMatch,
       );
@@ -643,70 +643,70 @@ void main() {
           'id': 1,
           'action': <String, dynamic>{'type': 'block'},
           'condition': <String, dynamic>{
-            'regexFilter': r'https://example.com/{id}',
+            'regexFilter': r'https://sarah-rogue.me/{id}',
           },
         },
         <String, dynamic>{
           'id': 1,
           'action': <String, dynamic>{'type': 'block'},
           'condition': <String, dynamic>{
-            'regexFilter': r'https://example.com/{}',
+            'regexFilter': r'https://sarah-rogue.me/{}',
           },
         },
         <String, dynamic>{
           'id': 1,
           'action': <String, dynamic>{'type': 'block'},
           'condition': <String, dynamic>{
-            'regexFilter': r'https://example.com/a{,3}',
+            'regexFilter': r'https://sarah-rogue.me/a{,3}',
           },
         },
         <String, dynamic>{
           'id': 1,
           'action': <String, dynamic>{'type': 'block'},
           'condition': <String, dynamic>{
-            'regexFilter': r'https://example.com/a{5,2}',
+            'regexFilter': r'https://sarah-rogue.me/a{5,2}',
           },
         },
         <String, dynamic>{
           'id': 1,
           'action': <String, dynamic>{'type': 'block'},
           'condition': <String, dynamic>{
-            'regexFilter': r'https://example\.com/[a[b]',
+            'regexFilter': r'https://sarah-rogue\.me/[a[b]',
           },
         },
         <String, dynamic>{
           'id': 1,
           'action': <String, dynamic>{'type': 'block'},
           'condition': <String, dynamic>{
-            'regexFilter': r'https://example\.com/(?<my_group>abc)',
+            'regexFilter': r'https://sarah-rogue\.me/(?<my_group>abc)',
           },
         },
         <String, dynamic>{
           'id': 1,
           'action': <String, dynamic>{'type': 'block'},
           'condition': <String, dynamic>{
-            'regexFilter': r'https://example\.com/(?<1bad>abc)',
+            'regexFilter': r'https://sarah-rogue\.me/(?<1bad>abc)',
           },
         },
         <String, dynamic>{
           'id': 1,
           'action': <String, dynamic>{'type': 'block'},
           'condition': <String, dynamic>{
-            'regexFilter': r'https://example\.com/\u{41}',
+            'regexFilter': r'https://sarah-rogue\.me/\u{41}',
           },
         },
         <String, dynamic>{
           'id': 1,
           'action': <String, dynamic>{'type': 'block'},
           'condition': <String, dynamic>{
-            'regexFilter': r'https://example\.com/a{2147483648}',
+            'regexFilter': r'https://sarah-rogue\.me/a{2147483648}',
           },
         },
         <String, dynamic>{
           'id': 1,
           'action': <String, dynamic>{'type': 'block'},
           'condition': <String, dynamic>{
-            'regexFilter': r'https://example\.com/a{1,2147483648}',
+            'regexFilter': r'https://sarah-rogue\.me/a{1,2147483648}',
           },
         },
       ];
@@ -747,14 +747,14 @@ void main() {
             'id': 1,
             'action': <String, dynamic>{'type': 'block'},
             'condition': <String, dynamic>{
-              'regexFilter': r'^https://example\.com/v[0-9]{1,3}/a{2}/b{1,}/\{id\}/[{id}]$',
+              'regexFilter': r'^https://sarah-rogue\.me/v[0-9]{1,3}/a{2}/b{1,}/\{id\}/[{id}]$',
             },
           },
           <String, dynamic>{
             'id': 2,
             'action': <String, dynamic>{'type': 'block'},
             'condition': <String, dynamic>{
-              'regexFilter': r'^https://example\.com/(?<myGroup1>abc)/(?<=abc/)ok$',
+              'regexFilter': r'^https://sarah-rogue\.me/(?<myGroup1>abc)/(?<=abc/)ok$',
             },
           },
         ],
@@ -764,14 +764,14 @@ void main() {
       expect(
         DnrEvaluator.evaluate(
           rules,
-          const DnrRequestContext(url: 'https://example.com/v12/aa/bbb/{id}/i'),
+          const DnrRequestContext(url: 'https://sarah-rogue.me/v12/aa/bbb/{id}/i'),
         ).isBlocked,
         isTrue,
       );
       expect(
         DnrEvaluator.evaluate(
           rules,
-          const DnrRequestContext(url: 'https://example.com/abc/ok'),
+          const DnrRequestContext(url: 'https://sarah-rogue.me/abc/ok'),
         ).isBlocked,
         isTrue,
       );
@@ -785,7 +785,7 @@ void main() {
           <String, Object?>{
             'id': 1,
             'action': <String, Object?>{'type': 'block'},
-            'condition': <String, Object?>{'urlFilter': '||ads.example.com^'},
+            'condition': <String, Object?>{'urlFilter': '||ads.sarah-rogue.me^'},
           },
           <String, Object?>{
             'id': 2,

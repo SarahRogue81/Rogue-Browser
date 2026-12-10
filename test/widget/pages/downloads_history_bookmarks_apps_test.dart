@@ -137,7 +137,7 @@ void main() {
             DownloadItem(
               id: 'dl_active',
               profileId: 'default',
-              url: 'https://example.com/file.bin',
+              url: 'https://sarah-rogue.me/file.bin',
               fileName: 'file.bin',
               mimeType: 'application/octet-stream',
               bytesReceived: 256,
@@ -148,7 +148,7 @@ void main() {
             DownloadItem(
               id: 'dl_done',
               profileId: 'default',
-              url: 'https://example.com/doc.pdf',
+              url: 'https://sarah-rogue.me/doc.pdf',
               fileName: 'doc.pdf',
               mimeType: 'application/pdf',
               targetUri: 'content://downloads/doc.pdf',
@@ -256,7 +256,7 @@ void main() {
               id: 'bm1',
               profileId: 'default',
               title: 'Example',
-              url: 'https://example.com',
+              url: 'https://sarah-rogue.me',
               createdAt: DateTime.utc(2026, 5, 1),
             ),
           ],
@@ -279,7 +279,7 @@ void main() {
     expect(find.byKey(AppKeys.bookmarksPage), findsOneWidget);
     await tester.tap(find.text('Example'));
     await tester.pump();
-    expect(openedUrl, 'https://example.com');
+    expect(openedUrl, 'https://sarah-rogue.me');
 
     // Add bookmark via dialog
     await tester.tap(find.text('Add bookmark'));
@@ -456,7 +456,7 @@ void main() {
             DownloadItem(
               id: 'dl_1',
               profileId: 'default',
-              url: 'https://example.com/a.bin',
+              url: 'https://sarah-rogue.me/a.bin',
               fileName: 'a.bin',
               mimeType: 'application/octet-stream',
               status: DownloadStatus.inProgress,
@@ -465,7 +465,7 @@ void main() {
             DownloadItem(
               id: 'dl_2',
               profileId: 'default',
-              url: 'https://example.com/b.bin',
+              url: 'https://sarah-rogue.me/b.bin',
               fileName: 'b.bin',
               mimeType: 'application/octet-stream',
               targetUri: '',
@@ -531,7 +531,7 @@ void main() {
     tester.view.physicalSize = const Size(320, 480);
 
     const longUrl =
-        'https://very.long.subdomain.example.com/path/with/many/segments/and/query?param=extremelylongvalue1234567890';
+        'https://very.long.subdomain.sarah-rogue.me/path/with/many/segments/and/query?param=extremelylongvalue1234567890';
     const longTitle =
         'Extremely Long Page Or App Title That Must Ellipsize Without Triggering RenderFlex Overflow';
 
@@ -586,7 +586,7 @@ void main() {
             profileId: 'default',
             name: longTitle,
             startUrl: longUrl,
-            scopeUrl: 'https://very.long.subdomain.example.com/',
+            scopeUrl: 'https://very.long.subdomain.sarah-rogue.me/',
             installedAt: DateTime.utc(2026, 5, 1),
           ),
         ],
@@ -622,7 +622,7 @@ void main() {
               id: 'bm1',
               profileId: 'default',
               title: 'Example',
-              url: 'https://example.com',
+              url: 'https://sarah-rogue.me',
               createdAt: DateTime.utc(2026, 5, 1),
             ),
           ],

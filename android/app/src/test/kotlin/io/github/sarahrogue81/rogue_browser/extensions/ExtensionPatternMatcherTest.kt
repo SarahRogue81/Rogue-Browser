@@ -39,9 +39,9 @@ class ExtensionPatternMatcherTest {
 
     @Test
     fun splitUrlKeepsEncodingAndDropsFragment() {
-        val parts = ExtensionPatternMatcher.splitUrl("HTTPS://u:p@Example.com:8443/a%2Fb?q=%20#frag")!!
+        val parts = ExtensionPatternMatcher.splitUrl("HTTPS://u:p@Sarah-rogue.me:8443/a%2Fb?q=%20#frag")!!
         assertEquals("https", parts.scheme)
-        assertEquals("Example.com", parts.host)
+        assertEquals("Sarah-rogue.me", parts.host)
         assertEquals("/a%2Fb", parts.path)
         assertEquals("q=%20", parts.query)
         assertEquals(8443, parts.port)
@@ -66,19 +66,19 @@ class ExtensionPatternMatcherTest {
     @Test
     fun backslashCannotSmuggleHostPastUserinfo() {
         // WHATWG/Chromium treat "\" as a path separator, so the host here is
-        // evil.test; it must not be read as userinfo for example.com.
+        // evil.test; it must not be read as userinfo for sarah-rogue.me.
         assertFalse(
             ExtensionPatternMatcher.matchesPattern(
-                "https://example.com/*",
-                "https://evil.test\\@example.com/",
+                "https://sarah-rogue.me/*",
+                "https://evil.test\\@sarah-rogue.me/",
             ),
         )
     }
 
     @Test
     fun malformedPatternsNeverMatch() {
-        val url = "https://example.com/x"
-        for (pattern in listOf("", "example.com/*", "https://example.com", "https://example.com:/*", "https://example.com:x/*", "https:///*", "https://[]/*")) {
+        val url = "https://sarah-rogue.me/x"
+        for (pattern in listOf("", "sarah-rogue.me/*", "https://sarah-rogue.me", "https://sarah-rogue.me:/*", "https://sarah-rogue.me:x/*", "https:///*", "https://[]/*")) {
             assertFalse(pattern, ExtensionPatternMatcher.matchesPattern(pattern, url))
         }
     }

@@ -530,7 +530,7 @@ Summary:
    - CRX install wait blocks in five files were replaced with `pumpUntilReal`. The condition is: request served, extension folder exists, and `syncProfileExtensions` count has increased. Files: tier1_extensions, tier2_downloads_extensions, tier2_chrome_profiles_pwa, tier3_pairwise, tier4_scenarios.
    - The tier2 rejection helper waits until the request is served, then runs 8 runAsync/pump cycles.
    - Injection assertions (T1-A7-01, T3-10, T4-02) now use `syncedInjectionSource` plus `runAt` checks; T1-A7-01 now captures `extId`.
-   - T2-A7-01 checks that all 3 scripts carry the `https://admin.example.com/*` exclusion, that matches include `https://*.example.com/*`, and that exactly one script has CSS.
+   - T2-A7-01 checks that all 3 scripts carry the `https://admin.sarah-rogue.me/*` exclusion, that matches include `https://*.sarah-rogue.me/*`, and that exactly one script has CSS.
    - T2-A7-02 asserts that the synced `hasFullAccess` is false after revoking.
    - T2-A7-03:
      - Renamed to "...unpermitted chrome.storage call...".
@@ -1167,9 +1167,9 @@ item 2
 
 **The tests**
 - **18 new Android unit tests** cover how the blocker matches requests against extension rules:
-  - **Filter patterns:** URL filters like `||ads.example.com^` and the separators and anchors they use.
+  - **Filter patterns:** URL filters like `||ads.sarah-rogue.me^` and the separators and anchors they use.
   - **Which rule wins:** a higher priority wins; at equal priority it's allow, then block, then upgrade-to-https, then redirect; and the lower rule ID breaks ties.
-  - **Narrowing a rule:** limits by request type, HTTP method, site and the page that made the request. `evil-example.com` doesn't count as `example.com`, and neither does a `user@` part of a URL.
+  - **Narrowing a rule:** limits by request type, HTTP method, site and the page that made the request. `evil-sarah-rogue.me` doesn't count as `sarah-rogue.me`, and neither does a `user@` part of a URL.
   - **Header rules:** they're dropped when a higher-priority "allow" rule applies.
   - **Redirects**, separation between browser profiles, and removing an extension's rules.
   - **Request inspection:** guessing a request's type and finding which page sent it.
@@ -2498,7 +2498,7 @@ Summary:
      - SendUserFile failed: the 42 MB APK exceeds the 30 MB limit.
      - I explained the workflow-publishing and signing caveats; the user ran the workflow themselves.
    - The parity test threw on invalid patterns; changed it to `isValid && matches`.
-   - The old Kotlin test treated `https://example.com:443/*` as malformed; updated it.
+   - The old Kotlin test treated `https://sarah-rogue.me:443/*` as malformed; updated it.
    - In Kotlin raw strings I mistakenly wrote `${'$'}{ExtensionI18nSupport...}`, which produces literal text instead of interpolation. Fixed to `${...}`, in the bootstrap and in two places in `ExtensionScriptBridge`.
    - I left a stray `'123456789'.indexOf` lookup in `FACTORY_JS` (page-trappable) and removed it.
    - Test expectation: Chromium turns `$$$$` into `$$$`. Fixed the test and added a comment.

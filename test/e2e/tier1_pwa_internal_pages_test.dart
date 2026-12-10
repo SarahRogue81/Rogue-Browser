@@ -16,7 +16,7 @@ void main() {
         await rig.pumpPwaApp(
           tester,
           appId: 'pwa_docs',
-          initialUrl: 'https://docs.example.com/home',
+          initialUrl: 'https://docs.sarah-rogue.me/home',
           title: 'Docs PWA',
           profileId: 'default',
           viewportSize: ViewportPresets.pwaDefault,
@@ -25,7 +25,7 @@ void main() {
         expect(find.byKey(AppKeys.pwaShell), findsOneWidget);
         expect(find.byKey(AppKeys.pwaTitleBar), findsOneWidget);
         expect(find.text('Docs PWA'), findsWidgets);
-        expect(find.textContaining('docs.example.com'), findsWidgets);
+        expect(find.textContaining('docs.sarah-rogue.me'), findsWidgets);
         expect(find.byKey(AppKeys.pwaExtensionsButton), findsOneWidget);
         expect(find.byKey(AppKeys.pwaMenuButton), findsOneWidget);
         rig.expectNoOverflow(tester);
@@ -78,7 +78,7 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpPwaApp(
           tester,
-          initialUrl: 'https://app.example.com/board',
+          initialUrl: 'https://app.sarah-rogue.me/board',
           title: 'Board App',
           viewportSize: ViewportPresets.pwaDefault,
         );
@@ -117,7 +117,7 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpPwaApp(
           tester,
-          initialUrl: 'https://app.example.com/home',
+          initialUrl: 'https://app.sarah-rogue.me/home',
           profileId: 'work_profile',
           viewportSize: ViewportPresets.pwaDefault,
         );
@@ -130,7 +130,7 @@ void main() {
         expect(rig.platformPort.openedInMainBrowserRequests.length, equals(1));
         expect(
           rig.platformPort.openedInMainBrowserRequests.single.url,
-          equals('https://app.example.com/home'),
+          equals('https://app.sarah-rogue.me/home'),
         );
         expect(
           rig.platformPort.openedInMainBrowserRequests.single.profileId,
@@ -145,7 +145,7 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        const appUrl = 'https://installed.example.com/app';
+        const appUrl = 'https://installed.sarah-rogue.me/app';
         await rig.enterOmniboxText(tester, appUrl);
         rig.activeWebView!.emitPageFinished(appUrl, title: 'Installed App');
         await tester.pumpAndSettle();
@@ -165,7 +165,7 @@ void main() {
         final appId =
             rig.platformPort.launchedPwaApps.lastOrNull?.id ??
             rig.platformPort.pinnedShortcuts.lastOrNull?.id ??
-            'installed_example_com';
+            'installed_sarah_rogue_me';
 
         await rig.pumpPwaApp(
           tester,
@@ -324,7 +324,7 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        const sampleSite = 'https://live-data.example.com/';
+        const sampleSite = 'https://live-data.sarah-rogue.me/';
         await rig.enterOmniboxText(tester, sampleSite);
         rig.activeWebView!.emitPageFinished(
           sampleSite,
@@ -342,7 +342,7 @@ void main() {
 
         await rig.enterOmniboxText(tester, RbRoutes.history);
         expect(find.byKey(AppKeys.historyPage), findsOneWidget);
-        expect(find.textContaining('live-data.example.com'), findsWidgets);
+        expect(find.textContaining('live-data.sarah-rogue.me'), findsWidgets);
 
         await rig.enterOmniboxText(tester, RbRoutes.bookmarks);
         expect(find.byKey(AppKeys.bookmarksPage), findsOneWidget);

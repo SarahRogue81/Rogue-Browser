@@ -545,7 +545,7 @@ void main() {
       // Navigate to a web page so a WebViewController is created.
       final omnibox = find.byKey(AppKeys.omniboxField);
       await tester.tap(omnibox);
-      await tester.enterText(omnibox, 'https://example.com');
+      await tester.enterText(omnibox, 'https://sarah-rogue.me');
       await tester.testTextInput.receiveAction(TextInputAction.go);
       await tester.pumpAndSettle();
 
@@ -575,7 +575,7 @@ void main() {
       final queryRes = controller.extensionResponses.first.result as List<dynamic>;
       expect(queryRes, hasLength(1));
       final activeTabMap = Map<String, dynamic>.from(queryRes.first as Map);
-      expect(activeTabMap['url'], equals('https://example.com'));
+      expect(activeTabMap['url'], equals('https://sarah-rogue.me'));
       final tabId = activeTabMap['id'] as int;
 
       // The same call from the web page (a content script) is refused.
@@ -583,7 +583,7 @@ void main() {
         ExtensionApiCallEvent(
           requestId: 'req_query_from_page',
           extensionId: extId,
-          pageUrl: 'https://example.com',
+          pageUrl: 'https://sarah-rogue.me',
           namespace: 'tabs',
           method: 'query',
         ),
@@ -633,7 +633,7 @@ void main() {
           args: <String, dynamic>{
             'tabId': tabId,
             'updateProperties': const <String, dynamic>{
-              'url': 'https://updated.example.com',
+              'url': 'https://updated.sarah-rogue.me',
             },
           },
         ),
@@ -642,7 +642,7 @@ void main() {
 
       expect(
         controller.loadedUrls,
-        contains('https://updated.example.com'),
+        contains('https://updated.sarah-rogue.me'),
       );
     },
   );
@@ -676,7 +676,7 @@ void main() {
             launchParams: const InitialLaunchParams(
               isPwa: true,
               pwaAppId: 'pwa_intent',
-              initialUrl: 'https://launch.example.com/app',
+              initialUrl: 'https://launch.sarah-rogue.me/app',
               pwaTitle: 'Launched App',
               profileId: 'default',
             ),
@@ -687,9 +687,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Launched App'), findsOneWidget);
-      expect(find.textContaining('launch.example.com'), findsWidgets);
+      expect(find.textContaining('launch.sarah-rogue.me'), findsWidgets);
       expect(
-        find.text('WebView:https://launch.example.com/app'),
+        find.text('WebView:https://launch.sarah-rogue.me/app'),
         findsOneWidget,
       );
 
@@ -739,13 +739,13 @@ void main() {
 
       pwaMain(const <String>[
         'app_42',
-        'https://pwa.example.com/start',
+        'https://pwa.sarah-rogue.me/start',
         'My PWA',
         'work',
       ]);
       final explicitApp = tester.widget<RoguePwaApp>(find.byType(RoguePwaApp));
       expect(explicitApp.appId, equals('app_42'));
-      expect(explicitApp.initialUrl, equals('https://pwa.example.com/start'));
+      expect(explicitApp.initialUrl, equals('https://pwa.sarah-rogue.me/start'));
       expect(explicitApp.title, equals('My PWA'));
       expect(explicitApp.profileId, equals('work'));
 

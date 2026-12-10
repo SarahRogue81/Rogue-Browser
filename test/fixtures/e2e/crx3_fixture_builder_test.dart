@@ -265,7 +265,7 @@ void main() {
       expect(html, contains('<!DOCTYPE html>'));
       expect(html, contains('<title>Rogue Browser Sample Page</title>'));
       expect(html, contains('id="rogue-e2e-banner"'));
-      expect(html, contains('<a href="https://example.com/next">Next Page</a>'));
+      expect(html, contains('<a href="https://sarah-rogue.me/next">Next Page</a>'));
       expect(html, contains('<video id="sample-video" controls poster="poster.png"></video>'));
 
       final bodyStart = html.indexOf('<body>');
@@ -279,7 +279,7 @@ void main() {
     test('sample_page.mht is valid RFC 2557 multipart/related Blink archive', () {
       final mht = File('${_fixturesPath()}/sample_page.mht').readAsStringSync();
       expect(mht, contains('From: <Saved by Blink>'));
-      expect(mht, contains('Snapshot-Content-Location: https://example.com/sample_page.html'));
+      expect(mht, contains('Snapshot-Content-Location: https://sarah-rogue.me/sample_page.html'));
       expect(mht, contains('MIME-Version: 1.0'));
       expect(mht, contains('Content-Type: multipart/related;'));
       expect(mht, contains('boundary="----=_NextPart_000_0000_ROGUEE2E"'));

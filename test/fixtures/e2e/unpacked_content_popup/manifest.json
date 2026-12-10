@@ -17,21 +17,21 @@
   },
   "content_scripts": [
     {
-      "matches": ["https://*.example.com/*", "http://*.example.com/*"],
-      "exclude_matches": ["https://admin.example.com/*"],
+      "matches": ["https://*.sarah-rogue.me/*", "http://*.sarah-rogue.me/*"],
+      "exclude_matches": ["https://admin.sarah-rogue.me/*"],
       "js": ["content_start.js"],
       "css": ["content.css"],
       "run_at": "document_start"
     },
     {
-      "matches": ["https://*.example.com/*"],
-      "exclude_matches": ["https://admin.example.com/*"],
+      "matches": ["https://*.sarah-rogue.me/*"],
+      "exclude_matches": ["https://admin.sarah-rogue.me/*"],
       "js": ["content_end.js"],
       "run_at": "document_end"
     },
     {
       "matches": ["<all_urls>"],
-      "exclude_matches": ["https://admin.example.com/*"],
+      "exclude_matches": ["https://admin.sarah-rogue.me/*"],
       "js": ["content_idle.js"],
       "run_at": "document_idle"
     }

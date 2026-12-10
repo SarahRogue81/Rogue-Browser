@@ -412,7 +412,7 @@ void main() {
       'http://exa mple.com',
       'https://not a url',
       'http://foo\tbar.com',
-      'https://example.com/search?q={query} extra',
+      'https://sarah-rogue.me/search?q={query} extra',
     ];
 
     for (final invalid in invalidInputs) {
@@ -557,10 +557,10 @@ void main() {
       'http://:8080',
       'http://user@',
       'http://user@:8080',
-      'http://example.com:notaport',
-      'http://example.com:0',
-      'http://example.com:99999',
-      'http://example.com:',
+      'http://sarah-rogue.me:notaport',
+      'http://sarah-rogue.me:0',
+      'http://sarah-rogue.me:99999',
+      'http://sarah-rogue.me:',
       'http://[]',
       'http://[not-ipv6]',
       'http://exa%20mple.com',

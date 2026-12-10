@@ -10,11 +10,11 @@ void main() {
 
     expect(InternalUrlRouter.isRbUrl('rb://newtab'), isTrue);
     expect(InternalUrlRouter.isRbUrl('RB://Apps'), isTrue);
-    expect(InternalUrlRouter.isRbUrl('https://example.com'), isFalse);
+    expect(InternalUrlRouter.isRbUrl('https://sarah-rogue.me'), isFalse);
 
     expect(InternalUrlRouter.isInternalUrl('chrome://bookmarks'), isTrue);
     expect(InternalUrlRouter.isInternalUrl('rb://bookmarks'), isTrue);
-    expect(InternalUrlRouter.isInternalUrl('https://example.com'), isFalse);
+    expect(InternalUrlRouter.isInternalUrl('https://sarah-rogue.me'), isFalse);
   });
 
   test('redirectChromeToRb redirects chrome://* preserving subpath, query, and fragment', () {
@@ -29,8 +29,8 @@ void main() {
       'rb://settings/downloads?highlight=location#top',
     );
     expect(
-      InternalUrlRouter.redirectChromeToRb('https://example.com'),
-      'https://example.com',
+      InternalUrlRouter.redirectChromeToRb('https://sarah-rogue.me'),
+      'https://sarah-rogue.me',
     );
   });
 
@@ -95,7 +95,7 @@ void main() {
     expect(unknownRb.kind, InternalPageKind.unknown);
     expect(unknownRb.isKnown, isFalse);
 
-    final externalUrl = InternalUrlRouter.parse('https://example.com');
+    final externalUrl = InternalUrlRouter.parse('https://sarah-rogue.me');
     expect(externalUrl.kind, InternalPageKind.unknown);
     expect(InternalUrlRouter.titleFor(externalUrl), 'Page Not Found');
   });

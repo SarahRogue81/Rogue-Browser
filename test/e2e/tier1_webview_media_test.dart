@@ -15,7 +15,7 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        const targetUrl = 'https://example.com/sample_page.html';
+        const targetUrl = 'https://sarah-rogue.me/sample_page.html';
         await rig.enterOmniboxText(tester, targetUrl);
 
         final controller = rig.activeWebView;
@@ -50,7 +50,7 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        const drmUrl = 'https://drm.example.com/stream';
+        const drmUrl = 'https://drm.sarah-rogue.me/stream';
         await rig.enterOmniboxText(tester, drmUrl);
 
         final controller = rig.activeWebView;
@@ -72,7 +72,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byKey(AppKeys.siteInfoPopover), findsOneWidget);
-        expect(find.textContaining('drm.example.com'), findsWidgets);
+        expect(find.textContaining('drm.sarah-rogue.me'), findsWidgets);
         rig.expectNoOverflow(tester);
       },
     );
@@ -83,7 +83,7 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        const meetUrl = 'https://meet.example.com/room';
+        const meetUrl = 'https://meet.sarah-rogue.me/room';
         await rig.enterOmniboxText(tester, meetUrl);
 
         final controller = rig.activeWebView;
@@ -112,7 +112,7 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        await rig.enterOmniboxText(tester, 'https://video.example.com/watch');
+        await rig.enterOmniboxText(tester, 'https://video.sarah-rogue.me/watch');
         final controller = rig.activeWebView;
         expect(controller, isNotNull);
 
@@ -141,7 +141,7 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        const mediaUrl = 'https://media.example.com/live';
+        const mediaUrl = 'https://media.sarah-rogue.me/live';
         await rig.enterOmniboxText(tester, mediaUrl);
         final controller = rig.activeWebView;
         expect(controller, isNotNull);
@@ -220,7 +220,7 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        await rig.enterOmniboxText(tester, 'https://example.com/sample.html');
+        await rig.enterOmniboxText(tester, 'https://sarah-rogue.me/sample.html');
         final controller = rig.activeWebView;
         expect(controller, isNotNull);
 
@@ -259,7 +259,7 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        await rig.enterOmniboxText(tester, 'https://example.com/sample.html');
+        await rig.enterOmniboxText(tester, 'https://sarah-rogue.me/sample.html');
         final controller = rig.activeWebView;
         expect(controller, isNotNull);
 
@@ -289,7 +289,7 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        await rig.enterOmniboxText(tester, 'https://example.com/sample.html');
+        await rig.enterOmniboxText(tester, 'https://sarah-rogue.me/sample.html');
         final controller = rig.activeWebView;
         expect(controller, isNotNull);
 
@@ -313,7 +313,7 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        await rig.enterOmniboxText(tester, 'https://example.com/report');
+        await rig.enterOmniboxText(tester, 'https://sarah-rogue.me/report');
         final controller = rig.activeWebView;
         expect(controller, isNotNull);
 
@@ -332,7 +332,7 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        await rig.enterOmniboxText(tester, 'https://example.com/editor');
+        await rig.enterOmniboxText(tester, 'https://sarah-rogue.me/editor');
         final controller = rig.activeWebView;
         expect(controller, isNotNull);
 

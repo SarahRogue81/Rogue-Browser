@@ -165,15 +165,15 @@ class DnrRequestInterceptorTest {
 
     @Test
     fun requestDomainsMatchSubdomainsOnly() {
-        sync(rule(1, "block") { it.copy(requestDomains = listOf("Example.com"), excludedRequestDomains = listOf("ok.example.com")) })
-        assertEquals("block", eval("https://example.com/")?.actionType)
-        assertEquals("block", eval("https://a.b.EXAMPLE.com/")?.actionType)
-        assertNull(eval("https://evil-example.com/"))
-        assertNull(eval("https://example.com.evil.net/"))
-        assertNull(eval("https://ok.example.com/"))
-        assertNull(eval("https://deeper.ok.example.com/"))
+        sync(rule(1, "block") { it.copy(requestDomains = listOf("Sarah-rogue.me"), excludedRequestDomains = listOf("ok.sarah-rogue.me")) })
+        assertEquals("block", eval("https://sarah-rogue.me/")?.actionType)
+        assertEquals("block", eval("https://a.b.SARAH-ROGUE.me/")?.actionType)
+        assertNull(eval("https://evil-sarah-rogue.me/"))
+        assertNull(eval("https://sarah-rogue.me.evil.net/"))
+        assertNull(eval("https://ok.sarah-rogue.me/"))
+        assertNull(eval("https://deeper.ok.sarah-rogue.me/"))
         // Userinfo is not the host.
-        assertNull(eval("https://example.com@evil.net/"))
+        assertNull(eval("https://sarah-rogue.me@evil.net/"))
     }
 
     @Test
@@ -333,12 +333,12 @@ class DnrRequestInterceptorTest {
 
     @Test
     fun extractHost() {
-        assertEquals("example.com", dnr.extractHost("HTTPS://User:pw@Example.COM:8443/p?q#f"))
+        assertEquals("sarah-rogue.me", dnr.extractHost("HTTPS://User:pw@Sarah-rogue.ME:8443/p?q#f"))
         assertEquals("::1", dnr.extractHost("http://[::1]:8080/"))
-        assertEquals("evil.net", dnr.extractHost("https://example.com@evil.net/"))
-        assertNull(dnr.extractHost("https://example.com:80x/"))
+        assertEquals("evil.net", dnr.extractHost("https://sarah-rogue.me@evil.net/"))
+        assertNull(dnr.extractHost("https://sarah-rogue.me:80x/"))
         assertNull(dnr.extractHost("https:///path"))
-        assertNull(dnr.extractHost("example.com/path"))
+        assertNull(dnr.extractHost("sarah-rogue.me/path"))
         assertNull(dnr.extractHost("1http://x/"))
         assertNull(dnr.extractHost("http://[::1/"))
         assertNull(dnr.extractHost(null))
