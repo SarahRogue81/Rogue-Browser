@@ -86,6 +86,7 @@ class RogueBrowserPlugin :
         val messenger = binding.binaryMessenger
         val appContext = binding.applicationContext
         io.github.sarahrogue81.rogue_browser.webview.BrowserIdentity.applyToServiceWorkers()
+        io.github.sarahrogue81.rogue_browser.extensions.RogueHttp.init(appContext)
         // Debug builds only: lets chrome://inspect (Chrome DevTools over adb)
         // reach every WebView, including extension pages and the hidden
         // background-worker WebViews. Release builds aren't debuggable, so

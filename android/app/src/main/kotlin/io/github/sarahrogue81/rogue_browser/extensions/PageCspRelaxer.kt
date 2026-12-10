@@ -54,6 +54,61 @@ internal object PageCspRelaxer {
         return header.split(',').joinToString(",") { relaxPolicy(it, sources) }
     }
 
+    /**
+     * [head] (the start of an HTML document, as Latin-1 so every byte maps
+     * to one char) with the policy of each `<meta http-equiv=
+     * "Content-Security-Policy">` relaxed like a header's. A meta policy is
+     * one policy: its commas don't separate policies. Only ASCII-compatible
+     * encodings can be handled this way; the caller checks.
+     */
+    fun relaxMetaTags(head: String, extensionIds: Collection<String>): String {
+        if (extensionIds.isEmpty() || !head.contains("http-equiv", ignoreCase = true)) return head
+        val sources = listOf(SOURCE)
+        return META_TAG.replace(head) { m ->
+            val tag = m.value
+            val attrs = ATTRIBUTE.findAll(tag).toList()
+            val equiv = attrs.firstOrNull { it.groupValues[1].equals("http-equiv", ignoreCase = true) }
+            val content = attrs.firstOrNull { it.groupValues[1].equals("content", ignoreCase = true) }
+            if (equiv == null || content == null ||
+                !attrValue(equiv).trim().equals("Content-Security-Policy", ignoreCase = true)
+            ) {
+                return@replace tag
+            }
+            val relaxed = relaxPolicy(decodeEntities(attrValue(content)), sources)
+            val escaped = relaxed.replace("&", "&amp;").replace("\"", "&quot;")
+            val r = content.range
+            tag.substring(0, r.first) + "content=\"" + escaped + "\"" + tag.substring(r.last + 1)
+        }
+    }
+
+    private val META_TAG = Regex("<meta\\b(?:[^>\"']|\"[^\"]*\"|'[^']*')*>", RegexOption.IGNORE_CASE)
+    private val ATTRIBUTE = Regex("([^\\s=/>\"']+)\\s*=\\s*(\"[^\"]*\"|'[^']*'|[^\\s>\"']+)")
+
+    private fun attrValue(m: MatchResult): String {
+        val v = m.groupValues[2]
+        return if (v.length >= 2 && (v[0] == '"' || v[0] == '\'')) v.substring(1, v.length - 1) else v
+    }
+
+    /** The character references a CSP is likely to hold; others stay as written. */
+    private fun decodeEntities(s: String): String {
+        if (!s.contains('&')) return s
+        return Regex("&(#[xX][0-9a-fA-F]+|#[0-9]+|amp|quot|apos|lt|gt);").replace(s) { m ->
+            val e = m.groupValues[1]
+            when {
+                e == "amp" -> "&"
+                e == "quot" -> "\""
+                e == "apos" -> "'"
+                e == "lt" -> "<"
+                e == "gt" -> ">"
+                // Only ASCII: the text is bytes as Latin-1, so anything else
+                // would be written back as the wrong bytes.
+                e.startsWith("#x") || e.startsWith("#X") ->
+                    e.substring(2).toIntOrNull(16)?.takeIf { it in 1..0x7F }?.toChar()?.toString() ?: m.value
+                else -> e.substring(1).toIntOrNull()?.takeIf { it in 1..0x7F }?.toChar()?.toString() ?: m.value
+            }
+        }
+    }
+
     private data class Directive(val name: String, val values: MutableList<String>)
 
     private fun relaxPolicy(policy: String, sources: List<String>): String {

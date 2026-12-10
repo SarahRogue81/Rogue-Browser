@@ -138,6 +138,17 @@ class FormPostTest {
     }
 
     @Test
+    fun acceptLanguageIsWebViews() {
+        // Seen from WebView 158 on a device set to English (UK).
+        assertEquals("en-GB,en-US;q=0.9,en;q=0.8", ExtensionPageLoader.acceptLanguage("en-GB"))
+        assertEquals("en-US,en;q=0.9", ExtensionPageLoader.acceptLanguage("en-US"))
+        assertEquals(
+            "fr-FR,fr;q=0.9,de;q=0.8,en-US;q=0.7,en;q=0.6",
+            ExtensionPageLoader.acceptLanguage("fr-FR,de"),
+        )
+    }
+
+    @Test
     fun originBecomesNullOnceARedirectGoesCrossOrigin() {
         val o = "https://a.com"
         assertEquals(o, ExtensionPageLoader.redirectedOrigin(o, "https://a.com/x", "https://a.com/y"))

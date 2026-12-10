@@ -249,6 +249,20 @@ class MethodChannelWebViewController implements WebViewControllerPort {
   }
 
   @override
+  Future<void> respondHttpAuth(
+    String requestId, {
+    String? username,
+    String? password,
+  }) {
+    _ensureNotDisposed();
+    return _methodChannel.invokeMethod<void>('respondHttpAuth', <String, dynamic>{
+      'requestId': requestId,
+      'username': username,
+      'password': password,
+    });
+  }
+
+  @override
   Future<void> respondCwsCall(
     String requestId, {
     Object? result,

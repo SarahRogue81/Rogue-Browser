@@ -448,6 +448,21 @@ class FakeWebViewController implements WebViewControllerPort {
       cwsResponses = <({String requestId, Object? result, String? error})>[];
 
   @override
+  Future<void> respondHttpAuth(
+    String requestId, {
+    String? username,
+    String? password,
+  }) async {
+    // Never records the password.
+    calls.add(
+      RecordedPortCall('respondHttpAuth', <String, dynamic>{
+        'requestId': requestId,
+        'signedIn': username != null && password != null,
+      }),
+    );
+  }
+
+  @override
   Future<void> respondCwsCall(
     String requestId, {
     Object? result,

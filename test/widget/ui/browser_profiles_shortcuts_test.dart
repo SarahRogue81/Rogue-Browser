@@ -103,6 +103,13 @@ class _FakeWebViewController implements WebViewControllerPort {
       null;
 
   @override
+  Future<void> respondHttpAuth(
+    String requestId, {
+    String? username,
+    String? password,
+  }) async {}
+
+  @override
   Future<void> respondCwsCall(
     String requestId, {
     Object? result,

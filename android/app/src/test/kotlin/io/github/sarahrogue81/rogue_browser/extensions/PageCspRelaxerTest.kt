@@ -63,4 +63,23 @@ class PageCspRelaxerTest {
         assertTrue(PageCspRelaxer.isEnforcedCspHeader("content-security-policy"))
         assertFalse(PageCspRelaxer.isEnforcedCspHeader("Content-Security-Policy-Report-Only"))
     }
+
+    @Test
+    fun metaPoliciesAreRelaxedAsOnePolicyEach() {
+        val head = "<!DOCTYPE html><html><head><meta charset=utf-8>" +
+            "<META HTTP-EQUIV='Content-Security-Policy' content=\"font-src 'self' https://a.com,https://b.com; img-src &apos;self&apos;\">" +
+            "<meta name=\"viewport\" content=\"width=device-width\">" +
+            "<meta http-equiv=refresh content=\"5\"><title>t</title></head>"
+        val out = PageCspRelaxer.relaxMetaTags(head, listOf(ext))
+        val tag = Regex("<META[^>]*>").find(out)!!.value
+        val policy = Regex("content=\"([^\"]*)\"").find(tag)!!.groupValues[1].replace("&quot;", "\"").replace("&amp;", "&")
+        val d = directives(policy)
+        // The comma stays inside font-src: a meta policy isn't split.
+        assertEquals(listOf("'self'", "https://a.com,https://b.com", src), d["font-src"])
+        assertEquals(listOf("'self'", src), d["img-src"])
+        // Other tags, and everything around them, are untouched.
+        assertTrue(out.startsWith("<!DOCTYPE html><html><head><meta charset=utf-8><META HTTP-EQUIV='Content-Security-Policy' content=\""))
+        assertTrue(out.endsWith("<meta name=\"viewport\" content=\"width=device-width\"><meta http-equiv=refresh content=\"5\"><title>t</title></head>"))
+        assertEquals(head, PageCspRelaxer.relaxMetaTags(head, emptyList()))
+    }
 }

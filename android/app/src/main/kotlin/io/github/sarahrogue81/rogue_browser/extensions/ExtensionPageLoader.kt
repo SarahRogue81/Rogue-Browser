@@ -55,7 +55,7 @@ class ExtensionPageLoader(
         }
         if (post == null && extensionIds.isEmpty()) return null
         return try {
-            load(webView, request, url, extensionIds, post)
+            load(webView, request, url, extensionIds, post, profileId)
         } catch (_: IOException) {
             // For Rogue's resubmission WebView would send the hop form's empty body.
             if (post?.forced == true) errorPage("This page couldn't be loaded") else null
@@ -70,9 +70,10 @@ class ExtensionPageLoader(
         url: String,
         extensionIds: List<String>,
         post: FormPostBodies.Body?,
-    ): WebResourceResponse {
+        profileId: String,
+    ): WebResourceResponse? {
         val cookies = CookieManager.getInstance()
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+        fun send(authorization: String?): HttpURLConnection = RogueHttp.open(URL(url)).apply {
             instanceFollowRedirects = false
             connectTimeout = 30_000
             readTimeout = 60_000
@@ -84,11 +85,18 @@ class ExtensionPageLoader(
             if (post?.referer != null && getRequestProperty("Referer") == null) {
                 setRequestProperty("Referer", post.referer)
             }
+            // WebView adds these below shouldInterceptRequest; Chrome's values.
+            if (getRequestProperty("Accept-Language") == null) {
+                setRequestProperty("Accept-Language", acceptLanguage(android.os.LocaleList.getDefault().toLanguageTags()))
+            }
+            setRequestProperty("Accept-Encoding", "gzip, deflate, br, zstd")
+            setRequestProperty("Priority", "u=0, i")
             if (getRequestProperty("User-Agent") == null) {
                 userAgentOf(webView)?.let { setRequestProperty("User-Agent", it) }
             }
             for ((name, value) in fetchMetadata(url, request, post)) setRequestProperty(name, value)
             cookies.getCookie(url)?.takeIf { it.isNotEmpty() }?.let { setRequestProperty("Cookie", it) }
+            if (authorization != null) setRequestProperty("Authorization", authorization)
             if (post != null) {
                 // As Chrome sends a form POST.
                 requestMethod = "POST"
@@ -100,10 +108,42 @@ class ExtensionPageLoader(
                 outputStream.use { it.write(post.bytes) }
             }
         }
-        val status = connection.responseCode
+        fun storeCookies(c: HttpURLConnection) {
+            c.headerFields.entries.firstOrNull { it.key.equals("Set-Cookie", ignoreCase = true) }
+                ?.value?.forEach { cookies.setCookie(url, it) }
+        }
+
+        // HTTP authentication: what the user gave in the Sign in dialog
+        // (HttpAuthCache), sent unasked where it worked before, or once in
+        // answer to a Basic challenge. Anything else goes to WebView, which
+        // asks the user.
+        val partition = HttpAuthCache.partitionOf(webView, profileId)
+        var auth = HttpAuthCache.preemptive(partition, url)
+        var connection = send(auth?.second?.basic)
+        var status = connection.responseCode
+        storeCookies(connection)
+        if (status == 401) {
+            val host = URL(url).host
+            val challenges = connection.headerFields.entries
+                .filter { it.key.equals("WWW-Authenticate", ignoreCase = true) }
+                .flatMap { it.value }
+            val retry = HttpAuthCache.basicRealms(challenges).firstNotNullOfOrNull { realm ->
+                if (auth?.first == realm) null else HttpAuthCache.lookup(partition, host, realm)?.let { realm to it }
+            }
+            if (retry != null) {
+                connection.disconnect()
+                auth = retry
+                connection = send(retry.second.basic)
+                status = connection.responseCode
+                storeCookies(connection)
+            }
+        }
+        if ((status == 401 || status == 407) && post?.forced != true) {
+            connection.disconnect()
+            return null
+        }
+        if (auth != null && status != 401) HttpAuthCache.worked(partition, url, auth.first)
         val headerFields = connection.headerFields
-        headerFields.entries.firstOrNull { it.key.equals("Set-Cookie", ignoreCase = true) }
-            ?.value?.forEach { cookies.setCookie(url, it) }
 
         if (status in 300..399) {
             val location = connection.getHeaderField("Location")
@@ -135,7 +175,11 @@ class ExtensionPageLoader(
         val mimeType = contentType.substringBefore(';').trim().ifEmpty { "text/html" }
         val charset = Regex("charset=\"?([^\";\\s]+)", RegexOption.IGNORE_CASE)
             .find(contentType)?.groupValues?.get(1)
-        val body = if (status >= 400) connection.errorStream else connection.inputStream
+        val raw = if (status >= 400) connection.errorStream else connection.inputStream
+        val isHtml = mimeType.equals("text/html", ignoreCase = true) ||
+            mimeType.equals("application/xhtml+xml", ignoreCase = true)
+        val asciiCompatible = charset == null || !charset.lowercase(Locale.ROOT).startsWith("utf-16")
+        val body = if (raw != null && isHtml && asciiCompatible) withRelaxedMetaCsp(raw, extensionIds) else raw
         val reason = connection.responseMessage?.takeIf { it.isNotBlank() } ?: reasonFor(status)
         // WebResourceResponse only takes 1xx/2xx/4xx/5xx; anything else
         // (a 3xx without Location) is passed as 200 with its body.
@@ -160,6 +204,32 @@ class ExtensionPageLoader(
     ): WebResourceResponse {
         if (post.redirects >= FormPostBodies.MAX_REDIRECTS) return errorPage("Too many redirects")
         return repost(webView, from, target, post, referer)
+    }
+
+    /**
+     * [body] with `<meta>` policies in the document's head relaxed (see
+     * [PageCspRelaxer.relaxMetaTags]): the start of the document, up to
+     * `<body` or [HEAD_LIMIT] bytes, is read and rewritten; the rest
+     * streams as it comes. A UTF-16 document (byte-order mark) is left as is.
+     */
+    private fun withRelaxedMetaCsp(body: java.io.InputStream, extensionIds: List<String>): java.io.InputStream {
+        val head = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        while (head.size() < HEAD_LIMIT) {
+            val n = body.read(buf)
+            if (n < 0) break
+            head.write(buf, 0, n)
+            if (String(head.toByteArray(), Charsets.ISO_8859_1).contains("<body", ignoreCase = true)) break
+        }
+        val bytes = head.toByteArray()
+        val utf16 = bytes.size >= 2 &&
+            ((bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte()) || (bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte()))
+        val out = if (utf16) {
+            bytes
+        } else {
+            PageCspRelaxer.relaxMetaTags(String(bytes, Charsets.ISO_8859_1), extensionIds).toByteArray(Charsets.ISO_8859_1)
+        }
+        return java.io.SequenceInputStream(ByteArrayInputStream(out), body)
     }
 
     private fun errorPage(message: String): WebResourceResponse {
@@ -284,6 +354,36 @@ class ExtensionPageLoader(
         private fun attr(s: String) = s.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;")
 
         /**
+         * WebView's Accept-Language for the device's locale list, e.g.
+         * "en-GB": "en-US" is added if missing (as android_webview's
+         * GetAcceptLangsImpl does), each base language follows its run of
+         * regional variants, then q-values fall by 0.1 from the second
+         * entry, down to 0.1 ("en-GB,en-US;q=0.9,en;q=0.8").
+         */
+        internal fun acceptLanguage(tags: String): String {
+            val list = tags.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toMutableList()
+            if (!tags.contains("en-US")) list.add("en-US")
+            val expanded = ArrayList<String>()
+            var i = 0
+            while (i < list.size) {
+                val base = list[i].substringBefore('-')
+                var j = i
+                while (j < list.size && list[j].substringBefore('-').equals(base, ignoreCase = true)) {
+                    if (expanded.none { it.equals(list[j], ignoreCase = true) }) expanded.add(list[j])
+                    j++
+                }
+                if (expanded.none { it.equals(base, ignoreCase = true) }) expanded.add(base)
+                i = j
+            }
+            var q = 10
+            return expanded.joinToString(",") { lang ->
+                val out = if (q == 10) lang else "$lang;q=0.$q"
+                if (q > 1) q--
+                out
+            }
+        }
+
+        /**
          * The Origin a request keeps across a redirect from [from] to
          * [target]: once it has gone cross-origin, Chrome sends "null".
          */
@@ -300,6 +400,9 @@ class ExtensionPageLoader(
         } catch (_: Exception) {
             null
         }
+
+        /** How much of an HTML document is read for `<meta>` policies at most. */
+        private const val HEAD_LIMIT = 256 * 1024
 
         /** Request headers not passed on: set here, or would make the body unreadable or empty. */
         private val DROPPED_REQUEST_HEADERS = setOf(

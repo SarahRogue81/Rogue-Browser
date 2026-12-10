@@ -9,6 +9,7 @@ import '../../contracts/extension_port.dart';
 import '../../contracts/models.dart';
 import '../../contracts/platform_port.dart';
 import '../../contracts/webview_port.dart';
+import '../http_auth_dialog.dart';
 import '../../extensions/cws_store_api.dart';
 import '../../extensions/extension_popup_sheet.dart';
 import '../../extensions/extension_service.dart';
@@ -557,6 +558,8 @@ class _BrowserShellState extends State<BrowserShell> {
         _adoptWindowIdByTabId[opened.id] = event.windowId;
       case CloseWindowEvent():
         _closeTab(tabId);
+      case HttpAuthRequestEvent():
+        unawaited(answerHttpAuth(context, controller, event));
     }
   }
 

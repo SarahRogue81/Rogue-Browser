@@ -433,6 +433,7 @@ class TabManager extends ChangeNotifier {
       case MediaStateChangedEvent():
       case CreateWindowEvent():
       case CloseWindowEvent():
+      case HttpAuthRequestEvent():
         break;
     }
   }
