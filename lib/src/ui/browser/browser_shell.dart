@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -29,6 +30,7 @@ import 'browser_toolbar.dart';
 import 'extension_ui.dart';
 import 'find_bar.dart';
 import 'keyboard_shortcuts.dart';
+import 'page_context_menu.dart';
 import 'profile_popover.dart';
 import 'save_share_dialogs.dart';
 import 'tab_strip.dart';
@@ -103,6 +105,9 @@ class _BrowserShellState extends State<BrowserShell> {
   final Map<String, StreamSubscription<WebViewEvent>> _eventSubsByTabId =
       <String, StreamSubscription<WebViewEvent>>{};
   final Map<String, String> _controllerInitialUrlByTabId = <String, String>{};
+
+  /// Each tab's WebView, to place Rogue's page menu over it.
+  final Map<String, GlobalKey> _webViewBoxKeys = <String, GlobalKey>{};
 
   /// Tabs opened by window.open, until their view adopts the opened window.
   final Map<String, int> _adoptWindowIdByTabId = <String, int>{};
@@ -476,6 +481,7 @@ class _BrowserShellState extends State<BrowserShell> {
     _controllerInitialUrlByTabId.removeWhere(
       (id, _) => tabManager.tabById(id) == null,
     );
+    _webViewBoxKeys.removeWhere((id, _) => tabManager.tabById(id) == null);
     // A window.open tab closed before its view was built: native disposes
     // the parked WebView itself (PendingWindows' timeout).
     _adoptWindowIdByTabId.removeWhere(
@@ -678,8 +684,90 @@ class _BrowserShellState extends State<BrowserShell> {
         }
       case HttpAuthRequestEvent():
         unawaited(answerHttpAuth(context, controller, event));
+      case PageContextMenuEvent():
+        _showPageMenu(tab, controller, event);
     }
   }
+
+  /// Rogue's menu for a right-click on a page's selected text, as Chrome's.
+  void _showPageMenu(
+    BrowserTab tab,
+    WebViewControllerPort controller,
+    PageContextMenuEvent event,
+  ) {
+    final repo = _profileRepo;
+    final box =
+        _webViewBoxKeys[tab.id]?.currentContext?.findRenderObject()
+            as RenderBox?;
+    if (repo == null || box == null || !box.attached || _disposed) return;
+    if (_tabManager?.activeTab?.id != tab.id) return;
+    final settings = repo.activeSettings;
+    final language = View.of(context).platformDispatcher.locale.languageCode;
+    unawaited(
+      showPageContextMenu(
+        context: context,
+        position: box.localToGlobal(Offset(event.x, event.y)),
+        event: event,
+        searchEngineName: settings.defaultSearchEngineName,
+        translateTarget: translateTargetName(language),
+        onClosed: controller.restorePageMenuSelection,
+        actions: _PageMenuActions(
+          this,
+          tab,
+          controller,
+          language,
+          event.selectionText,
+        ),
+      ),
+    );
+  }
+
+  /// Opens [url] in a new foreground tab after [tab], as Chrome's menu does.
+  void _openFromPageMenu(BrowserTab tab, String url) {
+    _tabManager?.createTab(
+      url: url,
+      profileId: tab.profileId,
+      isIncognito: tab.isIncognito,
+    );
+  }
+
+  /// Reading mode: the page's `<article>` alone, in a new tab, with no
+  /// scripts.
+  Future<void> _openReadingMode(
+    BrowserTab tab,
+    WebViewControllerPort controller,
+  ) async {
+    final raw = await controller
+        .evaluateJavascript(_readingModeScript)
+        .catchError((Object _) => null);
+    if (_disposed || !mounted) return;
+    Object? decoded;
+    try {
+      decoded = raw == null ? null : jsonDecode(raw);
+    } on FormatException {
+      decoded = null;
+    }
+    if (decoded is! Map || decoded['html'] is! String) {
+      _showSnack('This page has no article to read');
+      return;
+    }
+    final html = readingModeDocument(
+      title: '${decoded['title'] ?? ''}',
+      baseUrl: '${decoded['base'] ?? ''}',
+      articleHtml: decoded['html'] as String,
+    );
+    _openFromPageMenu(
+      tab,
+      'data:text/html;charset=utf-8;base64,${base64Encode(utf8.encode(html))}',
+    );
+  }
+
+  static const String _readingModeScript = '''
+(function () {
+  var a = document.querySelector('article');
+  if (!a) return null;
+  return { title: document.title, base: location.href, html: a.outerHTML };
+})()''';
 
   Future<void> _handleDownloadRequested(
     BrowserTab tab,
@@ -1553,7 +1641,7 @@ class _BrowserShellState extends State<BrowserShell> {
     }
 
     _controllerInitialUrlByTabId.putIfAbsent(tab.id, () => tab.url);
-    return _webViewFactory.buildView(
+    final view = _webViewFactory.buildView(
       key: ValueKey<String>('webview_${tab.id}'),
       params: WebViewCreationParams(
         tabId: tab.id,
@@ -1568,6 +1656,10 @@ class _BrowserShellState extends State<BrowserShell> {
         _adoptWindowIdByTabId.remove(tab.id);
         _onWebViewControllerCreated(tab.id, controller);
       },
+    );
+    return KeyedSubtree(
+      key: _webViewBoxKeys.putIfAbsent(tab.id, GlobalKey.new),
+      child: view,
     );
   }
 
@@ -1652,6 +1744,12 @@ class _BrowserShellState extends State<BrowserShell> {
         },
         onToggleFullscreen: _toggleWindowFullscreen,
         onEscape: _handleEscape,
+        onPrint: () => _printActiveTab(activeTab),
+        onReadingMode: () {
+          if (activeController != null && !isInternal) {
+            unawaited(_openReadingMode(activeTab, activeController));
+          }
+        },
         child: Scaffold(
           key: AppKeys.browserShell,
           body: SafeArea(
@@ -2170,3 +2268,77 @@ class _BrowserExtensionTabDelegate implements ExtensionTabDelegate {
   int? extensionTabIdFor(String appTabId) =>
       tabManager.tabById(appTabId) == null ? null : _numericId(appTabId);
 }
+
+/// What Rogue's page menu does, for one tab.
+class _PageMenuActions implements PageContextMenuActions {
+  _PageMenuActions(
+    this._shell,
+    this._tab,
+    this._controller,
+    this._language,
+    this._selection,
+  );
+
+  final _BrowserShellState _shell;
+  final BrowserTab _tab;
+  final WebViewControllerPort _controller;
+  final String _language;
+  final String _selection;
+
+  @override
+  void copy(String text) {
+    unawaited(Clipboard.setData(ClipboardData(text: text)));
+  }
+
+  @override
+  void copyLinkToHighlight(String link) {
+    unawaited(Clipboard.setData(ClipboardData(text: link)));
+    _shell._showSnack('Link copied');
+  }
+
+  @override
+  void search(String text) {
+    final engine =
+        _shell._profileRepo?.activeSettings.defaultSearchEngineUrl ??
+        kDefaultSearchEngineUrl;
+    _shell._openFromPageMenu(_tab, searchUrlFor(engine, text));
+  }
+
+  @override
+  void print() => _shell._printActiveTab(_tab);
+
+  @override
+  void openReadingMode() {
+    unawaited(_shell._openReadingMode(_tab, _controller));
+  }
+
+  @override
+  void translate(String text) {
+    _shell._openFromPageMenu(_tab, translateUrlFor(text, _language));
+  }
+
+  @override
+  void clickExtensionItem(PageMenuExtensionItem item) {
+    final service = _shell._extensionService;
+    if (service is! ExtensionService) return;
+    unawaited(
+      service
+          .clickPageMenuItem(
+            extensionId: item.extensionId,
+            profileId: _tab.profileId,
+            itemKey: item.itemKey,
+            appTabId: _tab.id,
+            pageUrl: _tab.url,
+            selectionText: _selection,
+            editable: false,
+          )
+          .catchError((Object _) {}),
+    );
+  }
+
+  @override
+  void inspect() {
+    _shell._showSnack('Developer tools aren’t in Rogue Browser yet');
+  }
+}
+

@@ -1,9 +1,11 @@
 package io.github.sarahrogue81.rogue_browser.webview
 
 import android.content.Context
+import android.graphics.PointF
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.ActionMode
 import android.view.InputDevice
 import android.view.MotionEvent
@@ -68,8 +70,42 @@ internal class RogueWebView(context: Context) : WebView(context) {
         }
     }
 
-    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
-        mouseGate.onGenericMotion(event) || super.dispatchGenericMotionEvent(event)
+    /**
+     * Rogue's page menu ([PageContextMenu]) takes focus from the page, and
+     * WebView clears the selection then; Chrome's menu leaves it. So it is
+     * saved as the menu opens and put back, with the page's focus, as the
+     * menu closes (before the chosen item runs).
+     */
+    fun savePageMenuSelection() = evaluateJavascript(SelectionSnapshot.save(PAGE_MENU_KEY), null)
+
+    fun restorePageMenuSelection() {
+        requestFocus()
+        evaluateJavascript(SelectionSnapshot.restore(PAGE_MENU_KEY), null)
+    }
+
+    /** Where (view pixels) and when the mouse's right button last went down. */
+    private var secondaryPress: Triple<Float, Float, Long>? = null
+
+    /**
+     * The point of a right-click made just now, once: a page's request for
+     * Rogue's menu ([PageContextMenu]) counts only after a real one.
+     */
+    fun takeSecondaryPress(): PointF? {
+        val press = secondaryPress ?: return null
+        secondaryPress = null
+        if (SystemClock.uptimeMillis() - press.third > PRESS_FRESH_MS) return null
+        return PointF(press.first, press.second)
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS &&
+            event.actionButton == MotionEvent.BUTTON_SECONDARY &&
+            event.isFromSource(InputDevice.SOURCE_MOUSE)
+        ) {
+            secondaryPress = Triple(event.x, event.y, SystemClock.uptimeMillis())
+        }
+        return mouseGate.onGenericMotion(event) || super.dispatchGenericMotionEvent(event)
+    }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         var handled = false
@@ -79,5 +115,7 @@ internal class RogueWebView(context: Context) : WebView(context) {
 
     private companion object {
         const val HIDDEN_TAB_KEY = "rogue.hiddenTabSelection"
+        const val PAGE_MENU_KEY = "rogue.pageMenuSelection"
+        const val PRESS_FRESH_MS = 2000L
     }
 }

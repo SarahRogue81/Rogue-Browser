@@ -277,6 +277,9 @@ class _FakeWebViewController implements WebViewControllerPort {
   Future<void> loadUrl(String url, {Map<String, String>? headers}) async {}
 
   @override
+  Future<void> restorePageMenuSelection() async {}
+
+  @override
   Future<void> printPage({String? jobName}) async {}
 
   @override

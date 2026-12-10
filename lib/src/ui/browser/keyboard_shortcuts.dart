@@ -15,6 +15,8 @@ class BrowserKeyboardShortcuts extends StatelessWidget {
     required this.onReload,
     required this.onToggleFullscreen,
     required this.onEscape,
+    this.onPrint,
+    this.onReadingMode,
     required this.child,
   });
 
@@ -29,6 +31,8 @@ class BrowserKeyboardShortcuts extends StatelessWidget {
   final VoidCallback onReload;
   final VoidCallback onToggleFullscreen;
   final VoidCallback onEscape;
+  final VoidCallback? onPrint;
+  final VoidCallback? onReadingMode;
   final Widget child;
 
   @override
@@ -61,6 +65,10 @@ class BrowserKeyboardShortcuts extends StatelessWidget {
         const SingleActivator(LogicalKeyboardKey.f5): onReload,
         const SingleActivator(LogicalKeyboardKey.f11): onToggleFullscreen,
         const SingleActivator(LogicalKeyboardKey.escape): onEscape,
+        const SingleActivator(LogicalKeyboardKey.keyP, control: true):
+            ?onPrint,
+        const SingleActivator(LogicalKeyboardKey.keyR, alt: true, shift: true):
+            ?onReadingMode,
       },
       child: Focus(
         autofocus: true,

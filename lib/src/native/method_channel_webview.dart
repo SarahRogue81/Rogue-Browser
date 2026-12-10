@@ -178,6 +178,12 @@ class MethodChannelWebViewController implements WebViewControllerPort {
   }
 
   @override
+  Future<void> restorePageMenuSelection() {
+    _ensureNotDisposed();
+    return _methodChannel.invokeMethod<void>('restorePageMenuSelection');
+  }
+
+  @override
   Future<void> printPage({String? jobName}) {
     _ensureNotDisposed();
     return _methodChannel.invokeMethod<void>(

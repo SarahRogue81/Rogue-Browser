@@ -56,6 +56,9 @@ class _StubWebViewController implements WebViewControllerPort {
   Future<void> clearMatches() async {}
 
   @override
+  Future<void> restorePageMenuSelection() async {}
+
+  @override
   Future<void> printPage({String? jobName}) async {}
 
   @override
