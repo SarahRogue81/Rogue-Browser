@@ -314,6 +314,7 @@ class _BrowserShellState extends State<BrowserShell> {
     }
     _controllersByTabId.clear();
     _controllerInitialUrlByTabId.clear();
+    _adoptWindowIdByTabId.clear();
 
     _omniboxFocusNode.dispose();
     _findFocusNode.dispose();
@@ -381,6 +382,11 @@ class _BrowserShellState extends State<BrowserShell> {
       }
     }
     _controllerInitialUrlByTabId.removeWhere(
+      (id, _) => tabManager.tabById(id) == null,
+    );
+    // A window.open tab closed before its view was built: native disposes
+    // the parked WebView itself (PendingWindows' timeout).
+    _adoptWindowIdByTabId.removeWhere(
       (id, _) => tabManager.tabById(id) == null,
     );
     _findResultsByTabId.removeWhere((id, _) => tabManager.tabById(id) == null);
