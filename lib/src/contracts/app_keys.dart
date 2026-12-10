@@ -9,6 +9,7 @@ abstract final class RbRoutes {
   static const String settingsDownloads = 'rb://settings/downloads';
   static const String settingsAppearance = 'rb://settings/appearance';
   static const String settingsSearch = 'rb://settings/search';
+  static const String settingsStartup = 'rb://settings/onStartup';
   static const String settingsPrivacy = 'rb://settings/privacy';
   static const String settingsAbout = 'rb://settings/about';
   static const String extensions = 'rb://extensions';
@@ -144,7 +145,13 @@ abstract final class AppKeys {
   static const Key settingsNavDownloads = Key('rb_settings_nav_downloads');
   static const Key settingsNavAppearance = Key('rb_settings_nav_appearance');
   static const Key settingsNavSearch = Key('rb_settings_nav_search');
+  static const Key settingsNavStartup = Key('rb_settings_nav_startup');
   static const Key settingsNavPrivacy = Key('rb_settings_nav_privacy');
+  static const Key settingsStartupMode = Key('rb_settings_startup_mode');
+  static const Key settingsStartupAddPage = Key('rb_settings_startup_add_page');
+  static const Key settingsStartupUseCurrent = Key(
+    'rb_settings_startup_use_current',
+  );
   static const Key settingsNavAbout = Key('rb_settings_nav_about');
   static const Key settingsDownloadsLocationText =
       Key('rb_settings_downloads_location');

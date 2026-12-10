@@ -1141,6 +1141,14 @@ class ProfileRepository extends ChangeNotifier {
     copyBool('blockThirdPartyCookies');
     copyBool('doNotTrack');
     copyBool('clearHistoryOnExit');
+    copyString('startupMode');
+    final pages = raw['startupPages'];
+    if (pages is List) {
+      sanitized['startupPages'] = <String>[
+        for (final page in pages)
+          if (page is String && page.trim().isNotEmpty) page,
+      ];
+    }
 
     return sanitized;
   }

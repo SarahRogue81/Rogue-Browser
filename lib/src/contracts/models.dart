@@ -19,6 +19,25 @@ enum AppThemeMode {
   }
 }
 
+/// What a profile opens when Rogue starts, as Chrome's "On startup".
+enum StartupMode {
+  /// Open the new tab page.
+  newTabPage,
+
+  /// Continue where you left off: the profile's tabs from last time.
+  continueWhereLeftOff,
+
+  /// Open a specific page or set of pages ([AppSettings.startupPages]).
+  specificPages;
+
+  static StartupMode fromName(String? value) {
+    return StartupMode.values.firstWhere(
+      (e) => e.name == value,
+      orElse: () => StartupMode.newTabPage,
+    );
+  }
+}
+
 @immutable
 class AppSettings {
   const AppSettings({
@@ -35,6 +54,8 @@ class AppSettings {
     this.blockThirdPartyCookies = false,
     this.doNotTrack = false,
     this.clearHistoryOnExit = false,
+    this.startupMode = StartupMode.newTabPage,
+    this.startupPages = const <String>[],
   });
 
   final bool askBeforeDownloading;
@@ -50,6 +71,10 @@ class AppSettings {
   final bool blockThirdPartyCookies;
   final bool doNotTrack;
   final bool clearHistoryOnExit;
+  final StartupMode startupMode;
+
+  /// The pages [StartupMode.specificPages] opens, in order.
+  final List<String> startupPages;
 
   AppSettings copyWith({
     bool? askBeforeDownloading,
@@ -67,6 +92,8 @@ class AppSettings {
     bool? blockThirdPartyCookies,
     bool? doNotTrack,
     bool? clearHistoryOnExit,
+    StartupMode? startupMode,
+    List<String>? startupPages,
   }) {
     return AppSettings(
       askBeforeDownloading: askBeforeDownloading ?? this.askBeforeDownloading,
@@ -90,6 +117,8 @@ class AppSettings {
           blockThirdPartyCookies ?? this.blockThirdPartyCookies,
       doNotTrack: doNotTrack ?? this.doNotTrack,
       clearHistoryOnExit: clearHistoryOnExit ?? this.clearHistoryOnExit,
+      startupMode: startupMode ?? this.startupMode,
+      startupPages: startupPages ?? this.startupPages,
     );
   }
 
@@ -108,6 +137,8 @@ class AppSettings {
       'blockThirdPartyCookies': blockThirdPartyCookies,
       'doNotTrack': doNotTrack,
       'clearHistoryOnExit': clearHistoryOnExit,
+      'startupMode': startupMode.name,
+      'startupPages': startupPages,
     };
   }
 
@@ -129,6 +160,11 @@ class AppSettings {
       blockThirdPartyCookies: json['blockThirdPartyCookies'] as bool? ?? false,
       doNotTrack: json['doNotTrack'] as bool? ?? false,
       clearHistoryOnExit: json['clearHistoryOnExit'] as bool? ?? false,
+      startupMode: StartupMode.fromName(json['startupMode'] as String?),
+      startupPages: List<String>.unmodifiable(
+        (json['startupPages'] as List?)?.whereType<String>() ??
+            const <String>[],
+      ),
     );
   }
 
@@ -148,7 +184,9 @@ class AppSettings {
         other.customUserAgent == customUserAgent &&
         other.blockThirdPartyCookies == blockThirdPartyCookies &&
         other.doNotTrack == doNotTrack &&
-        other.clearHistoryOnExit == clearHistoryOnExit;
+        other.clearHistoryOnExit == clearHistoryOnExit &&
+        other.startupMode == startupMode &&
+        listEquals(other.startupPages, startupPages);
   }
 
   @override
@@ -166,6 +204,8 @@ class AppSettings {
         blockThirdPartyCookies,
         doNotTrack,
         clearHistoryOnExit,
+        startupMode,
+        Object.hashAll(startupPages),
       );
 }
 

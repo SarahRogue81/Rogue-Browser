@@ -69,6 +69,7 @@ void main() {
       (RbRoutes.settingsDownloads, SettingsSection.downloads),
       (RbRoutes.settingsAppearance, SettingsSection.appearance),
       (RbRoutes.settingsSearch, SettingsSection.search),
+      (RbRoutes.settingsStartup, SettingsSection.startup),
       (RbRoutes.settingsPrivacy, SettingsSection.privacy),
       (RbRoutes.settingsAbout, SettingsSection.about),
     ];
@@ -79,6 +80,13 @@ void main() {
       expect(match.canonicalUrl, route);
       expect(InternalUrlRouter.settingsUrlFor(expectedSection), route);
     }
+  });
+
+  test("Chrome's chrome://settings/onStartup opens On startup", () {
+    final match = InternalUrlRouter.parse('chrome://settings/onStartup');
+    expect(match.kind, InternalPageKind.settings);
+    expect(match.settingsSection, SettingsSection.startup);
+    expect(match.canonicalUrl, RbRoutes.settingsStartup);
   });
 
   test('parse preserves query/fragment and handles unknown routes', () {

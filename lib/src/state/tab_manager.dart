@@ -88,6 +88,9 @@ class TabManager extends ChangeNotifier {
 
   String? get activeTabId => _activeTabIdByProfile[_activeProfileId];
 
+  /// The active tab of [profileId], active profile or not.
+  String? activeTabIdFor(String profileId) => _activeTabIdByProfile[profileId];
+
   BrowserTab? get activeTab {
     final id = activeTabId;
     if (id == null) return null;

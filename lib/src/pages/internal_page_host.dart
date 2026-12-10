@@ -27,6 +27,7 @@ class InternalPageHost extends StatelessWidget {
     this.downloadPort,
     this.platformPort,
     this.isIncognito = false,
+    this.currentPages,
     this.appVersion = '1.0.0',
   });
 
@@ -38,6 +39,9 @@ class InternalPageHost extends StatelessWidget {
   final DownloadPlatformPort? downloadPort;
   final PlatformIntegrationPort? platformPort;
   final bool isIncognito;
+
+  /// The pages open in the profile's tabs, for Settings' "Use current pages".
+  final List<String> Function()? currentPages;
   final String appVersion;
 
   void _runSafe(Future<Object?> future) {
@@ -71,6 +75,7 @@ class InternalPageHost extends StatelessWidget {
               initialSection: routeMatch.settingsSection,
               downloadPort: downloadPort,
               appVersion: appVersion,
+              currentPages: currentPages,
               onUpdateSettings: (updated) {
                 _runSafe(
                   profileRepository.updateSettings(

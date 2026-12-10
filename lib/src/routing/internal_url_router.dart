@@ -17,6 +17,7 @@ enum SettingsSection {
   downloads(route: RbRoutes.settingsDownloads, label: 'Downloads'),
   appearance(route: RbRoutes.settingsAppearance, label: 'Appearance'),
   search(route: RbRoutes.settingsSearch, label: 'Search'),
+  startup(route: RbRoutes.settingsStartup, label: 'On startup'),
   privacy(route: RbRoutes.settingsPrivacy, label: 'Privacy'),
   about(route: RbRoutes.settingsAbout, label: 'About');
 
@@ -180,6 +181,9 @@ abstract final class InternalUrlRouter {
           case '/search':
             settingsSection = SettingsSection.search;
             baseCanonical = RbRoutes.settingsSearch;
+          case '/onstartup':
+            settingsSection = SettingsSection.startup;
+            baseCanonical = RbRoutes.settingsStartup;
           case '/privacy':
             settingsSection = SettingsSection.privacy;
             baseCanonical = RbRoutes.settingsPrivacy;
