@@ -2431,6 +2431,16 @@ class ExtensionService implements ExtensionServicePort {
     await _syncContextMenus(profileId);
   }
 
+  /// The file of [ext]'s own icon (its manifest's largest), which Chrome
+  /// shows by its context-menu items; null if it has none in its package.
+  String? _menuIconFile(ExtensionRecord ext) {
+    final icon = ext.iconPath;
+    if (icon == null || icon.isEmpty || ext.installPath.isEmpty) return null;
+    final root = p.normalize(ext.installPath);
+    final path = p.normalize(p.join(root, icon));
+    return p.isWithin(root, path) ? path : null;
+  }
+
   /// What native last got for each profile's context-menu items.
   final Map<String, String> _contextMenusSynced = <String, String>{};
 
@@ -2446,6 +2456,7 @@ class ExtensionService implements ExtensionServicePort {
                   .entries)
             <String, dynamic>{
               'extensionId': ext.id,
+              'iconFile': ?_menuIconFile(ext),
               'key': e.key,
               'parentKey': e.value['parentId'] == null
                   ? null

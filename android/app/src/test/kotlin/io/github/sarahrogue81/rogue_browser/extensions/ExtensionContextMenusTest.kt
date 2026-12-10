@@ -87,13 +87,16 @@ class ExtensionContextMenusTest {
     fun parsesWhatDartSends() {
         val parsed = ExtensionContextMenus.parse(
             """[{"extensionId":"e","key":"5","parentKey":null,"title":"T","type":"checkbox",
-                "contexts":[],"enabled":false,"visible":true,"checked":true,"documentUrlPatterns":["<all_urls>"]}]""",
+                "contexts":[],"enabled":false,"visible":true,"checked":true,"documentUrlPatterns":["<all_urls>"],
+                "iconFile":"/data/ext/icon128.png"}]""",
         ).single()
         assertNull(parsed.parentKey)
         assertEquals(listOf("page"), parsed.contexts)
         assertFalse(parsed.enabled)
         assertTrue(parsed.checked)
         assertEquals(listOf("<all_urls>"), parsed.documentUrlPatterns)
+        assertEquals("/data/ext/icon128.png", parsed.iconFile)
+        assertEquals("/data/ext/icon128.png", ExtensionContextMenus.pick(listOf(parsed), "", false, "https://sarah-rogue.me/").single().iconFile)
         assertTrue(ExtensionContextMenus.parse("not json").isEmpty())
 
         ExtensionContextMenus.set("p", """[{"extensionId":"e","key":"k"}]""")
