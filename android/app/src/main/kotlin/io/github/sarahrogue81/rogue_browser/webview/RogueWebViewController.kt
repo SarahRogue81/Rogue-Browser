@@ -124,7 +124,7 @@ class RogueWebViewController(
     @Volatile
     private var disposed: Boolean = false
 
-    val webView: WebView = WebView(context)
+    val webView: WebView = RogueWebView(context)
 
     private val mediaSessionCoordinator = MediaSessionCoordinator(
         context = context,

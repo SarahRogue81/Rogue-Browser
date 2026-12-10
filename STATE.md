@@ -127,6 +127,8 @@ Popups differ from Chrome's in two ways: Rogue's title row (name, reload, close)
 
 ### Other things seen or known
 
+- ~~**A mouse click on Flutter's UI over a page also clicked the page**~~ (branch `popup-click-through`): e.g. closing an extension popup with its ✕ opened the ad beneath. Chromium takes mousedown/up from `ACTION_BUTTON_PRESS`/`RELEASE`, which Android sends straight to the WebView; Flutter's hybrid-composition wrapper only takes touch events. `RogueWebView` now holds each button press until Flutter hands the WebView that pointer's down (it does only when the WebView is on top) and drops it otherwise (`MouseButtonGate`). **Confirmed on the device** with a virtual mouse (`uinput`) on chromeunboxed.com: before, the page got the click and opened Best Buy; after, three runs closed the popup with no page event, and clicking the page itself still works. Still reaching the page under Flutter's UI: mouse hover and wheel scrolling.
+
 - LanguageTool's context menu ("LanguageTool" on selected text) hasn't been tried.
 - **The Chrome Web Store shows "Switch to Chrome to install extensions and themes"** on extension pages, though "Add to Chrome" works. The Web Store decides this from its own checks; find out what it reads (the user agent and client hints are already Chrome's).
 - **Known DNR differences from Chrome:**
