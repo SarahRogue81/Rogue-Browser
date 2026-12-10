@@ -7,7 +7,7 @@ it is heavily influenced by Chromium's source code
 but
 
 written in Flutter/Dart for `android` only +
-SDK 37 only+
+SDK 37 only
 
 as such +
 most of the non-UI code will probably be a Dart translation of existing code not written by me +
