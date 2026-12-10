@@ -1167,6 +1167,97 @@ internal object ChromeShimSupport {
       api.extension.getViews = function () { return []; };
     }
     if (hasAny(perms, ['webRequest'])) api.webRequest = makeWebRequestApi(callApi, generic);
+    if (api.action) {
+      // As Chrome's set_icon.js: ImageData, or image files loaded and drawn,
+      // become images keyed by width; here each is sent as a PNG data URL.
+      var looksLikeImageData = function (v) {
+        return v !== null && typeof v === 'object' && typeof v.width === 'number' &&
+          typeof v.height === 'number' && v.data !== undefined && typeof v.data.length === 'number';
+      };
+      var drawToPng = function (source, isImageData) {
+        var canvas = document.createElement('canvas');
+        canvas.width = source.width;
+        canvas.height = source.height;
+        var ctx = canvas.getContext('2d');
+        if (isImageData) {
+          var img = source instanceof ImageData ? source
+            : new ImageData(new Uint8ClampedArray(source.data), source.width, source.height);
+          ctx.putImageData(img, 0, 0);
+        } else {
+          ctx.drawImage(source, 0, 0, source.width, source.height);
+        }
+        return canvas.toDataURL('image/png');
+      };
+      var checkImageData = function (v) {
+        if (!looksLikeImageData(v) || v.width <= 0 || v.height <= 0 ||
+            v.data.length !== v.width * v.height * 4) {
+          throw new TypeError('Error in invocation of action.setIcon: invalid imageData.');
+        }
+      };
+      var loadIconPath = function (path) {
+        return fetch(path).then(function (response) {
+          if (!response.ok) throw new Error('Response from fetching icon not ok.');
+          return response.blob();
+        }).then(function (blob) {
+          return createImageBitmap(blob);
+        }).then(function (bitmap) {
+          return { size: bitmap.width, url: drawToPng(bitmap, false) };
+        }).catch(function (e) {
+          throw new Error("Failed to set icon '" + path + "': " + (e && e.message ? e.message : String(e)));
+        });
+      };
+      api.action.setIcon = function (details, callback) {
+        return invokeWithCallbackOrPromise(function () {
+          return Promise.resolve().then(function () {
+            if (details === null || typeof details !== 'object') {
+              throw new TypeError('Error in invocation of action.setIcon.');
+            }
+            var out = {};
+            if (details.tabId !== undefined) out.tabId = details.tabId;
+            if ('imageData' in details) {
+              var images = {};
+              if (looksLikeImageData(details.imageData)) {
+                checkImageData(details.imageData);
+                images[String(details.imageData.width)] = drawToPng(details.imageData, true);
+              } else if (details.imageData && typeof details.imageData === 'object' &&
+                  Object.getOwnPropertyNames(details.imageData).length !== 0) {
+                Object.keys(details.imageData).forEach(function (size) {
+                  checkImageData(details.imageData[size]);
+                  images[size] = drawToPng(details.imageData[size], true);
+                });
+              } else {
+                checkImageData(false);
+              }
+              out.imageData = images;
+              return out;
+            }
+            if ('path' in details) {
+              if (typeof details.path === 'string') {
+                return loadIconPath(details.path).then(function (img) {
+                  out.imageData = {};
+                  out.imageData[String(img.size)] = img.url;
+                  return out;
+                });
+              }
+              if (details.path && typeof details.path === 'object') {
+                var sizes = Object.keys(details.path);
+                if (sizes.length === 0) throw new Error('The path property must not be empty.');
+                return Promise.all(sizes.map(function (size) {
+                  return loadIconPath(details.path[size]).then(function (img) { return [size, img.url]; });
+                })).then(function (pairs) {
+                  out.imageData = {};
+                  pairs.forEach(function (p) { out.imageData[p[0]] = p[1]; });
+                  return out;
+                });
+              }
+            }
+            throw new Error('Either the path or imageData property must be specified.');
+          }).then(function (normalized) {
+            return callApi('action', 'setIcon', { args: [normalized] });
+          });
+        }, callback, runtimeApi);
+      };
+    }
     if (api.declarativeNetRequest) {
       var dnr = api.declarativeNetRequest;
       var dnrEnum = function (values) {

@@ -253,6 +253,15 @@ class _BrowserShellState extends State<BrowserShell> {
         if (!mounted || _disposed) return false;
         return showExtensionPermissionsPrompt(context, ext, warnings);
       };
+      extService.actionPopupOpener = (extensionId, profileId) async {
+        if (!mounted || _disposed || _actionPopupOpen) return false;
+        final ext = extService.installedExtensions.where(
+          (e) => e.id == extensionId,
+        );
+        if (ext.isEmpty) return false;
+        _showActionPopup(ext.first, profileId);
+        return true;
+      };
     }
 
     if (mounted) {
@@ -379,6 +388,10 @@ class _BrowserShellState extends State<BrowserShell> {
     for (final tabId in _controllersByTabId.keys.toList()) {
       if (tabManager.tabById(tabId) == null) {
         _disposeTabController(tabId);
+        final service = _extensionService;
+        if (service is ExtensionService) {
+          service.onTabNewPage(tabId, closed: true);
+        }
       }
     }
     _controllerInitialUrlByTabId.removeWhere(
@@ -523,6 +536,8 @@ class _BrowserShellState extends State<BrowserShell> {
 
     switch (event) {
       case PageStartedEvent():
+        if (extService is ExtensionService) extService.onTabNewPage(tabId);
+        tabManager.handleWebViewEvent(tabId, event);
       case PageFinishedEvent():
       case ProgressChangedEvent():
       case TitleChangedEvent():
@@ -806,6 +821,8 @@ class _BrowserShellState extends State<BrowserShell> {
 
   void _closeTab(String tabId) {
     _disposeTabController(tabId);
+    final service = _extensionService;
+    if (service is ExtensionService) service.onTabNewPage(tabId, closed: true);
     _tabManager!.closeTab(tabId);
   }
 
@@ -1043,7 +1060,13 @@ class _BrowserShellState extends State<BrowserShell> {
             .catchError((Object _) {}),
       );
     }
-    if (ext.popupPath == null && service is ExtensionService) {
+    final view = service is ExtensionService
+        ? service.actionView(ext, _profileRepo!.activeProfileId, active?.id)
+        : null;
+    // A disabled action does nothing, as in Chrome.
+    if (view != null && !view.enabled) return;
+    final popupPath = view == null ? ext.popupPath : view.popupPath;
+    if (popupPath == null && service is ExtensionService) {
       unawaited(
         service
             .clickAction(
@@ -1055,12 +1078,37 @@ class _BrowserShellState extends State<BrowserShell> {
       );
       return;
     }
-    showExtensionPopup(
-      context: context,
-      extensionRecord: ext,
-      profileId: _profileRepo!.activeProfileId,
-      webViewFactory: _webViewFactory,
-      extensionService: _extensionService!,
+    _showActionPopup(
+      popupPath == ext.popupPath ? ext : ext.copyWith(popupPath: popupPath),
+      _profileRepo!.activeProfileId,
+    );
+  }
+
+  /// Whether an extension's toolbar popup is showing (only one at a time).
+  bool _actionPopupOpen = false;
+
+  void _showActionPopup(ExtensionRecord ext, String profileId) {
+    if (_actionPopupOpen) return;
+    final service = _extensionService;
+    if (service is ExtensionService) {
+      final view = service.actionView(
+        ext,
+        profileId,
+        _tabManager?.activeTab?.id,
+      );
+      if (view.popupPath != null && view.popupPath != ext.popupPath) {
+        ext = ext.copyWith(popupPath: view.popupPath);
+      }
+    }
+    _actionPopupOpen = true;
+    unawaited(
+      showExtensionPopup(
+        context: context,
+        extensionRecord: ext,
+        profileId: profileId,
+        webViewFactory: _webViewFactory,
+        extensionService: _extensionService!,
+      ).whenComplete(() => _actionPopupOpen = false),
     );
   }
 
@@ -1568,6 +1616,16 @@ class _BrowserShellState extends State<BrowserShell> {
                       onOpenExtensionPopup: _openExtensionPopup,
                       onOpenExtensionsMenu: _openExtensionsPopover,
                       onExtensionContextMenu: _openExtensionToolbarMenu,
+                      actionViewFor: extService is ExtensionService
+                          ? (ext) => extService.actionView(
+                              ext,
+                              activeProfile.id,
+                              activeTab.id,
+                            )
+                          : null,
+                      actionChanges: extService is ExtensionService
+                          ? extService.actions
+                          : null,
                       onOpenDownloadsBubble: _openDownloadsBubble,
                       onOpenProfilePopover: () {
                         unawaited(
@@ -2006,4 +2064,8 @@ class _BrowserExtensionTabDelegate implements ExtensionTabDelegate {
     }
     return null;
   }
+
+  @override
+  int? extensionTabIdFor(String appTabId) =>
+      tabManager.tabById(appTabId) == null ? null : _numericId(appTabId);
 }

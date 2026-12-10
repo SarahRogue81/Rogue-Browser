@@ -25,6 +25,9 @@ class ExtensionBridgeChannel internal constructor(
             WebRequestObserver.sink = { profileId, events ->
                 it.invokeMethod("onWebRequestEvents", mapOf("profileId" to profileId, "events" to events))
             }
+            DnrActionCounter.sink = { updates ->
+                it.invokeMethod("onDnrActionCounts", mapOf("updates" to updates))
+            }
             if (context != null) backgroundHost?.attach(context)
         }
     }
@@ -34,6 +37,7 @@ class ExtensionBridgeChannel internal constructor(
         channel?.setMethodCallHandler(null)
         channel = null
         WebRequestObserver.sink = null
+        DnrActionCounter.sink = null
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {

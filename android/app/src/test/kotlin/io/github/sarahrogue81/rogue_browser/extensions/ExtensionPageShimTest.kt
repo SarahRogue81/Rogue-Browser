@@ -121,6 +121,45 @@ class ExtensionPageShimTest {
     }
 
     @Test
+    fun actionSetIconSendsImagesAsPngDataUrls() {
+        ctx.eval(
+            "js",
+            """
+            globalThis.ImageData = function (data, width, height) { this.data = data; this.width = width; this.height = height; };
+            globalThis.document = {
+              createElement: function () {
+                return {
+                  getContext: function () { return { putImageData: function () {}, drawImage: function () {} }; },
+                  toDataURL: function () { return 'data:image/png;base64,QQ=='; }
+                };
+              }
+            };
+            """.trimIndent(),
+        )
+        ctx.eval("js", ChromeShimSupport.buildExtensionShimJs(ext, """{"name":"X","action":{}}""", token))
+        ctx.eval(
+            "js",
+            """
+            chrome.action.setIcon({ tabId: 3, imageData: { width: 2, height: 1, data: new Uint8ClampedArray(8) } });
+            chrome.action.setIcon({ imageData: { width: 2, height: 1, data: new Uint8ClampedArray(3) } })
+              .catch(function (e) { report('bad', e.message); });
+            chrome.action.setIcon({}).catch(function (e) { report('none', e.message); });
+            chrome.action.setIcon({ path: {} }).catch(function (e) { report('empty', e.message); });
+            """.trimIndent(),
+        )
+        assertEquals(listOf("setIcon"), calls.map { it[3] })
+        assertEquals("""{"args":[{"tabId":3,"imageData":{"2":"data:image/png;base64,QQ=="}}]}""", calls[0][4])
+        assertEquals(
+            listOf(
+                "bad | Error in invocation of action.setIcon: invalid imageData.",
+                "none | Either the path or imageData property must be specified.",
+                "empty | The path property must not be empty.",
+            ),
+            reported,
+        )
+    }
+
+    @Test
     fun webRequestListenersRegisterTheirFilterAndGetTheirEvents() {
         ctx.eval("js", ChromeShimSupport.buildExtensionShimJs(ext, """{"name":"X"}""", token))
         assertEquals("undefined", ctx.eval("js", "typeof chrome.webRequest").asString())

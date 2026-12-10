@@ -12,6 +12,7 @@ import 'package:rogue_browser/src/contracts/persistence_port.dart';
 import 'package:rogue_browser/src/contracts/platform_port.dart';
 import 'package:rogue_browser/src/contracts/webview_port.dart';
 import 'package:rogue_browser/src/extensions/crx3_parser.dart';
+import 'package:rogue_browser/src/extensions/extension_action.dart';
 import 'package:rogue_browser/src/extensions/extension_error_log.dart';
 import 'package:rogue_browser/src/extensions/extension_service.dart';
 
@@ -72,6 +73,10 @@ class _FakeTabDelegate implements ExtensionTabDelegate {
   @override
   WebViewControllerPort? controllerForTab(String profileId, int tabId) =>
       tabId == 1 ? tabController : null;
+
+  /// App tab "tab-1" is extension tab 1.
+  @override
+  int? extensionTabIdFor(String appTabId) => appTabId == 'tab-1' ? 1 : null;
 
   @override
   Future<Map<String, dynamic>?> describeTab(
@@ -3128,6 +3133,301 @@ void main() {
       expect(tab.executedScripts, isEmpty);
       await withTabs.dispose();
     });
+  });
+
+  group('chrome.action', () {
+    Uint8List crx({List<String> permissions = const <String>[]}) =>
+        fixtures.buildCrx3FromEntries(<String, List<int>>{
+          'manifest.json': utf8.encode(
+            jsonEncode(<String, Object?>{
+              'manifest_version': 3,
+              'name': 'Badger',
+              'version': '1.0.0',
+              'background': <String, Object?>{'service_worker': 'bg.js'},
+              'action': <String, Object?>{'default_popup': 'popup.html'},
+              'permissions': <String>['declarativeNetRequest', ...permissions],
+            }),
+          ),
+          'bg.js': utf8.encode('// worker'),
+          'popup.html': utf8.encode('<p>popup</p>'),
+          'other.html': utf8.encode('<p>other</p>'),
+        }, keySeed: 'action_api');
+
+    late ExtensionService service;
+    late ExtensionRecord ext;
+
+    Future<void> install({List<String> permissions = const <String>[]}) async {
+      service = ExtensionService(
+        persistenceStore: store,
+        platformPort: platformPort,
+        tabDelegate: _FakeTabDelegate()
+          ..tabController = _FakeWebViewController(),
+      );
+      await service.initialize();
+      ext = (await service.installFromCrxBytes(
+        crx(permissions: permissions),
+        profileId: 'p1',
+      )).extension!;
+    }
+
+    tearDown(() => service.dispose());
+
+    Future<Object?> call(String namespace, String method, [Object? arg]) =>
+        service.handleBackgroundApiCall(
+          extensionId: ext.id,
+          profileId: 'p1',
+          namespace: namespace,
+          method: method,
+          args: <String, dynamic>{
+            'args': <Object?>[?arg],
+          },
+        );
+    Future<Object?> action(String method, [Object? arg]) =>
+        call('action', method, arg);
+
+    Matcher chromeError(String message) => throwsA(
+      isA<ExtensionApiException>().having((e) => e.message, 'message', message),
+    );
+
+    ExtensionActionView onTab1() => service.actionView(ext, 'p1', 'tab-1');
+    ExtensionActionView onOtherTab() => service.actionView(ext, 'p1', 'tab-2');
+
+    Future<void> nativeCounts(int count) async {
+      final completer = Completer<ByteData?>();
+      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .handlePlatformMessage(
+            kExtensionsMethodChannel,
+            const StandardMethodCodec().encodeMethodCall(
+              MethodCall('onDnrActionCounts', <String, Object?>{
+                'updates': <Object?>[
+                  <String, Object?>{
+                    'profileId': 'p1',
+                    'appTabId': 'tab-1',
+                    'extensionId': ext.id,
+                    'count': count,
+                  },
+                ],
+              }),
+            ),
+            completer.complete,
+          );
+      await completer.future;
+    }
+
+    test('badge text, colors and title: a tab\'s own value wins and goes '
+        'with a new page, with Chrome\'s errors', () async {
+      await install();
+      expect(await action('getTitle'), 'Badger');
+      expect(await action('getBadgeText'), '');
+      expect(await action('getBadgeBackgroundColor'), <int>[0, 0, 0, 0]);
+
+      await action('setBadgeText', <String, Object?>{'text': 'ALL'});
+      await action('setBadgeText', <String, Object?>{'text': '7', 'tabId': 1});
+      await action('setBadgeBackgroundColor', <String, Object?>{
+        'color': '#f00',
+      });
+      await action('setBadgeTextColor', <String, Object?>{
+        'color': <int>[0, 0, 255, 255],
+        'tabId': 1,
+      });
+      await action('setTitle', <String, Object?>{
+        'title': 'Tab one',
+        'tabId': 1,
+      });
+
+      expect(await action('getBadgeText', <String, Object?>{'tabId': 1}), '7');
+      expect(await action('getBadgeText'), 'ALL');
+      expect(
+        await action('getBadgeBackgroundColor', <String, Object?>{'tabId': 1}),
+        <int>[255, 0, 0, 255],
+      );
+      expect(onTab1().badgeText, '7');
+      expect(onTab1().badgeTextColor, 0xFF0000FF);
+      expect(onTab1().title, 'Tab one');
+      expect(onOtherTab().badgeText, 'ALL');
+      expect(onOtherTab().title, 'Badger');
+
+      // Chrome's GetValue: a null text clears the tab's own value.
+      await action('setBadgeText', <String, Object?>{'tabId': 1});
+      expect(onTab1().badgeText, 'ALL');
+      await action('setBadgeText', <String, Object?>{'text': '9', 'tabId': 1});
+
+      service.onTabNewPage('tab-1');
+      expect(onTab1().badgeText, 'ALL');
+      expect(onTab1().title, 'Badger');
+      expect(onTab1().badgeBackground, 0xFFFF0000);
+
+      await expectLater(
+        action('setBadgeText', <String, Object?>{'text': 'x', 'tabId': 5}),
+        chromeError('No tab with id: 5.'),
+      );
+      await expectLater(
+        action('setBadgeText', <String, Object?>{'text': 'x' * 101}),
+        chromeError(
+          'Badge text size is 101 bytes which exceeds the limit of 100 bytes.',
+        ),
+      );
+      await expectLater(
+        action('setBadgeBackgroundColor', <String, Object?>{'color': 'nope'}),
+        chromeError('The color specification could not be parsed.'),
+      );
+      await expectLater(
+        action('setBadgeTextColor', <String, Object?>{
+          'color': <int>[1, 2, 3, 0],
+        }),
+        chromeError('The color specification could not be parsed.'),
+      );
+    });
+
+    test('popup, enable and icon', () async {
+      await install();
+      expect(
+        await action('getPopup'),
+        'chrome-extension://${ext.id}/popup.html',
+      );
+      await action('setPopup', <String, Object?>{'popup': '', 'tabId': 1});
+      expect(await action('getPopup', <String, Object?>{'tabId': 1}), '');
+      expect(onTab1().popupPath, isNull);
+      expect(onOtherTab().popupPath, 'popup.html');
+      await action('setPopup', <String, Object?>{'popup': '/other.html'});
+      expect(onOtherTab().popupPath, 'other.html');
+      await expectLater(
+        action('setPopup', <String, Object?>{
+          'popup': 'https://sarah-rogue.me/',
+        }),
+        chromeError(
+          'The specified popup path is invalid. Ensure it is a path to a '
+          'file in this extension.',
+        ),
+      );
+
+      await action('disable', 1);
+      expect(await action('isEnabled', 1), isFalse);
+      expect(await action('isEnabled'), isTrue);
+      expect(onTab1().enabled, isFalse);
+
+      final png = base64Encode(<int>[0x89, 0x50, 0x4E, 0x47, 1, 2, 3]);
+      await action('setIcon', <String, Object?>{
+        'imageData': <String, Object?>{
+          '16': 'data:image/png;base64,AAAA',
+          '32': 'data:image/png;base64,$png',
+        },
+      });
+      expect(onOtherTab().icon, base64Decode(png));
+      await expectLater(
+        action('setIcon', <String, Object?>{
+          'imageData': <String, Object?>{'16': 'not an image'},
+        }),
+        chromeError('Icon invalid.'),
+      );
+
+      // openPopup: there is no popup on a tab where the action is disabled.
+      var opened = 0;
+      service.actionPopupOpener = (_, _) async {
+        opened++;
+        return true;
+      };
+      await action('enable', 1);
+      await action('setPopup', <String, Object?>{
+        'popup': 'popup.html',
+        'tabId': 1,
+      });
+      await action('openPopup');
+      expect(opened, 1);
+      await action('setPopup', <String, Object?>{'popup': '', 'tabId': 1});
+      await expectLater(
+        action('openPopup'),
+        chromeError('Extension does not have a popup on the active tab.'),
+      );
+    });
+
+    test('DNR action count as the badge, as Chrome shows it', () async {
+      await install();
+      await nativeCounts(3);
+      // Counted, but not shown until the extension asks.
+      expect(onTab1().badgeText, '');
+
+      await action('setBadgeText', <String, Object?>{
+        'text': 'mine',
+        'tabId': 1,
+      });
+      await call(
+        'declarativeNetRequest',
+        'setExtensionActionOptions',
+        <String, Object?>{'displayActionCountAsBadgeText': true},
+      );
+      // Turning it on replaces tabs' own text with their counts.
+      expect(onTab1().badgeText, '3');
+      expect(onOtherTab().badgeText, '');
+      // Without declarativeNetRequestFeedback, the count is hidden.
+      expect(
+        await action('getBadgeText', <String, Object?>{'tabId': 1}),
+        '<<declarativeNetRequestActionCount>>',
+      );
+
+      await nativeCounts(5);
+      expect(onTab1().badgeText, '5');
+      await call(
+        'declarativeNetRequest',
+        'setExtensionActionOptions',
+        <String, Object?>{
+          'tabUpdate': <String, Object?>{'tabId': 1, 'increment': -2},
+        },
+      );
+      expect(onTab1().badgeText, '3');
+      await expectLater(
+        call(
+          'declarativeNetRequest',
+          'setExtensionActionOptions',
+          <String, Object?>{
+            'tabUpdate': <String, Object?>{'tabId': 4, 'increment': 1},
+          },
+        ),
+        chromeError('No tab with id: 4.'),
+      );
+
+      // A tab's own text wins again once set.
+      await action('setBadgeText', <String, Object?>{'text': 'x', 'tabId': 1});
+      expect(onTab1().badgeText, 'x');
+
+      await call(
+        'declarativeNetRequest',
+        'setExtensionActionOptions',
+        <String, Object?>{'displayActionCountAsBadgeText': false},
+      );
+      await expectLater(
+        call(
+          'declarativeNetRequest',
+          'setExtensionActionOptions',
+          <String, Object?>{
+            'tabUpdate': <String, Object?>{'tabId': 1, 'increment': 1},
+          },
+        ),
+        chromeError(
+          'Cannot increment action count unless displaying action count as '
+          'badge text.',
+        ),
+      );
+      service.onTabNewPage('tab-1', closed: true);
+      expect(service.actions.dnrCount('p1', ext.id, 1), 0);
+    });
+
+    test(
+      'with declarativeNetRequestFeedback, getBadgeText reads the count',
+      () async {
+        await install(permissions: <String>['declarativeNetRequestFeedback']);
+        await call(
+          'declarativeNetRequest',
+          'setExtensionActionOptions',
+          <String, Object?>{'displayActionCountAsBadgeText': true},
+        );
+        await nativeCounts(2);
+        expect(
+          await action('getBadgeText', <String, Object?>{'tabId': 1}),
+          '2',
+        );
+      },
+    );
   });
 }
 

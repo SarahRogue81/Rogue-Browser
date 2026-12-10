@@ -117,6 +117,13 @@ class DnrRuntime {
     return state;
   }
 
+  /// Whether [record] shows its matched action count as its badge in
+  /// [profileId] (`setExtensionActionOptions`).
+  bool displaysActionCount(ExtensionRecord record, String profileId) =>
+      (_stateFor(record, profileId)['actionOptions']
+          as Map?)?['displayActionCountAsBadgeText'] ==
+      true;
+
   /// The enabled static rulesets of [record] in [profileId], in manifest
   /// order.
   List<Mv3DnrRuleResource> enabledRulesets(
@@ -411,24 +418,23 @@ class DnrRuntime {
         return (result: null, changed: true);
 
       case 'setExtensionActionOptions':
-        // Kept, as Chrome keeps them; Rogue doesn't count matched rules on
-        // the toolbar badge yet.
+        // As in Chrome: the choice is kept first, then a tab update needs
+        // it on. The service shows and changes the counts themselves.
+        final state = _stateFor(record, profileId);
+        final wanted = options['displayActionCountAsBadgeText'];
+        if (wanted is bool &&
+            wanted != displaysActionCount(record, profileId)) {
+          state['actionOptions'] = <String, dynamic>{
+            'displayActionCountAsBadgeText': wanted,
+          };
+          await _save();
+        }
         if (options['tabUpdate'] is Map &&
-            options['displayActionCountAsBadgeText'] != true &&
-            (_stateFor(record, profileId)['actionOptions']
-                    as Map?)?['displayActionCountAsBadgeText'] !=
-                true) {
+            !displaysActionCount(record, profileId)) {
           throw const DnrApiException(
             'Cannot increment action count unless displaying action count as '
             'badge text.',
           );
-        }
-        if (options.containsKey('displayActionCountAsBadgeText')) {
-          _stateFor(record, profileId)['actionOptions'] = <String, dynamic>{
-            'displayActionCountAsBadgeText':
-                options['displayActionCountAsBadgeText'] == true,
-          };
-          await _save();
         }
         return (result: null, changed: false);
 

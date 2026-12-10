@@ -81,8 +81,11 @@ object WebRequestObserver {
     }
 
     fun unregisterTab(webView: Any) {
-        tabs.remove(webView)
+        tabs.remove(webView)?.let { DnrActionCounter.forgetTab(it.appTabId) }
     }
+
+    /** The app's ID for the tab showing [webView], if it is a tab. */
+    fun appTabIdOf(webView: Any): String? = tabs[webView]?.appTabId
 
     private fun wants(profileId: String, name: String) = observed[profileId]?.contains(name) == true
 
