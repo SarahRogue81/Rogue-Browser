@@ -8,8 +8,8 @@ As of 2026-12-10. Work moved from the Google Cloud VM to a local machine, with a
 
 ## Where things stand
 
-- **`main` is at `e2bdc3d`**, which merges PR #8 (`content-script-globals`): WebView debugging, content scripts with Chrome's globals and module imports, extension-friendly page CSP, `window.open` in new tabs, `storage.onChanged` across contexts, and form POST navigations. Earlier: PR #7 (release workflow), PR #5 (`m7-hardening`), PR #6 (Kotlin 2.5.0).
-- **Branch `content-script-globals`** continues after the merge (HTTP sign-in, `<meta>` CSP, HttpEngine); see [Local session](#local-session-2026-12-09-to-2026-12-10).
+- **`main` is at `74c6492`**, which merges PR #10 (window.open tab cleanup; `X-Requested-With` recorded as a WebView limitation). Before it: PR #9 (HTTP sign-in, `<meta>` CSP, HttpEngine), PR #8 (`content-script-globals`: WebView debugging, content scripts with Chrome's globals and module imports, extension-friendly page CSP, `window.open` in new tabs, `storage.onChanged`, form POST), PR #7, PR #5, PR #6.
+- **Branch `languagetool-welcome`**: extension files fetched from content scripts and extension pages (LanguageTool's welcome page, Malwarebytes' popup text), and popups sized to their page as Chrome does. Part of a multistep LanguageTool/Malwarebytes fix the user is directing; the numbered list below is paused until the user says to return to it.
 - **Milestones:** M1–M6 and the E2E suite are done. M7 phase 1 (E2E tiers 1–4) and release verification are done. M7 phase 2 (Tier 5 hardening) continues: **LanguageTool now works on the device** (underlines and the checker circle in Discord, login, Premium). See [What's open](#whats-open) for the rest.
 - **Tests at `f9bcff5`, on the local machine:** `flutter analyze` 0 issues, release APK 45.1 MB and debug APK built, `ROGUE_VERIFY_APKS=true flutter test` 512/512, Android JVM unit tests 110/110 (0 skipped, with `ROGUE_LT_PKG` set; see Commands).
 
@@ -97,11 +97,16 @@ Worked through one at a time, in the order the user picks.
 2. **`chrome.action` badges** (`setBadgeText`, `setBadgeBackgroundColor`) aren't supported.
 3. **`world: "MAIN"` content scripts** haven't been checked.
 4. **`chrome.alarms`** isn't confirmed to fire. LanguageTool's hourly `CHECK_FOR_PAID_SUBSCRIPTION` alarm is an easy test.
-5. ~~PRs~~: #8 and #9 merged; later work goes in new PRs.
+5. ~~PRs~~: #8, #9 and #10 merged; later work goes in new PRs.
 6. ~~Cleanup~~: done (`4d3ebfb`): `_adoptWindowIdByTabId` is cleared on every tab-removal path.
 7. **`X-Requested-With`** (known WebView limitation, not fixed on purpose): every request WebView sends itself carries `X-Requested-With: <package>`, which Chrome never sends. Measured on the device: stylesheets, scripts, images, iframes, `fetch` GET and POST, XHR, the service worker script and its requests all carry it; page loads Rogue makes itself don't. `BrowserIdentity` turns it off through `REQUESTED_WITH_HEADER_ALLOW_LIST`, which WebView 158 reports as unsupported; androidx.webkit 1.18 offers nothing else. The only workaround, sending every subresource through Rogue, was decided against: POST bodies aren't visible (they'd still leak), Rogue would have to enforce cookie rules (SameSite, third-party) itself, service workers need separate handling, and WebView's cache would be bypassed. Recheck when a newer WebView arrives: Chromium is removing the header from WebView.
 
-Then: **Malwarebytes** (the second extension tested, after LanguageTool; see CONVO.md).
+**Malwarebytes Browser Guard** (being worked on, ahead of the list): its popup now works (text, size). Still missing for it, in the order proposed:
+   - `chrome.scripting.executeScript`: its "Finish installation" tab stays empty (the background injects the setup screen into it, and retries every 30 s).
+   - `chrome.webRequest`: absent; its background throws on `webRequest.onCompleted` at startup, and it has no per-tab data ("No tab data defined for: 3"). WebView only shows part of a page's traffic, so this can only be partial.
+   - `chrome.tabs.getZoomSettings`: absent (it falls back to zoom 1).
+
+Popups differ from Chrome's in two ways: Rogue's title row (name, reload, close) sits above the page, keeping it at least 160 wide; and the page is loaded twice (out of sight to measure, then at its size), because WebView zooms a loaded page whose width changes.
 
 ### Other things seen or known
 
