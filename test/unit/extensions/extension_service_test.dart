@@ -66,6 +66,13 @@ class _FakePlatformPort implements PlatformIntegrationPort {
 class _FakeTabDelegate implements ExtensionTabDelegate {
   final List<int> removed = <int>[];
 
+  /// The web view of tab 1, for chrome.scripting.
+  WebViewControllerPort? tabController;
+
+  @override
+  WebViewControllerPort? controllerForTab(String profileId, int tabId) =>
+      tabId == 1 ? tabController : null;
+
   @override
   Future<Map<String, dynamic>?> describeTab(
     String profileId,
@@ -158,6 +165,33 @@ class _FakeWebViewController implements WebViewControllerPort {
     String extensionId,
     String messageJson,
   ) async => null;
+
+  @override
+  Future<String?> executeExtensionScript({
+    required String extensionId,
+    List<String> files = const <String>[],
+    String? func,
+    String argsJson = '[]',
+    String world = 'ISOLATED',
+  }) async {
+    executedScripts.add(<String, dynamic>{
+      'extensionId': extensionId,
+      'files': files,
+      'func': func,
+      'args': argsJson,
+      'world': world,
+    });
+    final error = executeError;
+    if (error != null) {
+      throw PlatformException(code: 'injection', message: error);
+    }
+    return executeResult;
+  }
+
+  /// What executeExtensionScript was asked to run, and what it answers.
+  final List<Map<String, dynamic>> executedScripts = <Map<String, dynamic>>[];
+  String? executeResult = 'null';
+  String? executeError;
 
   @override
   Future<void> respondHttpAuth(
@@ -1958,6 +1992,230 @@ void main() {
         );
         await service2.dispose();
       });
+    });
+  });
+
+  group('chrome.scripting.executeScript', () {
+    Uint8List crx({
+      List<String> permissions = const <String>['scripting'],
+      List<String> hosts = const <String>['https://example.com/*'],
+    }) => fixtures.buildCrx3FromEntries(<String, List<int>>{
+      'manifest.json': utf8.encode(
+        jsonEncode(<String, Object?>{
+          'manifest_version': 3,
+          'name': 'Scripter',
+          'version': '1.0.0',
+          'background': <String, Object?>{'service_worker': 'bg.js'},
+          'permissions': permissions,
+          'host_permissions': hosts,
+        }),
+      ),
+      'bg.js': utf8.encode('// worker'),
+    }, keySeed: 'scripting');
+
+    late _FakeWebViewController tab;
+
+    Future<(ExtensionService, String)> setUpService({
+      List<String> permissions = const <String>['scripting'],
+      List<String> hosts = const <String>['https://example.com/*'],
+    }) async {
+      tab = _FakeWebViewController();
+      final service = ExtensionService(
+        persistenceStore: store,
+        platformPort: platformPort,
+        tabDelegate: _FakeTabDelegate()..tabController = tab,
+      );
+      await service.initialize();
+      final id = (await service.installFromCrxBytes(
+        crx(permissions: permissions, hosts: hosts),
+        profileId: 'p1',
+      )).extension!.id;
+      return (service, id);
+    }
+
+    Future<dynamic> execute(
+      ExtensionService service,
+      String id,
+      Map<String, dynamic> injection,
+    ) => service.handleJsApiCall(
+      extensionId: id,
+      profileId: 'p1',
+      namespace: 'scripting',
+      method: 'executeScript',
+      args: <String, dynamic>{
+        'args': <dynamic>[injection],
+      },
+    );
+
+    Matcher apiError(String message) => throwsA(
+      isA<ExtensionApiException>().having((e) => e.message, 'message', message),
+    );
+
+    test(
+      'runs files or a function in the tab and answers its result',
+      () async {
+        final (service, id) = await setUpService();
+
+        tab.executeResult = '{"ok":true}';
+        final fromFiles = await execute(service, id, <String, dynamic>{
+          'target': <String, dynamic>{
+            'tabId': 1,
+            'frameIds': <int>[0],
+          },
+          'files': <String>['inject.js'],
+          'world': 'ISOLATED',
+        }) as List;
+        expect(tab.executedScripts.single, <String, dynamic>{
+          'extensionId': id,
+          'files': <String>['inject.js'],
+          'func': null,
+          'args': '[]',
+          'world': 'ISOLATED',
+        });
+        final frame = fromFiles.single as Map<String, dynamic>;
+        expect(frame['frameId'], 0);
+        expect(frame['result'], <String, dynamic>{'ok': true});
+        expect(frame['documentId'], matches(RegExp(r'^[0-9A-F]{32}$')));
+
+        tab.executeResult = '3';
+        final fromFunc = await execute(service, id, <String, dynamic>{
+          'target': <String, dynamic>{'tabId': 1},
+          'func': '(a, b) => a + b',
+          'args': <int>[1, 2],
+          'world': 'MAIN',
+        }) as List;
+        expect(tab.executedScripts.last['func'], '(a, b) => a + b');
+        expect(tab.executedScripts.last['args'], '[1,2]');
+        expect(tab.executedScripts.last['world'], 'MAIN');
+        // The same page keeps its document id.
+        expect((fromFunc.single as Map)['documentId'], frame['documentId']);
+        expect((fromFunc.single as Map)['result'], 3);
+
+        // A script that threw: Chrome answers without a result.
+        tab.executeResult = null;
+        final threw = await execute(service, id, <String, dynamic>{
+          'target': <String, dynamic>{'tabId': 1},
+          'files': <String>['inject.js'],
+        }) as List;
+        expect((threw.single as Map).containsKey('result'), isFalse);
+
+        tab.executeError = "Could not load file: 'missing.js'.";
+        await expectLater(
+          execute(service, id, <String, dynamic>{
+            'target': <String, dynamic>{'tabId': 1},
+            'files': <String>['missing.js'],
+          }),
+          apiError("Could not load file: 'missing.js'."),
+        );
+        await service.dispose();
+      },
+    );
+
+    test("refuses what Chrome refuses, with Chrome's errors", () async {
+      final (service, id) = await setUpService();
+      Future<dynamic> run(Map<String, dynamic> injection) =>
+          execute(service, id, injection);
+      const target = <String, dynamic>{'tabId': 1};
+
+      await expectLater(
+        run(<String, dynamic>{'target': target}),
+        apiError("Exactly one of 'func' and 'files' must be specified"),
+      );
+      await expectLater(
+        run(<String, dynamic>{
+          'target': target,
+          'files': <String>['a.js'],
+          'func': '() => 1',
+        }),
+        apiError("Exactly one of 'func' and 'files' must be specified"),
+      );
+      await expectLater(
+        run(<String, dynamic>{
+          'target': target,
+          'files': <String>['a.js'],
+          'args': <int>[1],
+        }),
+        apiError("'args' may not be used with file injections."),
+      );
+      await expectLater(
+        run(<String, dynamic>{
+          'target': target,
+          'func': '() => 1',
+          'function': '() => 2',
+        }),
+        apiError(
+          "Both 'func' and 'function' were specified. "
+          "Only 'func' should be used.",
+        ),
+      );
+      await expectLater(
+        run(<String, dynamic>{
+          'target': <String, dynamic>{
+            'tabId': 1,
+            'allFrames': true,
+            'frameIds': <int>[0],
+          },
+          'func': '() => 1',
+        }),
+        apiError(
+          "Cannot specify 'allFrames' if either 'frameIds' or 'documentIds' "
+          'is specified.',
+        ),
+      );
+      await expectLater(
+        run(<String, dynamic>{
+          'target': <String, dynamic>{
+            'tabId': 1,
+            'frameIds': <int>[4],
+          },
+          'func': '() => 1',
+        }),
+        apiError('No frame with id 4 in tab with id 1'),
+      );
+      await expectLater(
+        run(<String, dynamic>{
+          'target': <String, dynamic>{'tabId': 9},
+          'func': '() => 1',
+        }),
+        apiError('No tab with id: 9'),
+      );
+      expect(tab.executedScripts, isEmpty);
+      await service.dispose();
+    });
+
+    test('needs host access to the page', () async {
+      final (service, id) = await setUpService(
+        hosts: const <String>['https://other.example/*'],
+      );
+      await expectLater(
+        execute(service, id, <String, dynamic>{
+          'target': <String, dynamic>{'tabId': 1},
+          'func': '() => 1',
+        }),
+        apiError(
+          'Cannot access contents of the page. Extension manifest must '
+          'request permission to access the respective host.',
+        ),
+      );
+      await service.dispose();
+
+      // With "tabs", Chrome names the page.
+      final (withTabs, id2) = await setUpService(
+        permissions: const <String>['scripting', 'tabs'],
+        hosts: const <String>['https://other.example/*'],
+      );
+      await expectLater(
+        execute(withTabs, id2, <String, dynamic>{
+          'target': <String, dynamic>{'tabId': 1},
+          'func': '() => 1',
+        }),
+        apiError(
+          'Cannot access contents of url "https://example.com". Extension '
+          'manifest must request permission to access this host.',
+        ),
+      );
+      expect(tab.executedScripts, isEmpty);
+      await withTabs.dispose();
     });
   });
 }

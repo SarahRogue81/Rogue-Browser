@@ -1998,4 +1998,12 @@ class _BrowserExtensionTabDelegate implements ExtensionTabDelegate {
     }
     return false;
   }
+
+  @override
+  WebViewControllerPort? controllerForTab(String profileId, int tabId) {
+    for (final t in tabManager.tabsFor(profileId)) {
+      if (_numericId(t.id) == tabId) return controllerLookup(t.id);
+    }
+    return null;
+  }
 }

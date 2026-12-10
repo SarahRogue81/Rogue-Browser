@@ -35,6 +35,15 @@ class _FakeWebViewController implements WebViewControllerPort {
       null;
 
   @override
+  Future<String?> executeExtensionScript({
+    required String extensionId,
+    List<String> files = const <String>[],
+    String? func,
+    String argsJson = '[]',
+    String world = 'ISOLATED',
+  }) async => 'null';
+
+  @override
   Future<void> respondHttpAuth(
     String requestId, {
     String? username,

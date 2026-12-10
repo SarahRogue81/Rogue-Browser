@@ -873,7 +873,19 @@ internal object ContentScriptBootstrap {
 
   var ports = create(null);
 
-  function runContentScript(token, extId, manifest, i18nData, idle, scriptUrl, fn) {
+  // The result of a script chrome.scripting.executeScript ran, to native:
+  // awaited if a promise, as Chrome does. Only through the token's channel.
+  function postResult(token, resultId, ok, value) {
+    if (typeof channelPost !== 'function') return;
+    var msg = { __proto__: null, t: token, k: 'result', id: resultId };
+    if (ok) {
+      try { msg.v = toJson(value); } catch (e) { ok = false; value = e; }
+    }
+    if (!ok) msg.e = value && typeof value.message === 'string' ? value.message : StringCtor(value);
+    try { apply(channelPost, channel, [apply(jsonStringify, null, [msg])]); } catch (e) {}
+  }
+
+  function runContentScript(token, extId, manifest, i18nData, idle, scriptUrl, fn, resultId) {
     if (typeof token !== 'string' || typeof fn !== 'function') return;
     var port = ports[token];
     if (port === undefined) {
@@ -886,7 +898,31 @@ internal object ContentScriptBootstrap {
     var env = port.env;
     var importer = importerFor(port, typeof scriptUrl === 'string' ? scriptUrl : 'chrome-extension://' + port.extId + '/');
     var invoke = function () {
-      try { fn(api, env, env, env, env, env, env, port.fetch, importer); } catch (err) { report(port.extId, err); }
+      var value;
+      try {
+        value = fn(api, env, env, env, env, env, env, port.fetch, importer);
+      } catch (err) {
+        report(port.extId, err);
+        if (typeof resultId === 'string') postResult(token, resultId, false, err);
+        return;
+      }
+      if (typeof resultId !== 'string') return;
+      // Only a real promise is awaited: resolving with any other object
+      // would look up its "then", which the page could have planted.
+      var isPromise = false;
+      try { isPromise = value instanceof PromiseCtor; } catch (e) {}
+      if (!isPromise) {
+        postResult(token, resultId, true, value);
+        return;
+      }
+      try {
+        apply(promiseThen, value, [
+          function (v) { postResult(token, resultId, true, v); },
+          function (err) { postResult(token, resultId, false, err); }
+        ]);
+      } catch (e) {
+        postResult(token, resultId, true, value);
+      }
     };
     if (idle && typeof requestIdleCallbackFn === 'function') {
       apply(requestIdleCallbackFn, W, [invoke]);
@@ -979,6 +1015,7 @@ internal object ContentScriptBootstrap {
         idleCallback: Boolean,
         i18nJson: String? = null,
         scriptPath: String = "",
+        resultId: String? = null,
     ): String {
         val manifestLiteral = manifestJson.trim().ifEmpty { "{}" }
         val body = try {
@@ -1001,7 +1038,9 @@ internal object ContentScriptBootstrap {
             JSONObject.quote(scriptUrl) + ", " +
             "function ($GLOBAL_PARAMS, ${JsModuleTransform.IMPORTER}) { return (function () {\n" +
             body +
-            "\n}).call(this); });"
+            "\n}).call(this); }" +
+            (resultId?.let { ", " + JSONObject.quote(it) } ?: "") +
+            ");"
     }
 
     /**

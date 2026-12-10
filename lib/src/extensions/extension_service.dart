@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show Random;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -57,6 +58,10 @@ abstract interface class ExtensionTabDelegate {
 
   /// Closes the tab with extension tab ID [tabId]; false if there is none.
   Future<bool> removeTab(String profileId, int tabId);
+
+  /// The web view showing the tab with extension tab ID [tabId] in
+  /// [profileId], for `chrome.scripting`; null if there is none.
+  WebViewControllerPort? controllerForTab(String profileId, int tabId);
 }
 
 /// An error a `chrome.*` call reports to the extension; [message] is what
@@ -1058,6 +1063,11 @@ class ExtensionService implements ExtensionServicePort {
           return false;
         }
         throw _notSupportedYet(namespace, method);
+      case 'scripting':
+        if (method == 'executeScript') {
+          return _executeScript(record, profileId, _positional(args));
+        }
+        throw _notSupportedYet(namespace, method);
       case 'contextMenus':
         return _handleContextMenusCall(
           record,
@@ -1073,6 +1083,149 @@ class ExtensionService implements ExtensionServicePort {
         throw UnsupportedError('Unsupported chrome.$namespace API namespace');
     }
   }
+
+  /// `chrome.scripting.executeScript`, as Chrome: in the tab's top frame
+  /// only (WebView can't run script in a subframe), as the extension's
+  /// content script (`ISOLATED`) or in the page's own world (`MAIN`).
+  Future<List<Map<String, dynamic>>> _executeScript(
+    ExtensionRecord record,
+    String profileId,
+    List<dynamic> positional,
+  ) async {
+    final injection = positional.isNotEmpty && positional[0] is Map
+        ? Map<String, dynamic>.from(positional[0] as Map)
+        : null;
+    final target = injection?['target'];
+    if (injection == null || target is! Map || target['tabId'] is! num) {
+      throw ArgumentError('chrome.scripting.executeScript requires a target');
+    }
+    final tabId = (target['tabId'] as num).toInt();
+    final frameIds = target['frameIds'];
+    final documentIds = target['documentIds'];
+    if (target['allFrames'] == true &&
+        (frameIds != null || documentIds != null)) {
+      throw const ExtensionApiException(
+        "Cannot specify 'allFrames' if either 'frameIds' or 'documentIds' is "
+        'specified.',
+      );
+    }
+    if (frameIds != null && documentIds != null) {
+      throw const ExtensionApiException(
+        "Cannot specify both 'frameIds' and 'documentIds'.",
+      );
+    }
+    var func = injection['func'];
+    if (injection['function'] != null) {
+      if (func != null) {
+        throw const ExtensionApiException(
+          "Both 'func' and 'function' were specified. "
+          "Only 'func' should be used.",
+        );
+      }
+      func = injection['function'];
+    }
+    final files = injection['files'];
+    if ((files == null) == (func == null)) {
+      throw const ExtensionApiException(
+        "Exactly one of 'func' and 'files' must be specified",
+      );
+    }
+    if (files != null && injection['args'] != null) {
+      throw const ExtensionApiException(
+        "'args' may not be used with file injections.",
+      );
+    }
+    final world = injection['world'] as String? ?? 'ISOLATED';
+    if (world != 'ISOLATED' && world != 'MAIN') {
+      throw ArgumentError('Unknown execution world: $world');
+    }
+
+    final tabs =
+        await _tabDelegate?.queryTabs(profileId, const <String, dynamic>{}) ??
+        const <Map<String, dynamic>>[];
+    final tab = tabs.where((t) => t['id'] == tabId).firstOrNull;
+    final controller = _tabDelegate?.controllerForTab(profileId, tabId);
+    if (tab == null || controller == null) {
+      throw ExtensionApiException('No tab with id: $tabId');
+    }
+    final url = tab['url'] as String? ?? '';
+    final documentId = _documentIdFor(profileId, tabId, url);
+    if (frameIds is List) {
+      for (final id in frameIds) {
+        if (id != 0) {
+          throw ExtensionApiException(
+            'No frame with id $id in tab with id $tabId',
+          );
+        }
+      }
+    }
+    if (documentIds is List) {
+      for (final id in documentIds) {
+        if (id != documentId) {
+          throw ExtensionApiException(
+            'No document with id $id in tab with id $tabId',
+          );
+        }
+      }
+    }
+    final uri = Uri.tryParse(url);
+    final accessible =
+        uri != null &&
+        (uri.scheme == 'http' || uri.scheme == 'https') &&
+        _siteAllowed(record, profileId, uri) &&
+        (_matchesAny(record.hostPermissions, uri) ||
+            _matchesAny(_optionalOriginsFor(record.id, profileId), uri) ||
+            _tabGrantAllows(record.id, profileId, uri));
+    if (!accessible) {
+      // Chrome names the page only to an extension that may see tab URLs.
+      throw ExtensionApiException(
+        record.permissions.contains('tabs')
+            ? 'Cannot access contents of url "$url". '
+                  'Extension manifest must request permission to access this '
+                  'host.'
+            : 'Cannot access contents of the page. '
+                  'Extension manifest must request permission to access the '
+                  'respective host.',
+      );
+    }
+
+    final String? resultJson;
+    try {
+      resultJson = await controller.executeExtensionScript(
+        extensionId: record.id,
+        files: files is List
+            ? files.map((f) => f.toString()).toList(growable: false)
+            : const <String>[],
+        func: func?.toString(),
+        argsJson: jsonEncode(injection['args'] ?? const <dynamic>[]),
+        world: world,
+      );
+    } on PlatformException catch (e) {
+      throw ExtensionApiException(e.message ?? 'Script injection failed.');
+    }
+    final frame = <String, dynamic>{'documentId': documentId, 'frameId': 0};
+    if (resultJson != null) {
+      final value = jsonDecode(resultJson);
+      // A script that threw has no result; one whose value is undefined, null.
+      frame['result'] = value;
+    }
+    return <Map<String, dynamic>>[frame];
+  }
+
+  /// A `documentId` for a tab's page, kept while it shows the same URL.
+  String _documentIdFor(String profileId, int tabId, String url) {
+    final key = '$profileId\u0000$tabId\u0000$url';
+    if (_documentIds.length > 512) _documentIds.clear();
+    return _documentIds.putIfAbsent(key, () {
+      final random = Random.secure();
+      return List<String>.generate(
+        16,
+        (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+      ).join().toUpperCase();
+    });
+  }
+
+  final Map<String, String> _documentIds = <String, String>{};
 
   static ExtensionApiException _notSupportedYet(String ns, String method) =>
       ExtensionApiException(

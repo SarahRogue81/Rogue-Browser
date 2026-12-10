@@ -28,6 +28,8 @@ import io.github.sarahrogue81.rogue_browser.contracts.PageLifecycleHook
 import io.github.sarahrogue81.rogue_browser.extensions.ContentScriptBootstrap
 import io.github.sarahrogue81.rogue_browser.extensions.ChromeShimSupport
 import io.github.sarahrogue81.rogue_browser.extensions.ContentScriptModuleLoader
+import io.github.sarahrogue81.rogue_browser.extensions.ExtensionScriptBridge
+import io.github.sarahrogue81.rogue_browser.extensions.ExtensionScriptInjector
 import io.github.sarahrogue81.rogue_browser.extensions.FormPostBodies
 import io.github.sarahrogue81.rogue_browser.extensions.HttpAuthCache
 import io.github.sarahrogue81.rogue_browser.extensions.ExtensionPageLoader
@@ -157,11 +159,28 @@ class RogueWebViewController(
 
     private val pendingAuth = HashMap<String, PendingAuth>()
 
+    /** chrome.scripting.executeScript calls waiting for their script's result, by result id (main thread). */
+    private class PendingInjection(val extensionId: String, val result: MethodChannel.Result)
+
+    private val pendingInjections = HashMap<String, PendingInjection>()
+    private var injectionSeq = 0
+
+    /** The page went away before an injected script answered (Chrome's error for it). */
+    private fun failPendingInjections() {
+        if (pendingInjections.isEmpty()) return
+        val pending = pendingInjections.values.toList()
+        pendingInjections.clear()
+        for (p in pending) p.result.error("injection", "Frame with ID 0 was removed.", null)
+    }
+
     private val webViewClient = RogueWebViewClient(
         profileIdProvider = { profileId },
         webRequestHookProvider = webRequestHookProvider,
         pageLifecycleHookProvider = pageLifecycleHookProvider,
-        emitEvent = { event -> emitEvent(event) },
+        emitEvent = { event ->
+            if (event["type"] == "onPageStarted") failPendingInjections()
+            emitEvent(event)
+        },
         onHttpAuthRequest = { handler, host, realm, origin -> askForHttpAuth(handler, host, realm, origin) },
     )
 
@@ -505,6 +524,7 @@ class RogueWebViewController(
                 respondExtensionCall(requestId, responseValue, error)
                 result.success(null)
             }
+            "executeExtensionScript" -> executeExtensionScript(call, result)
             "respondHttpAuth" -> {
                 val pending = pendingAuth.remove(call.argument<String>("requestId") ?: "")
                 val username = call.argument<String>("username")
@@ -556,6 +576,7 @@ class RogueWebViewController(
         moduleExecutor.shutdownNow()
         for (p in pendingAuth.values) p.handler.cancel()
         pendingAuth.clear()
+        failPendingInjections()
         val incognitoLeft = synchronized(live) {
             live.remove(this)
             live.any { it.incognito }
@@ -839,6 +860,17 @@ class RogueWebViewController(
         // Content scripts only run in the top frame of the page they were
         // injected into; a token used anywhere else was stolen.
         if (!isMainFrame || !ExtensionCallerRegistry.isSameOrigin(caller.pageUrl, sourceOrigin)) return
+        if (msg.optString("k") == "result") {
+            // An executeScript script's result, from that extension's own script.
+            val id = msg.optString("id")
+            val pending = pendingInjections[id] ?: return
+            if (!pending.extensionId.equals(caller.extensionId, ignoreCase = true)) return
+            pendingInjections.remove(id)
+            // A script that threw (or a promise that rejected) has no result;
+            // Chrome logs the error and answers without one, as here.
+            pending.result.success(if (msg.has("e")) null else msg.optString("v", "null"))
+            return
+        }
         if (msg.optString("ns") == ContentScriptBootstrap.MODULE_NAMESPACE) {
             loadContentScriptModule(caller, msg.optString("id"), msg.optString("a", "{}"))
             return
@@ -882,6 +914,46 @@ class RogueWebViewController(
                     ContentScriptBootstrap.buildDeliverJs(caller.token, jsRequestId, if (error == null) "null" else null, error),
                     null,
                 )
+            }
+        }
+    }
+
+    /**
+     * chrome.scripting.executeScript in this page's top frame: answers the
+     * JSON of the last script's result (awaited if a promise, in the
+     * isolated world), or an error Chrome would give.
+     */
+    private fun executeExtensionScript(call: MethodCall, result: MethodChannel.Result) {
+        val extensionId = call.argument<String>("extensionId") ?: ""
+        val files = call.argument<List<Any?>>("files")?.filterIsInstance<String>() ?: emptyList()
+        val bridge = pageLifecycleHookProvider() as? ExtensionScriptInjector
+        if (bridge == null) {
+            result.error("injection", "Extensions are not available.", null)
+            return
+        }
+        injectionSeq += 1
+        val resultId = "r$injectionSeq"
+        val injection = bridge.buildInjection(
+            webView = webView,
+            profileId = profileId,
+            extensionId = extensionId,
+            url = webView.url ?: "",
+            files = files,
+            funcSource = call.argument<String>("func"),
+            argsJson = call.argument<String>("args") ?: "[]",
+            world = call.argument<String>("world") ?: "ISOLATED",
+            resultId = resultId,
+        )
+        when (injection) {
+            is ExtensionScriptBridge.Injection.Refused -> result.error("injection", injection.error, null)
+            is ExtensionScriptBridge.Injection.Ready -> {
+                if (injection.isolated) pendingInjections[resultId] = PendingInjection(extensionId, result)
+                injection.scripts.forEachIndexed { i, script ->
+                    val last = i == injection.scripts.lastIndex
+                    webView.evaluateJavascript(script) { value ->
+                        if (last && !injection.isolated) result.success(value ?: "null")
+                    }
+                }
             }
         }
     }

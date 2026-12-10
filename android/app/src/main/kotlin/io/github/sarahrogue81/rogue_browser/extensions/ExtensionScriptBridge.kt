@@ -30,6 +30,21 @@ data class ProfileExtensionConfig(
     val i18nJson: String? = null,
 )
 
+/** Builds what chrome.scripting.executeScript runs in a page (see [ExtensionScriptBridge.buildInjection]). */
+interface ExtensionScriptInjector {
+    fun buildInjection(
+        webView: WebView,
+        profileId: String,
+        extensionId: String,
+        url: String,
+        files: List<String>,
+        funcSource: String?,
+        argsJson: String,
+        world: String,
+        resultId: String,
+    ): ExtensionScriptBridge.Injection
+}
+
 /**
  * Injects MV3 content scripts and CSS into pages. (The Chrome Web Store's
  * install buttons are served by [CwsInstallShim].)
@@ -41,7 +56,7 @@ data class ProfileExtensionConfig(
  */
 class ExtensionScriptBridge internal constructor(
     private val callers: ExtensionCallerRegistry,
-) : PageLifecycleHook {
+) : PageLifecycleHook, ExtensionScriptInjector {
     constructor() : this(ExtensionCallerRegistry.shared)
 
     private val extensionsByProfile = ConcurrentHashMap<String, List<ProfileExtensionConfig>>()
@@ -204,6 +219,80 @@ class ExtensionScriptBridge internal constructor(
                 }
             }
         }
+    }
+
+    /** What chrome.scripting.executeScript runs in a page: the scripts in order, or why not. */
+    sealed class Injection {
+        /**
+         * [scripts] to evaluate in order. In the isolated world the last one
+         * reports its result through the page's channel under the result id;
+         * in the main world the last one's value is the result.
+         */
+        data class Ready(val scripts: List<String>, val isolated: Boolean) : Injection()
+        data class Refused(val error: String) : Injection()
+    }
+
+    /**
+     * The scripts for an executeScript call of [extensionId] in [webView]
+     * showing [url]: [files] of the extension, or [funcSource] applied to
+     * [argsJson]. "ISOLATED" runs them as the extension's content scripts
+     * (its chrome, its token); "MAIN" runs them in the page's own world.
+     */
+    override fun buildInjection(
+        webView: WebView,
+        profileId: String,
+        extensionId: String,
+        url: String,
+        files: List<String>,
+        funcSource: String?,
+        argsJson: String,
+        world: String,
+        resultId: String,
+    ): Injection {
+        val ext = extensionsByProfile[profileId]?.firstOrNull { it.id.equals(extensionId, ignoreCase = true) }
+            ?: return Injection.Refused("No extension with id: $extensionId.")
+        val scheme = try { Uri.parse(url).scheme?.lowercase(Locale.ROOT) } catch (_: Exception) { null }
+        if (scheme != "http" && scheme != "https") {
+            return Injection.Refused("Cannot access contents of url \"$url\".")
+        }
+        val sources: List<Pair<String, String>> = if (funcSource != null) {
+            listOf("" to "return ($funcSource).apply(this, $argsJson);")
+        } else {
+            files.map { file ->
+                file to (readExtensionFile(ext.id, ext.installPath, file) ?: return Injection.Refused("Could not load file: '$file'."))
+            }
+        }
+        if (sources.isEmpty()) return Injection.Refused("No script source given.")
+        if (world == "MAIN") {
+            val scripts = sources.mapIndexed { i, (_, body) ->
+                val last = i == sources.lastIndex
+                when {
+                    funcSource != null -> "(function () { $body\n})();"
+                    // A file's completion value is its result; only the last one's counts.
+                    last -> body
+                    else -> "$body\n;void 0;"
+                }
+            }
+            return Injection.Ready(scripts, isolated = false)
+        }
+        // Without the document-start bootstrap the page could take the token.
+        if (!callers.isIsolationReady(webView)) {
+            return Injection.Refused("Cannot access contents of the page. Extension manifest must request permission to access the respective host.")
+        }
+        val token = callers.contentScriptToken(webView, ext.id, url)
+        val scripts = sources.mapIndexed { i, (file, body) ->
+            ContentScriptBootstrap.buildContentScriptJs(
+                token = token,
+                extensionId = ext.id.lowercase(Locale.ROOT),
+                manifestJson = ext.manifestJson,
+                scriptBody = body,
+                idleCallback = false,
+                i18nJson = ext.i18nJson,
+                scriptPath = file,
+                resultId = if (i == sources.lastIndex) resultId else null,
+            )
+        }
+        return Injection.Ready(scripts, isolated = true)
     }
 
     /** IDs of the extensions with content scripts (JS or CSS) for [url] in [profileId]. */
@@ -909,6 +998,20 @@ internal object ChromeShimSupport {
       api.extension.getURL = runtimeApi.getURL;
       api.extension.inIncognitoContext = false;
       api.extension.getViews = function () { return []; };
+    }
+    if (api.scripting) {
+      // A function can't cross to native as JSON: Chrome sends its source
+      // (and its arguments) to the page, so this does too.
+      var execute = api.scripting.executeScript;
+      api.scripting.executeScript = function (injection, callback) {
+        var copy = {};
+        var src = injection || {};
+        for (var k in src) if (Object.prototype.hasOwnProperty.call(src, k)) copy[k] = src[k];
+        ['func', 'function'].forEach(function (key) {
+          if (typeof copy[key] === 'function') copy[key] = Function.prototype.toString.call(copy[key]);
+        });
+        return execute(copy, typeof callback === 'function' ? callback : undefined);
+      };
     }
     if (api.contextMenus) {
       // Chrome returns the item's ID synchronously.
