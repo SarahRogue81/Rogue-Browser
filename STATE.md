@@ -8,8 +8,8 @@ As of 2026-12-10. Work moved from the Google Cloud VM to a local machine, with a
 
 ## Where things stand
 
-- **`main` is at `a942a4f`**, which merges PR #7 (`ci-release-workflow`, the release workflow fix below). Earlier, PR #5 (`m7-hardening`) and PR #6 (Kotlin 2.5.0) were merged.
-- **Branch `content-script-globals`** (pushed, no PR yet) holds the local-machine work: WebView debugging, content scripts with Chrome's globals and module imports, extension-friendly page CSP, `window.open` in new tabs, and `storage.onChanged` across contexts. See [Local session](#local-session-2026-12-09-to-2026-12-10).
+- **`main` is at `e2bdc3d`**, which merges PR #8 (`content-script-globals`): WebView debugging, content scripts with Chrome's globals and module imports, extension-friendly page CSP, `window.open` in new tabs, `storage.onChanged` across contexts, and form POST navigations. Earlier: PR #7 (release workflow), PR #5 (`m7-hardening`), PR #6 (Kotlin 2.5.0).
+- **Branch `content-script-globals`** continues after the merge (HTTP sign-in, `<meta>` CSP, HttpEngine); see [Local session](#local-session-2026-12-09-to-2026-12-10).
 - **Milestones:** M1–M6 and the E2E suite are done. M7 phase 1 (E2E tiers 1–4) and release verification are done. M7 phase 2 (Tier 5 hardening) continues: **LanguageTool now works on the device** (underlines and the checker circle in Discord, login, Premium). See [What's open](#whats-open) for the rest.
 - **Tests at `f9bcff5`, on the local machine:** `flutter analyze` 0 issues, release APK 45.1 MB and debug APK built, `ROGUE_VERIFY_APKS=true flutter test` 512/512, Android JVM unit tests 110/110 (0 skipped, with `ROGUE_LT_PKG` set; see Commands).
 
@@ -97,7 +97,7 @@ Worked through one at a time, in the order the user picks.
 2. **`chrome.action` badges** (`setBadgeText`, `setBadgeBackgroundColor`) aren't supported.
 3. **`world: "MAIN"` content scripts** haven't been checked.
 4. **`chrome.alarms`** isn't confirmed to fire. LanguageTool's hourly `CHECK_FOR_PAID_SUBSCRIPTION` alarm is an easy test.
-5. **PR #8** for `content-script-globals` is open (not merged).
+5. ~~PR for `content-script-globals`~~: PR #8 merged (`e2bdc3d`); later work goes in new PRs.
 6. **Cleanup:** `browser_shell.dart`'s `_adoptWindowIdByTabId` isn't cleared on the `_controllerInitialUrlByTabId.clear()` / `removeWhere` paths.
 7. **`X-Requested-With`:** every request WebView sends itself (iframes, `fetch`, images...) carries `X-Requested-With: <package>`, which Chrome never sends. `BrowserIdentity` turns it off through `REQUESTED_WITH_HEADER_ALLOW_LIST`, which WebView 158 reports as unsupported, so that does nothing; androidx.webkit 1.18 offers nothing else.
 
