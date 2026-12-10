@@ -343,4 +343,74 @@ class DnrRequestInterceptorTest {
         assertNull(dnr.extractHost("http://[::1/"))
         assertNull(dnr.extractHost(null))
     }
+
+    // ---- rulesets: the index, the cache, and Dart's compact rules ----
+
+    @Test
+    fun theIndexFindsWhatAFullScanFinds() {
+        val filters = listOf(
+            "||ads.sarah-rogue.me^", "||Tracker.Test/pixel", "/banner-ad.", "-ad-manager/", ".com/*=bT1zdXY1",
+            "|https://sarah-rogue.me/promo|", "ad", "||x.io^", "*/sponsor*/img", "^adsys^",
+        )
+        val rules = filters.mapIndexed { i, f -> rule(i + 1, "block", f) }
+        dnr.syncProfileRules(profile, rules)
+        val urls = listOf(
+            "https://ads.sarah-rogue.me/x.js", "https://sarah-rogue.me/", "https://tracker.test/PIXEL?1",
+            "https://cdn.test/img/banner-ad.png", "https://site.test/x-ad-manager/a", "https://a.com/q?k=bT1zdXY1",
+            "https://sarah-rogue.me/promo", "https://sarah-rogue.me/promo/2", "https://x.io/", "https://y.x.io:8/a",
+            "https://cdn.test/sponsor/a/img", "https://a.test/adsys/", "https://a.test/load", "https://nothing.test/",
+        )
+        for (url in urls) {
+            val expected = rules.filter { it.matchesUrl(url) }.minByOrNull { it.id }?.id
+            assertEquals(url, expected, eval(url)?.rule?.id)
+        }
+        // Filters too short to index are still checked.
+        assertTrue(DnrRuleset.gramsOf(rule(1, "block", "ad")).isEmpty())
+        assertEquals(setOf("ads.s"), DnrRuleset.gramsOf(rule(1, "block", "||ADS.S^")))
+    }
+
+    @Test
+    fun profilesNameCachedRulesetsAndNewVersionsReplaceOld() {
+        val static = DnrRuleset(ext, listOf(rule(1, "block", "||ads.test^")))
+        val dynamic = DnrRuleset(ext, listOf(rule(1, "allow", "||ads.test/ok", priority = 2)))
+        dnr.putRuleset("$ext|s|ads|1.0@1", static)
+        assertEquals(listOf("$ext|d|$profile|n.1"), dnr.setProfileRulesets(profile, listOf("$ext|s|ads|1.0@1", "$ext|d|$profile|n.1")))
+        assertEquals("block", eval("https://ads.test/ok")?.actionType)
+
+        dnr.putRuleset("$ext|d|$profile|n.1", dynamic)
+        assertTrue(dnr.setProfileRulesets(profile, listOf("$ext|s|ads|1.0@1", "$ext|d|$profile|n.1")).isEmpty())
+        // Rules from different rulesets compete by priority.
+        assertEquals("allow", eval("https://ads.test/ok")?.actionType)
+        assertEquals("block", eval("https://ads.test/no")?.actionType)
+
+        // A new version of a ruleset replaces the old one in the cache.
+        dnr.putRuleset("$ext|d|$profile|n.2", DnrRuleset(ext, emptyList()))
+        assertEquals(listOf("$ext|d|$profile|n.1"), dnr.setProfileRulesets(profile, listOf("$ext|d|$profile|n.1")))
+
+        dnr.setProfileRulesets(profile, listOf("$ext|s|ads|1.0@1", "$ext|d|$profile|n.2"))
+        dnr.removeRulesForExtension(ext)
+        assertNull(eval("https://ads.test/no"))
+        assertEquals(listOf("$ext|s|ads|1.0@1"), dnr.setProfileRulesets(profile, listOf("$ext|s|ads|1.0@1")))
+    }
+
+    @Test
+    fun dartsCompactRulesParse() {
+        val bridge = ExtensionBridgeChannel(DnrRequestInterceptor(), ExtensionAssetServer(), ExtensionScriptBridge())
+        val rules = bridge.parseDnrRulesJson(
+            """[{"id":2,"actionType":"block","urlFilter":"||ads.test^","resourceTypes":["script"],"priority":3},
+               {"id":3,"actionType":"modifyHeaders","regexFilter":"^https://a\\.test/",
+                "requestHeaders":[{"header":"x-a","operation":"remove"}]},
+               {"actionType":"block"}]""",
+            ext,
+        )
+        assertEquals(2, rules.size)
+        assertEquals(ext, rules[0].extensionId)
+        assertEquals(3, rules[0].priority)
+        assertEquals(listOf("script"), rules[0].resourceTypes)
+        assertTrue(rules[0].matchesUrl("https://cdn.ads.test/x.js"))
+        assertEquals(1, rules[1].priority)
+        assertEquals(listOf(DnrHeaderOp("x-a", "remove")), rules[1].requestHeaders)
+        assertTrue(rules[1].matchesUrl("https://a.test/x"))
+        assertTrue(bridge.parseDnrRulesJson("not json", ext).isEmpty())
+    }
 }

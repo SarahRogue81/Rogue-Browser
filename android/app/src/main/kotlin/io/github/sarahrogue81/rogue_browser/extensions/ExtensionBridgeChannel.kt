@@ -50,6 +50,37 @@ class ExtensionBridgeChannel internal constructor(
                 handleUnregisterExtension(call, result)
             }
 
+            "putDnrRulesets" -> {
+                val list = (call.arguments as? Map<*, *>)?.get("rulesets") as? List<*> ?: emptyList<Any?>()
+                // Lists of tens of thousands of rules: parsed off the UI thread.
+                dnrParser.execute {
+                    for (item in list) {
+                        val m = item as? Map<*, *> ?: continue
+                        val key = m["key"] as? String ?: continue
+                        val extId = m["extensionId"] as? String ?: continue
+                        val json = when (val raw = m["rulesJson"]) {
+                            is ByteArray -> String(raw, Charsets.UTF_8)
+                            is String -> raw
+                            else -> "[]"
+                        }
+                        val rules = parseDnrRulesJson(json, extId)
+                        dnrInterceptor.putRuleset(key, DnrRuleset(extId, rules))
+                    }
+                    mainHandler.post { result.success(null) }
+                }
+            }
+
+            "setProfileDnrRulesets" -> {
+                val a = call.arguments as? Map<*, *>
+                val profileId = a?.get("profileId") as? String
+                if (profileId == null) {
+                    result.error("INVALID_ARGS", "setProfileDnrRulesets requires profileId", null)
+                } else {
+                    val keys = (a["keys"] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+                    result.success(dnrInterceptor.setProfileRulesets(profileId, keys))
+                }
+            }
+
             "setWebRequestObserved" -> {
                 val a = call.arguments as? Map<*, *>
                 val profileId = a?.get("profileId") as? String
@@ -136,7 +167,6 @@ class ExtensionBridgeChannel internal constructor(
         // longer supplies one, so the token protocol has a single source.
 
         val rawExtensions = args["extensions"] as? List<*> ?: emptyList<Any?>()
-        val allDnrRules = mutableListOf<CompiledDnrRule>()
         val scriptConfigs = mutableListOf<ProfileExtensionConfig>()
         val backgrounds = mutableListOf<BackgroundConfig>()
 
@@ -180,11 +210,6 @@ class ExtensionBridgeChannel internal constructor(
                 ),
             )
 
-            val rawDnrRules = extMap["dnrRules"] as? List<*> ?: emptyList<Any?>()
-            for (rawRule in rawDnrRules) {
-                val ruleMap = rawRule as? Map<*, *> ?: continue
-                parseDnrRule(ruleMap, defaultExtensionId = extId)?.let { allDnrRules.add(it) }
-            }
         }
 
         // Only the browser's engine runs workers (an installed web app's
@@ -193,7 +218,6 @@ class ExtensionBridgeChannel internal constructor(
         if (args["hostBackgrounds"] == true && hostChannel != null) {
             backgroundHost?.sync(profileId, backgrounds, hostChannel)
         }
-        dnrInterceptor.syncProfileRules(profileId, allDnrRules)
         scriptBridge.replaceProfileExtensions(profileId, scriptConfigs)
         result.success(true)
     }
@@ -273,6 +297,33 @@ class ExtensionBridgeChannel internal constructor(
                 world = map["world"] as? String ?: "ISOLATED",
             )
         }
+    }
+
+    private val dnrParser = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /** Rules in Dart's compact JSON (see `compactNativeRule`). */
+    internal fun parseDnrRulesJson(json: String, extensionId: String): List<CompiledDnrRule> {
+        val array = try { org.json.JSONArray(json) } catch (_: org.json.JSONException) { return emptyList() }
+        val rules = ArrayList<CompiledDnrRule>(array.length())
+        for (i in 0 until array.length()) {
+            val obj = array.optJSONObject(i) ?: continue
+            parseDnrRule(jsonToMap(obj), extensionId)?.let { rules.add(it) }
+        }
+        return rules
+    }
+
+    private fun jsonToMap(obj: org.json.JSONObject): Map<String, Any?> {
+        val out = HashMap<String, Any?>()
+        for (key in obj.keys()) out[key] = jsonValue(obj.opt(key))
+        return out
+    }
+
+    private fun jsonValue(v: Any?): Any? = when (v) {
+        is org.json.JSONObject -> jsonToMap(v)
+        is org.json.JSONArray -> List(v.length()) { jsonValue(v.opt(it)) }
+        org.json.JSONObject.NULL -> null
+        else -> v
     }
 
     private fun parseDnrRule(map: Map<*, *>, defaultExtensionId: String): CompiledDnrRule? {

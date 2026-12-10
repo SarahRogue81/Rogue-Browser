@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rogue_browser/src/contracts/download_port.dart';
@@ -19,6 +20,17 @@ class ChannelMocks {
       <String, List<MethodCall>>{};
   final List<MethodCall> extensionCalls = <MethodCall>[];
   final Map<String, dynamic> lastSyncedPayloadsByProfile = <String, dynamic>{};
+
+  /// DNR rulesets put to native, by key, as their rules.
+  final Map<String, List<dynamic>> _dnrRulesets = <String, List<dynamic>>{};
+
+  /// The DNR rules each profile uses, as native last set them.
+  final Map<String, List<dynamic>> dnrRulesByProfile =
+      <String, List<dynamic>>{};
+
+  /// [profileId]'s DNR rules as JSON, for `contains` checks.
+  String syncedDnrJson(String profileId) =>
+      jsonEncode(dnrRulesByProfile[profileId] ?? const <dynamic>[]);
 
   final Set<String> _registeredMethodChannels = <String>{};
   final Set<String> _registeredEventChannels = <String>{};
@@ -50,6 +62,7 @@ class ChannelMocks {
     recordedCalls.clear();
     extensionCalls.clear();
     lastSyncedPayloadsByProfile.clear();
+    dnrRulesByProfile.clear();
   }
 
   void install() {
@@ -245,6 +258,24 @@ class ChannelMocks {
       final map = Map<String, dynamic>.from(call.arguments as Map);
       final profileId = map['profileId']?.toString() ?? 'default';
       lastSyncedPayloadsByProfile[profileId] = map;
+    }
+    // Native's DNR ruleset cache, as ExtensionBridgeChannel keeps it.
+    if (call.method == 'putDnrRulesets' && call.arguments is Map) {
+      for (final r in (call.arguments as Map)['rulesets'] as List) {
+        _dnrRulesets[(r as Map)['key'] as String] =
+            jsonDecode(utf8.decode(r['rulesJson'] as List<int>))
+                as List<dynamic>;
+      }
+    }
+    if (call.method == 'setProfileDnrRulesets' && call.arguments is Map) {
+      final keys = ((call.arguments as Map)['keys'] as List).cast<String>();
+      dnrRulesByProfile['${(call.arguments as Map)['profileId']}'] = <dynamic>[
+        for (final k in keys) ...?_dnrRulesets[k],
+      ];
+      return <String>[
+        for (final k in keys)
+          if (!_dnrRulesets.containsKey(k)) k,
+      ];
     }
     return null;
   }

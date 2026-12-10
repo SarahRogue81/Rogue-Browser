@@ -222,7 +222,7 @@ void main() {
         final payloadA =
             rig.channelMocks.lastSyncedPayloadsByProfile['default'];
         expect(payloadA, isNotNull);
-        final encodedA = jsonEncode(payloadA);
+        final encodedA = rig.channelMocks.syncedDnrJson('default');
         expect(encodedA, contains('ads.sarah-rogue.me'));
         expect(encodedA, contains('tracking.example.net'));
         expect(encodedA, contains('https://clean.example.org/stub.js'));
@@ -241,18 +241,13 @@ void main() {
             .toList();
         expect(syncCallsAfter.length, greaterThan(syncBeforeProfileSwitch));
 
-        final payloadB =
-            rig.channelMocks.lastSyncedPayloadsByProfile[profileBId] ??
-            syncCallsAfter.last.arguments;
-        final encodedB = jsonEncode(payloadB);
+        final encodedB = rig.channelMocks.syncedDnrJson(profileBId);
         expect(encodedB, isNot(contains('ads.sarah-rogue.me')));
         expect(encodedB, isNot(contains('tracking.example.net')));
 
         // Switching back to Profile A restores its DNR rules.
         await _switchToProfile(tester, 'default');
-        final restoredA = jsonEncode(
-          rig.channelMocks.lastSyncedPayloadsByProfile['default'],
-        );
+        final restoredA = rig.channelMocks.syncedDnrJson('default');
         expect(restoredA, contains('ads.sarah-rogue.me'));
       },
     );

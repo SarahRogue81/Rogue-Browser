@@ -527,9 +527,7 @@ void main() {
         expect(find.textContaining('Rogue E2E DNR Blocker'), findsWidgets);
         expect(find.textContaining('Rogue E2E Content & Popup'), findsWidgets);
 
-        final syncedInitial = jsonEncode(
-          rig.channelMocks.lastSyncedPayloadsByProfile['default'],
-        );
+        final syncedInitial = rig.channelMocks.syncedDnrJson('default');
         expect(syncedInitial, contains('ads.sarah-rogue.me'));
         expect(syncedInitial, contains('tracking.example.net'));
         expect(syncedInitial, contains('https://clean.example.org/stub.js'));
@@ -666,9 +664,7 @@ void main() {
         await tester.tap(dnrSwitch.first);
         await tester.pumpAndSettle();
 
-        final syncedAfterDisable = jsonEncode(
-          rig.channelMocks.lastSyncedPayloadsByProfile['default'],
-        );
+        final syncedAfterDisable = rig.channelMocks.syncedDnrJson('default');
         expect(syncedAfterDisable, isNot(contains('ads.sarah-rogue.me')));
 
         final contentCard = find.ancestor(
@@ -773,7 +769,7 @@ void main() {
 
         await _installCrxViaCws(tester, rig, 'valid_dnr_blocker.crx');
         expect(
-          jsonEncode(rig.channelMocks.lastSyncedPayloadsByProfile[workId]),
+          rig.channelMocks.syncedDnrJson(workId),
           contains('ads.sarah-rogue.me'),
         );
 
@@ -810,12 +806,8 @@ void main() {
         await rig.enterOmniboxText(tester, RbRoutes.downloads);
         expect(find.textContaining('work-report.pdf'), findsNothing);
 
-        final personalSyncPayload = jsonEncode(
-          rig.channelMocks.lastSyncedPayloadsByProfile[personalId] ??
-              rig.channelMocks.extensionCalls
-                  .where((c) => c.method == 'syncProfileExtensions')
-                  .last
-                  .arguments,
+        final personalSyncPayload = rig.channelMocks.syncedDnrJson(
+          personalId,
         );
         expect(personalSyncPayload, isNot(contains('ads.sarah-rogue.me')));
 

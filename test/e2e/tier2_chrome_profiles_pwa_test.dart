@@ -714,7 +714,7 @@ void main() {
 
         await _installCrxViaCws(tester, rig, 'valid_dnr_blocker.crx');
         expect(
-          jsonEncode(rig.channelMocks.lastSyncedPayloadsByProfile['default']),
+          rig.channelMocks.syncedDnrJson('default'),
           contains('ads.sarah-rogue.me'),
         );
 
@@ -725,7 +725,9 @@ void main() {
             .toList();
         expect(personalSyncCalls, isNotEmpty);
         expect(
-          jsonEncode(personalSyncCalls.last.arguments),
+          rig.channelMocks.syncedDnrJson(
+            '${(personalSyncCalls.last.arguments as Map)['profileId']}',
+          ),
           isNot(contains('ads.sarah-rogue.me')),
         );
 
@@ -751,7 +753,11 @@ void main() {
             .where((c) => c.method == 'syncProfileExtensions')
             .toList();
         expect(
-          jsonEncode(backSyncCalls.last.arguments),
+          (backSyncCalls.last.arguments as Map)['profileId'],
+          'default',
+        );
+        expect(
+          rig.channelMocks.syncedDnrJson('default'),
           contains('ads.sarah-rogue.me'),
         );
       },
