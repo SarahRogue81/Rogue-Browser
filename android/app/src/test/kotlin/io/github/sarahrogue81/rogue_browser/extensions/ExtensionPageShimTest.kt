@@ -118,7 +118,8 @@ class ExtensionPageShimTest {
         assertEquals("{\"args\":[]}", calls[0][4])
         assertEquals("{\"args\":[3,{\"bypassCache\":true}]}", calls[1][4])
         assertEquals("{\"args\":[3]}", calls[2][4])
-        
+    }
+
     @Test
     fun webRequestListenersRegisterTheirFilterAndGetTheirEvents() {
         ctx.eval("js", ChromeShimSupport.buildExtensionShimJs(ext, """{"name":"X"}""", token))
