@@ -111,6 +111,16 @@ class ExtensionPageShimTest {
     }
 
     @Test
+    fun tabsReloadAndGetZoomSettingsGoToNative() {
+        loadShim(token)
+        ctx.eval("js", "chrome.tabs.reload(); chrome.tabs.reload(3, { bypassCache: true }, function () {}); chrome.tabs.getZoomSettings(3);")
+        assertEquals(listOf("reload", "reload", "getZoomSettings"), calls.map { it[3] })
+        assertEquals("{\"args\":[]}", calls[0][4])
+        assertEquals("{\"args\":[3,{\"bypassCache\":true}]}", calls[1][4])
+        assertEquals("{\"args\":[3]}", calls[2][4])
+    }
+
+    @Test
     fun callsCarryThePageToken() {
         loadShim(token)
         ctx.eval(

@@ -106,10 +106,10 @@ Worked through one at a time, in the order the user picks.
    - ~~`chrome.scripting.insertCSS`/`removeCSS`~~ (branch `scripting-api`): `css` or files (localized), as a keyed style element in the top frame. `origin: "USER"` is accepted but ranks as page CSS, and the page can see the element.
    - ~~`chrome.scripting.registerContentScripts`, `getRegisteredContentScripts`, `updateContentScripts`, `unregisterContentScripts`~~ (branch `scripting-api`): Chrome's checks and errors, all or nothing; kept across restarts unless `persistAcrossSessions: false`; removed on uninstall; run after the manifest's scripts, only where the extension has host access. Device-checked from Malwarebytes' background: a `MAIN` script and a CSS file ran on sarah-rogue.me, and stopped once unregistered.
    - Malwarebytes' startup (`Un.init`) never runs: the module that exports it throws at `webRequest.onCompleted` first. So it registers none of its dynamic scripts, loads no ad-selector lists and installs no DNR rulesets until `chrome.webRequest` exists.
-   - `chrome.tabs.reload` is not supported yet.
+   - ~~`chrome.tabs.reload`~~ (branch `tabs-api`): a tab, or the current window's active one; Chrome's "No tab with id" error. `bypassCache` is accepted, but WebView's reload may still use its cache. Device-checked from Malwarebytes' background.
    - Known, older: an `ISOLATED` content script's global writes (`window.x = ...`) land on the page's `window`; only `chrome` and the other private globals are its own.
    - `chrome.webRequest`: absent; its background throws on `webRequest.onCompleted` at startup, and it has no per-tab data ("No tab data defined for: 3"). WebView only shows part of a page's traffic, so this can only be partial.
-   - `chrome.tabs.getZoomSettings`: absent (it falls back to zoom 1).
+   - ~~`chrome.tabs.getZoomSettings`~~ (branch `tabs-api`): Rogue doesn't zoom pages, so every tab reports Chrome's defaults (`automatic`, `per-origin`, `defaultZoomFactor` 1); Chrome's error for a missing tab.
 
 Popups differ from Chrome's in two ways: Rogue's title row (name, reload, close) sits above the page, keeping it at least 160 wide; and the page is loaded twice (out of sight to measure, then at its size), because WebView zooms a loaded page whose width changes.
 
