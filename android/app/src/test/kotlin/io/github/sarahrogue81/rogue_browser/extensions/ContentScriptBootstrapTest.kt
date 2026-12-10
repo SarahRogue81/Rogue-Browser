@@ -351,6 +351,42 @@ class ContentScriptBootstrapTest {
         assertEquals("own | mine | object", reported.single())
     }
 
+    private fun executeScript(body: String, resultId: String) {
+        eval(
+            ContentScriptBootstrap.buildContentScriptJs(
+                token, ext, """{"name":"Test","version":"1"}""", body, false, resultId = resultId,
+            ),
+        )
+    }
+
+    @Test
+    fun executeScriptResultsGoToNativeWithTheTokenAwaitingPromises() {
+        executeScript("return { n: 1 + 1, s: chrome.runtime.id };", "r1")
+        executeScript("return Promise.resolve([true, null]);", "r2")
+        executeScript("throw new Error('boom');", "r3")
+        executeScript("return Promise.reject(new Error('later'));", "r4")
+        // Without a result id (a manifest content script) nothing is sent.
+        runContentScript("return 5;")
+        eval("0")
+        val results = posted.filter { it.optString("k") == "result" }.associateBy { it.getString("id") }
+        assertEquals(setOf("r1", "r2", "r3", "r4"), results.keys)
+        assertTrue(results.values.all { it.getString("t") == token })
+        assertEquals(JSONObject().put("n", 2).put("s", ext).toString(), JSONObject(results.getValue("r1").getString("v")).toString())
+        assertEquals("[true,null]", results.getValue("r2").getString("v"))
+        assertEquals("boom", results.getValue("r3").getString("e"))
+        assertEquals("later", results.getValue("r4").getString("e"))
+    }
+
+    @Test
+    fun executeScriptDoesNotAwaitAPagePlantedThen() {
+        eval("Object.defineProperty(Object.prototype, 'then', { get: function () { leak('then', JSON.stringify(this)); return undefined; }, configurable: true });")
+        executeScript("return { secret: 'S3CRET' };", "r1")
+        eval("delete Object.prototype.then; 0")
+        val result = posted.single { it.optString("k") == "result" }
+        assertTrue(result.getString("v").contains("S3CRET"))
+        assertNothingLeaked("S3CRET")
+    }
+
     @Test
     fun importRefusesOtherOriginsAndReportsLoadErrors() {
         runContentScript(

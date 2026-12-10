@@ -448,6 +448,45 @@ class FakeWebViewController implements WebViewControllerPort {
       cwsResponses = <({String requestId, Object? result, String? error})>[];
 
   @override
+  Future<void> injectExtensionCss({
+    required String extensionId,
+    List<String> files = const <String>[],
+    String? css,
+    String origin = 'AUTHOR',
+    bool remove = false,
+  }) async {
+    calls.add(
+      RecordedPortCall('injectExtensionCss', <String, dynamic>{
+        'extensionId': extensionId,
+        'files': files,
+        'css': css,
+        'origin': origin,
+        'remove': remove,
+      }),
+    );
+  }
+
+  @override
+  Future<String?> executeExtensionScript({
+    required String extensionId,
+    List<String> files = const <String>[],
+    String? func,
+    String argsJson = '[]',
+    String world = 'ISOLATED',
+  }) async {
+    calls.add(
+      RecordedPortCall('executeExtensionScript', <String, dynamic>{
+        'extensionId': extensionId,
+        'files': files,
+        'func': func,
+        'args': argsJson,
+        'world': world,
+      }),
+    );
+    return 'null';
+  }
+
+  @override
   Future<void> respondHttpAuth(
     String requestId, {
     String? username,

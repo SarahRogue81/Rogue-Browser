@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show Random;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -57,6 +58,10 @@ abstract interface class ExtensionTabDelegate {
 
   /// Closes the tab with extension tab ID [tabId]; false if there is none.
   Future<bool> removeTab(String profileId, int tabId);
+
+  /// The web view showing the tab with extension tab ID [tabId] in
+  /// [profileId], for `chrome.scripting`; null if there is none.
+  WebViewControllerPort? controllerForTab(String profileId, int tabId);
 }
 
 /// An error a `chrome.*` call reports to the extension; [message] is what
@@ -168,6 +173,8 @@ class ExtensionService implements ExtensionServicePort {
 
   static const String uiPrefsStorageKey = 'extensions_ui_prefs';
   static const String runtimeGrantsStorageKey = 'extensions_runtime_grants';
+  static const String dynamicScriptsStorageKey =
+      'extensions_dynamic_content_scripts';
 
   /// Per profile: "Pin new extensions to toolbar" (default on) and
   /// "Developer mode" (default off), from the Extensions page.
@@ -285,6 +292,19 @@ class ExtensionService implements ExtensionServicePort {
             for (final o in value['origins'] as List? ?? const <Object?>[]) '$o',
           ],
         );
+      }
+    });
+
+    _dynamicScripts.clear();
+    final dynamicScripts = await _persistenceStore.readJson(
+      dynamicScriptsStorageKey,
+    );
+    dynamicScripts?.forEach((key, value) {
+      if (value is List) {
+        _dynamicScripts[key] = <Map<String, dynamic>>[
+          for (final script in value)
+            if (script is Map) Map<String, dynamic>.from(script),
+        ];
       }
     });
 
@@ -588,6 +608,10 @@ class ExtensionService implements ExtensionServicePort {
     if (_runtimeGrants.keys.any((k) => k.startsWith('$extensionId/'))) {
       _runtimeGrants.removeWhere((k, _) => k.startsWith('$extensionId/'));
       await _saveRuntimeGrants();
+    }
+    if (_dynamicScripts.keys.any((k) => k.startsWith('$extensionId/'))) {
+      _dynamicScripts.removeWhere((k, _) => k.startsWith('$extensionId/'));
+      await _saveDynamicScripts();
     }
 
     // runtime.setUninstallURL: Chrome opens it once the extension is gone.
@@ -1058,6 +1082,13 @@ class ExtensionService implements ExtensionServicePort {
           return false;
         }
         throw _notSupportedYet(namespace, method);
+      case 'scripting':
+        return _handleScriptingCall(
+          record,
+          profileId,
+          method,
+          _positional(args),
+        );
       case 'contextMenus':
         return _handleContextMenusCall(
           record,
@@ -1073,6 +1104,429 @@ class ExtensionService implements ExtensionServicePort {
         throw UnsupportedError('Unsupported chrome.$namespace API namespace');
     }
   }
+
+  /// `chrome.scripting.executeScript`, as Chrome: in the tab's top frame
+  /// only (WebView can't run script in a subframe), as the extension's
+  /// content script (`ISOLATED`) or in the page's own world (`MAIN`).
+  Future<List<Map<String, dynamic>>> _executeScript(
+    ExtensionRecord record,
+    String profileId,
+    List<dynamic> positional,
+  ) async {
+    final injection = _scriptingInjection(positional, 'executeScript');
+    var func = injection['func'];
+    if (injection['function'] != null) {
+      if (func != null) {
+        throw const ExtensionApiException(
+          "Both 'func' and 'function' were specified. "
+          "Only 'func' should be used.",
+        );
+      }
+      func = injection['function'];
+    }
+    final files = injection['files'];
+    if ((files == null) == (func == null)) {
+      throw const ExtensionApiException(
+        "Exactly one of 'func' and 'files' must be specified",
+      );
+    }
+    if (files != null && injection['args'] != null) {
+      throw const ExtensionApiException(
+        "'args' may not be used with file injections.",
+      );
+    }
+    final world = injection['world'] as String? ?? 'ISOLATED';
+    if (world != 'ISOLATED' && world != 'MAIN') {
+      throw ArgumentError('Unknown execution world: $world');
+    }
+    final (controller, documentId) = await _scriptingTarget(
+      record,
+      profileId,
+      injection['target'] as Map<String, dynamic>,
+    );
+
+    final String? resultJson;
+    try {
+      resultJson = await controller.executeExtensionScript(
+        extensionId: record.id,
+        files: _fileList(files),
+        func: func?.toString(),
+        argsJson: jsonEncode(injection['args'] ?? const <dynamic>[]),
+        world: world,
+      );
+    } on PlatformException catch (e) {
+      throw ExtensionApiException(e.message ?? 'Script injection failed.');
+    }
+    final frame = <String, dynamic>{'documentId': documentId, 'frameId': 0};
+    if (resultJson != null) {
+      // A script that threw has no result; one whose value is undefined, null.
+      frame['result'] = jsonDecode(resultJson);
+    }
+    return <Map<String, dynamic>>[frame];
+  }
+
+  /// `chrome.scripting.insertCSS` and `removeCSS` ([remove]), as Chrome:
+  /// `css` or the extension's `files`, in the tab's top frame.
+  Future<void> _insertCss(
+    ExtensionRecord record,
+    String profileId,
+    List<dynamic> positional, {
+    required bool remove,
+  }) async {
+    final injection = _scriptingInjection(
+      positional,
+      remove ? 'removeCSS' : 'insertCSS',
+    );
+    final files = injection['files'];
+    final css = injection['css'];
+    if ((files == null) == (css == null)) {
+      throw const ExtensionApiException(
+        "Exactly one of 'css' and 'files' must be specified.",
+      );
+    }
+    final origin = injection['origin'] as String? ?? 'AUTHOR';
+    if (origin != 'AUTHOR' && origin != 'USER') {
+      throw ArgumentError('Unknown style origin: $origin');
+    }
+    final (controller, _) = await _scriptingTarget(
+      record,
+      profileId,
+      injection['target'] as Map<String, dynamic>,
+    );
+    try {
+      await controller.injectExtensionCss(
+        extensionId: record.id,
+        files: _fileList(files),
+        css: css?.toString(),
+        origin: origin,
+        remove: remove,
+      );
+    } on PlatformException catch (e) {
+      throw ExtensionApiException(e.message ?? 'CSS injection failed.');
+    }
+  }
+
+  Future<dynamic> _handleScriptingCall(
+    ExtensionRecord record,
+    String profileId,
+    String method,
+    List<dynamic> positional,
+  ) async {
+    switch (method) {
+      case 'executeScript':
+        return _executeScript(record, profileId, positional);
+      case 'insertCSS':
+        return _insertCss(record, profileId, positional, remove: false);
+      case 'removeCSS':
+        return _insertCss(record, profileId, positional, remove: true);
+      case 'registerContentScripts':
+      case 'updateContentScripts':
+        await _registerContentScripts(
+          record,
+          profileId,
+          positional.isNotEmpty && positional[0] is List
+              ? positional[0] as List
+              : const <dynamic>[],
+          update: method == 'updateContentScripts',
+        );
+        return null;
+      case 'getRegisteredContentScripts':
+        final ids = _scriptIdFilter(positional);
+        return <Map<String, dynamic>>[
+          for (final script
+              in _dynamicScripts['${record.id}/$profileId'] ??
+                  const <Map<String, dynamic>>[])
+            if (ids == null || ids.contains(script['id']))
+              Map<String, dynamic>.from(script),
+        ];
+      case 'unregisterContentScripts':
+        final ids = _scriptIdFilter(positional);
+        final key = '${record.id}/$profileId';
+        final scripts = _dynamicScripts[key] ?? <Map<String, dynamic>>[];
+        if (ids != null) {
+          for (final id in ids) {
+            if (!scripts.any((s) => s['id'] == id)) {
+              throw ExtensionApiException("Nonexistent script ID '$id'");
+            }
+          }
+        }
+        scripts.removeWhere((s) => ids == null || ids.contains(s['id']));
+        if (scripts.isEmpty) {
+          _dynamicScripts.remove(key);
+        } else {
+          _dynamicScripts[key] = scripts;
+        }
+        await _saveDynamicScripts();
+        await syncNative(profileId);
+        return null;
+      default:
+        throw _notSupportedYet('scripting', method);
+    }
+  }
+
+  /// The `ids` of a ContentScriptFilter, or null for every script.
+  static List<String>? _scriptIdFilter(List<dynamic> positional) {
+    final filter = positional.isNotEmpty && positional[0] is Map
+        ? positional[0] as Map
+        : null;
+    final ids = filter?['ids'];
+    return ids is List ? ids.map((e) => '$e').toList() : null;
+  }
+
+  /// `chrome.scripting.registerContentScripts` (or, with [update],
+  /// `updateContentScripts`), with Chrome's checks: all or nothing.
+  Future<void> _registerContentScripts(
+    ExtensionRecord record,
+    String profileId,
+    List<dynamic> scripts, {
+    required bool update,
+  }) async {
+    final key = '${record.id}/$profileId';
+    final existing = <Map<String, dynamic>>[
+      ...?_dynamicScripts[key],
+    ];
+    final seen = <String>{};
+    final changed = <Map<String, dynamic>>[];
+    for (final raw in scripts) {
+      if (raw is! Map) {
+        throw ArgumentError('A RegisteredContentScript must be an object');
+      }
+      final given = Map<String, dynamic>.from(raw);
+      final id = given['id'] is String ? given['id'] as String : '';
+      if (id.isEmpty) {
+        throw const ExtensionApiException("Script's ID must not be empty");
+      }
+      if (id.startsWith('_')) {
+        throw ExtensionApiException("Script's ID '$id' must not start with '_'");
+      }
+      final previous = existing.where((s) => s['id'] == id).firstOrNull;
+      if (update ? previous == null : previous != null || seen.contains(id)) {
+        throw ExtensionApiException(
+          update ? "Nonexistent script ID '$id'" : "Duplicate script ID '$id'",
+        );
+      }
+      if (!update && given['matches'] == null) {
+        throw ExtensionApiException(
+          "Script with ID '$id' must specify 'matches'.",
+        );
+      }
+      seen.add(id);
+      final merged = <String, dynamic>{...?previous};
+      given.forEach((k, v) {
+        if (v != null) merged[k] = v;
+      });
+      changed.add(await _normalizedDynamicScript(record, merged));
+    }
+
+    for (final script in changed) {
+      final i = existing.indexWhere((s) => s['id'] == script['id']);
+      if (i >= 0) {
+        existing[i] = script;
+      } else {
+        existing.add(script);
+      }
+    }
+    _dynamicScripts[key] = existing;
+    await _saveDynamicScripts();
+    await syncNative(profileId);
+  }
+
+  /// A RegisteredContentScript as Chrome reports it back, after checking
+  /// its match patterns and that its files exist.
+  Future<Map<String, dynamic>> _normalizedDynamicScript(
+    ExtensionRecord record,
+    Map<String, dynamic> script,
+  ) async {
+    final id = script['id'] as String;
+    List<String> strings(Object? v) =>
+        v is List ? v.map((e) => '$e').toList() : <String>[];
+    final matches = strings(script['matches']);
+    final excludeMatches = strings(script['excludeMatches']);
+    if (matches.isEmpty) {
+      throw ExtensionApiException(
+        "Script with ID '$id' must specify at least one match.",
+      );
+    }
+    void checkPatterns(List<String> patterns, String field) {
+      for (var i = 0; i < patterns.length; i++) {
+        try {
+          MatchPattern.parse(patterns[i]);
+        } on Mv3ManifestException catch (e) {
+          throw ExtensionApiException(
+            "Script with ID '$id' has invalid value for $field[$i]: "
+            '${e.message}',
+          );
+        }
+      }
+    }
+
+    checkPatterns(matches, 'matches');
+    checkPatterns(excludeMatches, 'exclude_matches');
+    final js = strings(script['js']);
+    final css = strings(script['css']);
+    if (js.isEmpty && css.isEmpty) {
+      throw ExtensionApiException(
+        "Script with ID '$id' must specify at least one js or css file.",
+      );
+    }
+    for (final file in <String>[...js, ...css]) {
+      final rel = file.replaceAll('\\', '/').replaceFirst(RegExp('^/+'), '');
+      final path = p.normalize(p.join(record.installPath, rel));
+      if (rel.isEmpty ||
+          !p.isWithin(record.installPath, path) ||
+          !await File(path).exists()) {
+        throw ExtensionApiException("Could not load file: '$file'.");
+      }
+    }
+    final runAt = script['runAt'] as String? ?? 'document_idle';
+    if (runAt != 'document_start' &&
+        runAt != 'document_end' &&
+        runAt != 'document_idle') {
+      throw ArgumentError('Unknown runAt: $runAt');
+    }
+    final world = script['world'] as String? ?? 'ISOLATED';
+    if (world != 'ISOLATED' && world != 'MAIN') {
+      throw ArgumentError('Unknown execution world: $world');
+    }
+    return <String, dynamic>{
+      'id': id,
+      'matches': matches,
+      if (excludeMatches.isNotEmpty) 'excludeMatches': excludeMatches,
+      if (js.isNotEmpty) 'js': js,
+      if (css.isNotEmpty) 'css': css,
+      'allFrames': script['allFrames'] == true,
+      'matchOriginAsFallback': script['matchOriginAsFallback'] == true,
+      'runAt': runAt,
+      'world': world,
+      'persistAcrossSessions': script['persistAcrossSessions'] != false,
+    };
+  }
+
+  /// Saves the dynamic content scripts that persist across sessions.
+  Future<void> _saveDynamicScripts() =>
+      _persistenceStore.writeJson(dynamicScriptsStorageKey, <String, dynamic>{
+        for (final e in _dynamicScripts.entries)
+          if (e.value.any((s) => s['persistAcrossSessions'] != false))
+            e.key: <Map<String, dynamic>>[
+              for (final s in e.value)
+                if (s['persistAcrossSessions'] != false) s,
+            ],
+      });
+
+  /// Dynamic content scripts (`chrome.scripting.registerContentScripts`)
+  /// by `extensionId/profileId`, in registration order.
+  final Map<String, List<Map<String, dynamic>>> _dynamicScripts =
+      <String, List<Map<String, dynamic>>>{};
+
+  /// The injection argument of a `chrome.scripting` call to [api], with
+  /// its target as a map.
+  static Map<String, dynamic> _scriptingInjection(
+    List<dynamic> positional,
+    String api,
+  ) {
+    final injection = positional.isNotEmpty && positional[0] is Map
+        ? Map<String, dynamic>.from(positional[0] as Map)
+        : null;
+    final target = injection?['target'];
+    if (injection == null || target is! Map || target['tabId'] is! num) {
+      throw ArgumentError('chrome.scripting.$api requires a target');
+    }
+    injection['target'] = Map<String, dynamic>.from(target);
+    return injection;
+  }
+
+  static List<String> _fileList(Object? files) => files is List
+      ? files.map((f) => f.toString()).toList(growable: false)
+      : const <String>[];
+
+  /// The tab a `chrome.scripting` call targets, checked as Chrome does: its
+  /// top frame only (WebView can't reach subframes), which [record] needs
+  /// host access to. Answers the tab's web view and its page's documentId.
+  Future<(WebViewControllerPort, String)> _scriptingTarget(
+    ExtensionRecord record,
+    String profileId,
+    Map<String, dynamic> target,
+  ) async {
+    final tabId = (target['tabId'] as num).toInt();
+    final frameIds = target['frameIds'];
+    final documentIds = target['documentIds'];
+    if (target['allFrames'] == true &&
+        (frameIds != null || documentIds != null)) {
+      throw const ExtensionApiException(
+        "Cannot specify 'allFrames' if either 'frameIds' or 'documentIds' is "
+        'specified.',
+      );
+    }
+    if (frameIds != null && documentIds != null) {
+      throw const ExtensionApiException(
+        "Cannot specify both 'frameIds' and 'documentIds'.",
+      );
+    }
+    final tabs =
+        await _tabDelegate?.queryTabs(profileId, const <String, dynamic>{}) ??
+        const <Map<String, dynamic>>[];
+    final tab = tabs.where((t) => t['id'] == tabId).firstOrNull;
+    final controller = _tabDelegate?.controllerForTab(profileId, tabId);
+    if (tab == null || controller == null) {
+      throw ExtensionApiException('No tab with id: $tabId');
+    }
+    final url = tab['url'] as String? ?? '';
+    final documentId = _documentIdFor(profileId, tabId, url);
+    if (frameIds is List) {
+      for (final id in frameIds) {
+        if (id != 0) {
+          throw ExtensionApiException(
+            'No frame with id $id in tab with id $tabId',
+          );
+        }
+      }
+    }
+    if (documentIds is List) {
+      for (final id in documentIds) {
+        if (id != documentId) {
+          throw ExtensionApiException(
+            'No document with id $id in tab with id $tabId',
+          );
+        }
+      }
+    }
+    final uri = Uri.tryParse(url);
+    final accessible =
+        uri != null &&
+        (uri.scheme == 'http' || uri.scheme == 'https') &&
+        _siteAllowed(record, profileId, uri) &&
+        (_matchesAny(record.hostPermissions, uri) ||
+            _matchesAny(_optionalOriginsFor(record.id, profileId), uri) ||
+            _tabGrantAllows(record.id, profileId, uri));
+    if (!accessible) {
+      // Chrome names the page only to an extension that may see tab URLs.
+      throw ExtensionApiException(
+        record.permissions.contains('tabs')
+            ? 'Cannot access contents of url "$url". '
+                  'Extension manifest must request permission to access this '
+                  'host.'
+            : 'Cannot access contents of the page. '
+                  'Extension manifest must request permission to access the '
+                  'respective host.',
+      );
+    }
+    return (controller, documentId);
+  }
+
+  /// A `documentId` for a tab's page, kept while it shows the same URL.
+  String _documentIdFor(String profileId, int tabId, String url) {
+    final key = '$profileId\u0000$tabId\u0000$url';
+    if (_documentIds.length > 512) _documentIds.clear();
+    return _documentIds.putIfAbsent(key, () {
+      final random = Random.secure();
+      return List<String>.generate(
+        16,
+        (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+      ).join().toUpperCase();
+    });
+  }
+
+  final Map<String, String> _documentIds = <String, String>{};
 
   static ExtensionApiException _notSupportedYet(String ns, String method) =>
       ExtensionApiException(
@@ -2451,36 +2905,78 @@ class ExtensionService implements ExtensionServicePort {
     ExtensionRecord ext,
     String profileId,
   ) {
-    final access = ext.siteAccessFor(profileId);
-    if (access == SiteAccess.onAllSites) return ext.contentScripts;
-    final allowed = <MatchPattern>[
-      for (final g in <String>[
-        if (access == SiteAccess.onSpecificSites) ...ext.allowedSitesFor(profileId),
-        ..._optionalOriginsFor(ext.id, profileId),
-        for (final origin in _clickGrants['${ext.id}/$profileId'] ?? const <String>{})
-          '$origin/*',
-      ])
+    List<MatchPattern> parsed(Iterable<String> patterns) => <MatchPattern>[
+      for (final g in patterns)
         if (MatchPattern.isValid(g)) MatchPattern.parse(g),
     ];
-    final effective = <ExtensionContentScript>[];
-    for (final script in ext.contentScripts) {
-      final matches = <String>[];
-      for (final pattern in script.matches) {
-        if (!MatchPattern.isValid(pattern)) continue;
-        final parsed = MatchPattern.parse(pattern);
-        if (allowed.any((g) => g.contains(parsed))) {
-          if (!matches.contains(pattern)) matches.add(pattern);
-          continue;
-        }
-        for (final g in allowed) {
-          if (parsed.contains(g) && !matches.contains(g.raw)) matches.add(g.raw);
-        }
-      }
-      if (matches.isEmpty) continue;
-      effective.add(script.copyWith(matches: matches));
-    }
-    return effective;
+    final clickGrants = <String>[
+      for (final origin
+          in _clickGrants['${ext.id}/$profileId'] ?? const <String>{})
+        '$origin/*',
+    ];
+
+    // Its dynamic scripts (chrome.scripting.registerContentScripts) run
+    // after the manifest's, and only where it has host access.
+    final hostAccess = parsed(<String>[
+      ...ext.hostPermissions,
+      ..._optionalOriginsFor(ext.id, profileId),
+      ...clickGrants,
+    ]);
+    final scripts = <ExtensionContentScript>[
+      ...ext.contentScripts,
+      for (final d
+          in _dynamicScripts['${ext.id}/$profileId'] ??
+              const <Map<String, dynamic>>[])
+        ?_narrowContentScript(
+          ExtensionContentScript(
+            matches: List<String>.from(d['matches'] as List? ?? const []),
+            excludeMatches: List<String>.from(
+              d['excludeMatches'] as List? ?? const [],
+            ),
+            jsFiles: List<String>.from(d['js'] as List? ?? const []),
+            cssFiles: List<String>.from(d['css'] as List? ?? const []),
+            runAt: d['runAt'] as String? ?? 'document_idle',
+            allFrames: d['allFrames'] == true,
+            world: d['world'] as String? ?? 'ISOLATED',
+          ),
+          hostAccess,
+        ),
+    ];
+
+    final access = ext.siteAccessFor(profileId);
+    if (access == SiteAccess.onAllSites) return scripts;
+    final allowed = parsed(<String>[
+      if (access == SiteAccess.onSpecificSites)
+        ...ext.allowedSitesFor(profileId),
+      ..._optionalOriginsFor(ext.id, profileId),
+      ...clickGrants,
+    ]);
+    return <ExtensionContentScript>[
+      for (final script in scripts) ?_narrowContentScript(script, allowed),
+    ];
   }
+
+  /// [script] limited to the sites [allowed] covers: its patterns inside
+  /// one of them, and those of them inside its patterns. Null if none.
+  static ExtensionContentScript? _narrowContentScript(
+    ExtensionContentScript script,
+    List<MatchPattern> allowed,
+  ) {
+    final matches = <String>[];
+    for (final pattern in script.matches) {
+      if (!MatchPattern.isValid(pattern)) continue;
+      final parsed = MatchPattern.parse(pattern);
+      if (allowed.any((g) => g.contains(parsed))) {
+        if (!matches.contains(pattern)) matches.add(pattern);
+        continue;
+      }
+      for (final g in allowed) {
+        if (parsed.contains(g) && !matches.contains(g.raw)) matches.add(g.raw);
+      }
+    }
+    return matches.isEmpty ? null : script.copyWith(matches: matches);
+  }
+
 
   static const Set<String> _contentScriptNamespaces = <String>{
     'storage',
@@ -2508,9 +3004,13 @@ class ExtensionService implements ExtensionServicePort {
               MatchPattern.isValid(pattern) &&
               MatchPattern.parse(pattern).matchesUri(uri),
         );
+    // Only a script in the extension's own world has its chrome: one in the
+    // page's world (MAIN) gives the page nothing to act with.
     return _effectiveContentScripts(ext, profileId).any(
       (script) =>
-          matchesAny(script.matches) && !matchesAny(script.excludeMatches),
+          script.world == 'ISOLATED' &&
+          matchesAny(script.matches) &&
+          !matchesAny(script.excludeMatches),
     );
   }
 

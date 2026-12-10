@@ -396,6 +396,31 @@ abstract interface class WebViewControllerPort {
     String? password,
   });
 
+  /// Runs `chrome.scripting.executeScript` for [extensionId] in this page's
+  /// top frame: its [files], or the function source [func] applied to
+  /// [argsJson], in [world] (`ISOLATED` or `MAIN`). Completes with the JSON
+  /// of the last script's result, or null when the script threw; fails with
+  /// a `PlatformException` whose message is Chrome's error.
+  Future<String?> executeExtensionScript({
+    required String extensionId,
+    List<String> files = const <String>[],
+    String? func,
+    String argsJson = '[]',
+    String world = 'ISOLATED',
+  });
+
+  /// Runs `chrome.scripting.insertCSS` (or `removeCSS` when [remove]) for
+  /// [extensionId] in this page's top frame: [css], or the extension's
+  /// [files]. Fails with a `PlatformException` whose message is Chrome's
+  /// error.
+  Future<void> injectExtensionCss({
+    required String extensionId,
+    List<String> files = const <String>[],
+    String? css,
+    String origin = 'AUTHOR',
+    bool remove = false,
+  });
+
   /// Answers a [CwsApiCallEvent]: [result] must be JSON-compatible.
   Future<void> respondCwsCall(
     String requestId, {

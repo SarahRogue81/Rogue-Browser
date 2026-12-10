@@ -20,6 +20,7 @@ import io.flutter.embedding.engine.plugins.activity.ActivityAware
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.PluginRegistry
+import io.github.sarahrogue81.rogue_browser.extensions.ExtensionScriptInjector
 
 private object SharedExtensionRuntime {
     val assetServer = ExtensionAssetServer()
@@ -64,7 +65,9 @@ class RogueBrowserPlugin :
         }
     }
 
-    private val deduplicatedPageLifecycleHook = object : PageLifecycleHook {
+    private val deduplicatedPageLifecycleHook = object :
+        PageLifecycleHook,
+        ExtensionScriptInjector by SharedExtensionRuntime.scriptBridge {
         override fun onPageStarted(
             webView: WebView,
             url: String,

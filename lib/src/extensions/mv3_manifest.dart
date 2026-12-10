@@ -863,6 +863,13 @@ class Mv3Manifest {
         );
       }
 
+      final world = item['world'] ?? 'ISOLATED';
+      if (world != 'ISOLATED' && world != 'MAIN') {
+        throw Mv3ManifestException(
+          'Invalid world "$world" in content_scripts[$i]',
+        );
+      }
+
       scripts.add(
         ExtensionContentScript(
           matches: matches,
@@ -871,6 +878,7 @@ class Mv3Manifest {
           cssFiles: List<String>.unmodifiable(cssFiles),
           runAt: runAt,
           allFrames: (allFramesRaw as bool?) ?? false,
+          world: world as String,
         ),
       );
     }

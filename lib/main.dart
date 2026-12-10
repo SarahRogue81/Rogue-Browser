@@ -939,6 +939,16 @@ class TabManagerExtensionDelegate implements ExtensionTabDelegate {
   }
 
   @override
+  WebViewControllerPort? controllerForTab(String profileId, int tabId) {
+    final mappedId = _intToTabId[tabId];
+    if (mappedId == null ||
+        !tabManager.tabsFor(profileId).any((t) => t.id == mappedId)) {
+      return null;
+    }
+    return controllerLookup(mappedId);
+  }
+
+  @override
   Future<bool> removeTab(String profileId, int tabId) async {
     final mappedId = _intToTabId[tabId];
     if (mappedId == null ||
@@ -1076,6 +1086,10 @@ class _PwaExtensionTabDelegate implements ExtensionTabDelegate {
   /// A web app's one tab is the app itself; extensions cannot close it.
   @override
   Future<bool> removeTab(String profileId, int tabId) async => false;
+
+  @override
+  WebViewControllerPort? controllerForTab(String profileId, int tabId) =>
+      profileId == this.profileId && tabId == 1 ? controllerLookup() : null;
 }
 
 /// Resilient wrapper around [DownloadPlatformPort] so host-Linux widget tests

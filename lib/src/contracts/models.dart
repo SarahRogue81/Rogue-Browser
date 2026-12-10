@@ -871,6 +871,7 @@ class ExtensionContentScript {
     this.cssFiles = const <String>[],
     this.runAt = 'document_idle',
     this.allFrames = false,
+    this.world = 'ISOLATED',
   });
 
   final List<String> matches;
@@ -880,6 +881,10 @@ class ExtensionContentScript {
   final String runAt;
   final bool allFrames;
 
+  /// `ISOLATED` (the extension's own world, with its `chrome`) or `MAIN`
+  /// (the page's world, as a script of the page).
+  final String world;
+
   ExtensionContentScript copyWith({
     List<String>? matches,
     List<String>? excludeMatches,
@@ -887,6 +892,7 @@ class ExtensionContentScript {
     List<String>? cssFiles,
     String? runAt,
     bool? allFrames,
+    String? world,
   }) {
     return ExtensionContentScript(
       matches: matches ?? this.matches,
@@ -895,6 +901,7 @@ class ExtensionContentScript {
       cssFiles: cssFiles ?? this.cssFiles,
       runAt: runAt ?? this.runAt,
       allFrames: allFrames ?? this.allFrames,
+      world: world ?? this.world,
     );
   }
 
@@ -906,6 +913,7 @@ class ExtensionContentScript {
       'cssFiles': cssFiles,
       'runAt': runAt,
       'allFrames': allFrames,
+      'world': world,
     };
   }
 
@@ -917,6 +925,7 @@ class ExtensionContentScript {
       cssFiles: _stringList(json['cssFiles']),
       runAt: json['runAt'] as String? ?? 'document_idle',
       allFrames: json['allFrames'] as bool? ?? false,
+      world: json['world'] as String? ?? 'ISOLATED',
     );
   }
 
@@ -929,7 +938,8 @@ class ExtensionContentScript {
         listEquals(other.jsFiles, jsFiles) &&
         listEquals(other.cssFiles, cssFiles) &&
         other.runAt == runAt &&
-        other.allFrames == allFrames;
+        other.allFrames == allFrames &&
+        other.world == world;
   }
 
   @override
@@ -940,6 +950,7 @@ class ExtensionContentScript {
         Object.hashAll(cssFiles),
         runAt,
         allFrames,
+        world,
       );
 }
 
