@@ -30,6 +30,7 @@ import io.github.sarahrogue81.rogue_browser.extensions.ChromeShimSupport
 import io.github.sarahrogue81.rogue_browser.extensions.ContentScriptModuleLoader
 import io.github.sarahrogue81.rogue_browser.extensions.ExtensionScriptBridge
 import io.github.sarahrogue81.rogue_browser.extensions.ExtensionScriptInjector
+import io.github.sarahrogue81.rogue_browser.extensions.WebRequestObserver
 import io.github.sarahrogue81.rogue_browser.extensions.FormPostBodies
 import io.github.sarahrogue81.rogue_browser.extensions.HttpAuthCache
 import io.github.sarahrogue81.rogue_browser.extensions.ExtensionPageLoader
@@ -209,6 +210,8 @@ class RogueWebViewController(
 
     init {
         if (viewId >= 0) bind(viewId)
+        // A tab's requests are chrome.webRequest events (a popup is no tab).
+        if (tabId.isNotEmpty() && !isExtensionPopup) WebRequestObserver.registerTab(webView, tabId)
 
         webView.layoutParams = ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -574,6 +577,7 @@ class RogueWebViewController(
     override fun dispose() {
         if (disposed) return
         disposed = true
+        WebRequestObserver.unregisterTab(webView)
         moduleExecutor.shutdownNow()
         for (p in pendingAuth.values) p.handler.cancel()
         pendingAuth.clear()

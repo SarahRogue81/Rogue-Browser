@@ -47,6 +47,9 @@ class RogueWebViewFactory(
         // A window the page opened with window.open: its WebView already exists.
         (params?.get("adoptWindowId") as? Number)?.toInt()?.let { PendingWindows.take(it) }?.let { adopted ->
             adopted.bind(viewId)
+            (params["tabId"] as? String)?.takeIf { it.isNotEmpty() }?.let {
+                io.github.sarahrogue81.rogue_browser.extensions.WebRequestObserver.registerTab(adopted.webView, it)
+            }
             adopted.onDisposed = { controllers.remove(viewId) }
             controllers[viewId] = adopted
             return adopted

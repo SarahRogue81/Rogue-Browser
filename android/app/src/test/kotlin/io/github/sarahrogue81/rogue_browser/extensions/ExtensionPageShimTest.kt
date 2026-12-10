@@ -111,6 +111,76 @@ class ExtensionPageShimTest {
     }
 
     @Test
+    fun webRequestListenersRegisterTheirFilterAndGetTheirEvents() {
+        ctx.eval("js", ChromeShimSupport.buildExtensionShimJs(ext, """{"name":"X"}""", token))
+        assertEquals("undefined", ctx.eval("js", "typeof chrome.webRequest").asString())
+
+        ctx.eval(
+            "js",
+            ChromeShimSupport.buildExtensionShimJs(
+                ext,
+                """{"name":"X","permissions":["webRequest"],"host_permissions":["<all_urls>"]}""",
+                token,
+            ),
+        )
+        ctx.eval(
+            "js",
+            """
+            var seen = function (d) { report('page', d.url, d.tabId); };
+            var errors = function (d) { report('error', d.error); };
+            chrome.webRequest.onBeforeRequest.addListener(seen, { urls: ['<all_urls>'], types: ['main_frame'], tabId: 3 });
+            chrome.webRequest.onBeforeRequest.addListener(seen, { urls: ['<all_urls>'] });
+            chrome.webRequest.onErrorOccurred.addListener(errors, { urls: ['https://*/*'] }, ['extraHeaders']);
+            chrome.webRequest.onBeforeSendHeaders.addListener(function () {}, { urls: ['<all_urls>'] }, ['blocking']);
+            try { chrome.webRequest.onCompleted.addListener(function () {}, {}); } catch (e) { report(e.constructor.name, e.message); }
+            report('has', chrome.webRequest.onBeforeRequest.hasListener(seen), chrome.webRequest.onBeforeSendHeaders.hasListeners(),
+              chrome.webRequest.ResourceType.MAIN_FRAME, chrome.webRequest.MAX_HANDLER_BEHAVIOR_CHANGED_CALLS_PER_10_MINUTES);
+            """.trimIndent(),
+        )
+        // One registration per listener (the same function twice is one, as in
+        // Chrome); a blocking one or one without urls is never registered.
+        val adds = calls.filter { it[2] == "webRequest" && it[3] == "addListener" }
+        assertTrue(adds.all { it[0] == token })
+        assertEquals(2, adds.size)
+        val first = org.json.JSONObject(adds[0][4]).getJSONArray("args")
+        assertEquals(1, first.getInt(1))
+        assertEquals("onBeforeRequest", first.getString(2))
+        assertEquals(
+            org.json.JSONObject(mapOf("urls" to listOf("<all_urls>"), "types" to listOf("main_frame"), "tabId" to 3)).toString(),
+            first.getJSONObject(3).toString(),
+        )
+        val second = org.json.JSONObject(adds[1][4]).getJSONArray("args")
+        assertEquals(first.getString(0), second.getString(0))
+        assertEquals("onErrorOccurred", second.getString(2))
+        assertEquals("[\"extraHeaders\"]", second.getJSONArray(4).toString())
+        assertEquals(
+            listOf(
+                "TypeError | Error in invocation of webRequest.onCompleted.addListener(function callback, " +
+                    "webRequest.RequestFilter filter, optional array extraInfoSpec): " +
+                    "Error at parameter 'filter': Missing required property 'urls'.",
+                "has | true | true | main_frame | 20",
+            ),
+            reported,
+        )
+
+        reported.clear()
+        ctx.eval(
+            "js",
+            "__rogueFireExtensionEvent('webRequest.__batch', [[[1, { url: 'https://sarah-rogue.me/', tabId: 3 }], " +
+                "[2, { error: 'net::ERR_BLOCKED_BY_CLIENT' }], [99, { url: 'nobody' }]]]);",
+        )
+        assertEquals(listOf("page | https://sarah-rogue.me/ | 3", "error | net::ERR_BLOCKED_BY_CLIENT"), reported)
+
+        ctx.eval("js", "chrome.webRequest.onBeforeRequest.removeListener(seen);")
+        val removed = calls.last()
+        assertEquals("removeListener", removed[3])
+        assertEquals(1, org.json.JSONObject(removed[4]).getJSONArray("args").getInt(1))
+        reported.clear()
+        ctx.eval("js", "__rogueFireExtensionEvent('webRequest.__batch', [[[1, { url: 'late' }]]]);")
+        assertTrue(reported.isEmpty())
+    }
+
+    @Test
     fun callsCarryThePageToken() {
         loadShim(token)
         ctx.eval(
