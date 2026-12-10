@@ -130,7 +130,7 @@ Popups differ from Chrome's in two ways: Rogue's title row (name, reload, close)
 - ~~**A mouse click on Flutter's UI over a page also clicked the page**~~ (branch `popup-click-through`): e.g. closing an extension popup with its ✕ opened the ad beneath. Chromium takes mousedown/up from `ACTION_BUTTON_PRESS`/`RELEASE`, which Android sends straight to the WebView; Flutter's hybrid-composition wrapper only takes touch events. `RogueWebView` now holds each button press until Flutter hands the WebView that pointer's down (it does only when the WebView is on top) and drops it otherwise (`MouseButtonGate`). **Confirmed on the device** with a virtual mouse (`uinput`) on chromeunboxed.com: before, the page got the click and opened Best Buy; after, three runs closed the popup with no page event, and clicking the page itself still works. Still reaching the page under Flutter's UI: mouse hover and wheel scrolling.
 
 - LanguageTool's context menu ("LanguageTool" on selected text) hasn't been tried.
-- **The Chrome Web Store shows "Switch to Chrome to install extensions and themes"** on extension pages, though "Add to Chrome" works. The Web Store decides this from its own checks; find out what it reads (the user agent and client hints are already Chrome's).
+- **The Chrome Web Store shows "Switch to Chrome to install extensions and themes"** on extension pages, though "Add to Chrome" works. Left alone on purpose (decided 2026-12-10). The detail page shows it (banner state 17) unless `_.HS(Ck)` is true; from Chrome 142 on, `HS` just returns `Ck`, a flag Google's server writes into the page data. Everything the page can check already says Chrome (user agent, brands, `webstorePrivate`, version). Nothing in Chromium's source produces the server's signal, so it rests on what only Google-branded Chrome sends Google sites (such as `X-Client-Data` and `X-Browser-Validation`, a hash made with Chrome's private API key). Removing the banner would mean forging that check, so it stays; other Chromium-based browsers likely see it too.
 - **Known DNR differences from Chrome:**
   - `domainType` compares by domain suffix, not by site (eTLD+1);
   - `allowAllRequests` acts like `allow`;
@@ -142,7 +142,7 @@ Popups differ from Chrome's in two ways: Rogue's title row (name, reload, close)
 
 ## Next steps
 
-1. Work through [What's open](#whats-open), one item at a time, starting with POST navigations.
+1. Work through [What's open](#whats-open) and [Other things seen or known](#other-things-seen-or-known), one item at a time, in the order the user picks.
 2. Then Malwarebytes, and other extensions with different shapes, for example:
    - an ad blocker (DNR rules);
    - a password manager (popup, `runtime` messaging, `identity`);
