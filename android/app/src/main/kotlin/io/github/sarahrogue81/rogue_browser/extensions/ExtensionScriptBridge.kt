@@ -936,6 +936,9 @@ internal object ChromeShimSupport {
      * [ExtensionCallerRegistry.issuePageToken]; without one the page's API
      * calls are refused.
      */
+    /** The namespace an extension page reports its content size with (handled natively). */
+    const val SIZE_NAMESPACE = "__size"
+
     fun buildExtensionShimJs(
         extensionId: String,
         manifestJson: String,
@@ -952,6 +955,74 @@ $factory
   var api = window.__rogueCreateChromeApi($idQuoted, $manifestLiteral, $tokenLiteral, ${ExtensionI18nSupport.literal(i18nJson)});
   window.chrome = api;
   window.__rogueChromeShimReady = true;
+  // WebView's fetch rejects the chrome-extension: scheme ("URL scheme is
+  // not supported"); Chrome serves an extension page its own files (and
+  // other extensions' web_accessible_resources). Native reads them.
+  var token = $tokenLiteral;
+  var nativeFetch = window.fetch;
+  if (token && typeof nativeFetch === 'function') {
+    var RequestCtor = window.Request;
+    var ResponseCtor = window.Response;
+    window.fetch = function fetch(input, init) {
+      var raw = typeof RequestCtor === 'function' && input instanceof RequestCtor ? input.url : String(input);
+      var url = '';
+      try { url = new URL(raw, document.baseURI).href; } catch (e) { url = ''; }
+      if (url.slice(0, 19) !== 'chrome-extension://') return nativeFetch.apply(window, arguments);
+      return window.__rogueCallExtensionApi(token, $idQuoted, '${ContentScriptBootstrap.RESOURCE_NAMESPACE}', 'get', { url: url }).then(function (r) {
+        var bin = atob(r.body);
+        var bytes = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return new ResponseCtor(bytes, { status: 200, headers: { 'Content-Type': r.type } });
+      }, function () {
+        throw new TypeError('Failed to fetch');
+      });
+    };
+  }
+  // The size the page's content wants, as Chrome sizes a popup to it: its
+  // max-content width (at most 800 CSS px), then its height at that width.
+  // Reported whenever it changes; only a popup's host uses it.
+  var bridge = window.__rogueNative;
+  if (token && window.top === window && bridge && typeof bridge.postExtensionCall === 'function' &&
+      location.pathname !== '/${ExtensionBackgroundSupport.PAGE_PATH}') {
+    var last = '';
+    var scheduled = false;
+    var measure = function () {
+      scheduled = false;
+      var de = document.documentElement;
+      if (!de || !document.body) return;
+      var style = de.style;
+      var saved = [style.getPropertyValue('width'), style.getPropertyPriority('width'),
+        style.getPropertyValue('height'), style.getPropertyPriority('height')];
+      style.setProperty('width', 'max-content', 'important');
+      style.setProperty('height', 'auto', 'important');
+      var width = Math.min(800, Math.ceil(de.getBoundingClientRect().width));
+      style.setProperty('width', width + 'px', 'important');
+      style.setProperty('height', 'max-content', 'important');
+      var height = Math.ceil(Math.max(de.getBoundingClientRect().height, document.body.scrollHeight));
+      if (saved[0]) style.setProperty('width', saved[0], saved[1]); else style.removeProperty('width');
+      if (saved[2]) style.setProperty('height', saved[2], saved[3]); else style.removeProperty('height');
+      var size = width + 'x' + height;
+      if (size === last || !(width > 0) || !(height > 0)) return;
+      last = size;
+      try {
+        bridge.postExtensionCall(token, 'size', '$SIZE_NAMESPACE', 'set', JSON.stringify({ width: width, height: height }));
+      } catch (e) {}
+    };
+    var schedule = function () {
+      if (scheduled) return;
+      scheduled = true;
+      requestAnimationFrame(measure);
+    };
+    var watch = function () {
+      schedule();
+      if (typeof ResizeObserver === 'function') new ResizeObserver(schedule).observe(document.body);
+      new MutationObserver(schedule).observe(document.documentElement,
+        { subtree: true, childList: true, attributes: true, characterData: true });
+      window.addEventListener('load', schedule);
+      if (document.fonts && document.fonts.ready) document.fonts.ready.then(schedule);
+    };
+    if (document.body) watch(); else document.addEventListener('DOMContentLoaded', watch);
+  }
 })();
 """.trimIndent()
     }

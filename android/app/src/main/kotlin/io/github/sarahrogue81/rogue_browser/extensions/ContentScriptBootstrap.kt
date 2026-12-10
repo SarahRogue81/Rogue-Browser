@@ -40,13 +40,16 @@ import org.json.JSONObject
  *    is Chrome's page object; see PageIdentity).
  *
  *  - The content script also gets its own `self`, `window`, `globalThis`,
- *    `top`, `parent` and `frames`: one Proxy over the real window whose
+ *    `top`, `parent` and `frames` (and `fetch`, below): one Proxy over the real window whose
  *    `chrome` is the extension API (as in Chrome's isolated world, where
  *    `self.chrome` and `globalThis.chrome` are the API). Everything else
  *    reads and writes through to the window; window methods are bound to
  *    it, so `self.getComputedStyle(el)` works, and the window itself reads
  *    back as the Proxy, so `self === self.parent` holds. The page never
  *    receives the Proxy.
+ *  - Its `fetch` serves the extension's `web_accessible_resources` files
+ *    for chrome-extension:// URLs (WebView's own rejects the scheme) and
+ *    is the page's original `fetch` for everything else.
  *  - `import()` in a content script, and every import in the modules it
  *    loads, goes to a private loader ([MODULE] calls, answered natively by
  *    [ContentScriptModuleLoader]): native code reads the module from the
@@ -95,6 +98,9 @@ internal object ContentScriptBootstrap {
 
     /** The namespace content scripts use for module loads (handled natively). */
     const val MODULE_NAMESPACE = "__module"
+
+    /** The namespace a content script's `fetch` of a chrome-extension:// URL uses (handled natively). */
+    const val RESOURCE_NAMESPACE = "__resource"
 
     val JS: String = """
 (function () {
@@ -152,6 +158,17 @@ internal object ContentScriptBootstrap {
   var urlHref = typeof URLCtor === 'function'
     ? O.getOwnPropertyDescriptor(URLCtor.prototype, 'href').get : undefined;
   var toStringTagSymbol = Symbol.toStringTag;
+  var ResponseCtor = W.Response;
+  var RequestCtor = W.Request;
+  var requestUrl = typeof RequestCtor === 'function'
+    ? O.getOwnPropertyDescriptor(RequestCtor.prototype, 'url').get : undefined;
+  var atobFn = W.atob;
+  var Uint8ArrayCtor = Uint8Array;
+  var charCodeAt = String.prototype.charCodeAt;
+  var stringSlice = String.prototype.slice;
+  var documentObj = W.document;
+  var baseURIGetter = typeof W.Node === 'function'
+    ? O.getOwnPropertyDescriptor(W.Node.prototype, 'baseURI').get : undefined;
   var channel = W.$CHANNEL_NAME;
   var channelPost = channel ? channel.postMessage : undefined;
 
@@ -642,6 +659,44 @@ internal object ContentScriptBootstrap {
     }
   })();
 
+  // A content script's fetch. WebView's own rejects the chrome-extension:
+  // scheme ("URL scheme is not supported"), while Chrome lets a content
+  // script fetch a web_accessible_resources file: native serves those, with
+  // the same check as module imports. Every other URL goes to the page's
+  // fetch as it was at document start.
+  function makeFetch(port) {
+    var nativeFetch = pristine.fetch;
+    return harden(function fetch(input, init) {
+      var raw;
+      if (typeof RequestCtor === 'function' && input instanceof RequestCtor) raw = apply(requestUrl, input, []);
+      else raw = StringCtor(input);
+      var url = '';
+      try {
+        var base = baseURIGetter && documentObj ? apply(baseURIGetter, documentObj, []) : undefined;
+        url = apply(urlHref, new URLCtor(raw, base), []);
+      } catch (e) { url = ''; }
+      if (apply(stringSlice, url, [0, 19]) !== 'chrome-extension://') {
+        return apply(nativeFetch, W, arguments);
+      }
+      var asked = port.call('$RESOURCE_NAMESPACE', 'get', { __proto__: null, url: url });
+      return new PromiseCtor(function (resolve, reject) {
+        apply(promiseThen, asked, [function (r) {
+          var bin = apply(atobFn, W, [r.body]);
+          var bytes = new Uint8ArrayCtor(bin.length);
+          for (var i = 0; i < bin.length; i++) bytes[i] = apply(charCodeAt, bin, [i]);
+          var headers = create(null);
+          headers['Content-Type'] = r.type;
+          var opts = create(null);
+          opts.status = 200;
+          opts.headers = headers;
+          resolve(new ResponseCtor(bytes, opts));
+        }, function () {
+          reject(new TypeErrorCtor('Failed to fetch'));
+        }]);
+      });
+    });
+  }
+
   // The content script's self/window/globalThis: the real window, except
   // that its chrome is the extension API. Window methods are bound to the
   // window (calling them on the Proxy would throw "Illegal invocation"),
@@ -652,6 +707,8 @@ internal object ContentScriptBootstrap {
     // Pristine names the content script assigned itself: its value wins.
     var assigned = create(null);
     var env;
+    var contentFetch = makeFetch(port);
+    port.fetch = contentFetch;
     function chromeValue() { return own.set ? own.value : port.api; }
     function bindOperation(v) {
       var b = apply(weakMapGet, bound, [v]);
@@ -675,6 +732,7 @@ internal object ContentScriptBootstrap {
     var handler = create(null);
     handler.get = function (t, p) {
       if (p === 'chrome') return chromeValue();
+      if (p === 'fetch' && !apply(hasOwn, assigned, [p])) return contentFetch;
       if (typeof p === 'string' && apply(hasOwn, pristine, [p]) && !apply(hasOwn, assigned, [p])) {
         // Operations work on the window; constructors as is.
         return pristineIsOperation[p] ? bindOperation(pristine[p]) : pristine[p];
@@ -772,7 +830,7 @@ internal object ContentScriptBootstrap {
       put(meta, 'url', rec.url);
       put(meta, 'resolve', harden(function resolve(spec) { return resolveUrl(spec, rec.url); }));
       var result = apply(rec.factory, undefined, [
-        port.api, port.env, port.env, port.env, port.env, port.env, port.env,
+        port.api, port.env, port.env, port.env, port.env, port.env, port.env, port.fetch,
         importerFor(port, rec.url), meta, exportFn, deps, starFn
       ]);
       return apply(promiseThen, result, [function () {
@@ -828,7 +886,7 @@ internal object ContentScriptBootstrap {
     var env = port.env;
     var importer = importerFor(port, typeof scriptUrl === 'string' ? scriptUrl : 'chrome-extension://' + port.extId + '/');
     var invoke = function () {
-      try { fn(api, env, env, env, env, env, env, importer); } catch (err) { report(port.extId, err); }
+      try { fn(api, env, env, env, env, env, env, port.fetch, importer); } catch (err) { report(port.extId, err); }
     };
     if (idle && typeof requestIdleCallbackFn === 'function') {
       apply(requestIdleCallbackFn, W, [invoke]);
@@ -905,7 +963,7 @@ internal object ContentScriptBootstrap {
 """.trimIndent()
 
     /** The private globals a content script or one of its modules is run with. */
-    private const val GLOBAL_PARAMS = "chrome, self, window, globalThis, top, parent, frames"
+    private const val GLOBAL_PARAMS = "chrome, self, window, globalThis, top, parent, frames, fetch"
 
     /**
      * The JavaScript that runs one content script file through the bootstrap.
@@ -930,8 +988,10 @@ internal object ContentScriptBootstrap {
         }
         val scriptUrl = "chrome-extension://$extensionId/" + scriptPath.trimStart('/')
         // The body goes inside a function whose parameters are the private
-        // globals; a trailing line comment in the body cannot swallow the
-        // closing brace.
+        // globals, in a function of its own so that its top-level
+        // declarations (`const fetch = ...`) shadow them rather than clash;
+        // a trailing line comment in the body cannot swallow the closing
+        // brace.
         return "$RUN(" +
             JSONObject.quote(token) + ", " +
             JSONObject.quote(extensionId) + ", " +
@@ -939,9 +999,9 @@ internal object ContentScriptBootstrap {
             ExtensionI18nSupport.literal(i18nJson) + ", " +
             idleCallback + ", " +
             JSONObject.quote(scriptUrl) + ", " +
-            "function ($GLOBAL_PARAMS, ${JsModuleTransform.IMPORTER}) {\n" +
+            "function ($GLOBAL_PARAMS, ${JsModuleTransform.IMPORTER}) { return (function () {\n" +
             body +
-            "\n});"
+            "\n}).call(this); });"
     }
 
     /**

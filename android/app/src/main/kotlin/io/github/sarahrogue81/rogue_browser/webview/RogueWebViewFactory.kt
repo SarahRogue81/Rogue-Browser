@@ -42,6 +42,7 @@ class RogueWebViewFactory(
             ?: RogueWebViewController.DEFAULT_DESKTOP_USER_AGENT
         val isPwa = params?.get("isPwa") as? Boolean ?: false
         val supportsNewWindows = params?.get("supportsNewWindows") as? Boolean ?: false
+        val isExtensionPopup = params?.get("isExtensionPopup") as? Boolean ?: false
 
         // A window the page opened with window.open: its WebView already exists.
         (params?.get("adoptWindowId") as? Number)?.toInt()?.let { PendingWindows.take(it) }?.let { adopted ->
@@ -66,6 +67,7 @@ class RogueWebViewFactory(
             pageLifecycleHookProvider = { pageLifecycleHook },
             onDisposed = { controllers.remove(viewId) },
             supportsNewWindows = supportsNewWindows,
+            isExtensionPopup = isExtensionPopup,
         )
         controllers[viewId] = controller
         return controller

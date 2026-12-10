@@ -122,6 +122,7 @@ class _FakeWebViewController implements WebViewControllerPort {
 class _FakeWebViewFactory implements WebViewFactory {
   WebViewCreationParams? lastParams;
   _FakeWebViewController? lastController;
+  Key? lastKey;
 
   @override
   Widget buildView({
@@ -130,6 +131,7 @@ class _FakeWebViewFactory implements WebViewFactory {
     required void Function(WebViewControllerPort controller) onControllerCreated,
   }) {
     lastParams = params;
+    lastKey = key;
     final ctrl = _FakeWebViewController();
     lastController = ctrl;
     onControllerCreated(ctrl);
@@ -555,6 +557,93 @@ void main() {
 
     await tester.tap(find.byIcon(Icons.close));
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('ExtensionPopupSheet sizes to its page, as Chrome: 25 to 800 by 25 to 600', (tester) async {
+    tester.view.physicalSize = const Size(1600, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    final page = find.byKey(const Key('fake_popup_webview'));
+
+    Future<_FakeWebViewFactory> open(String key) async {
+      final factory = _FakeWebViewFactory();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: ExtensionPopupSheet(
+                key: Key(key),
+                extensionRecord: sampleExt,
+                profileId: 'p1',
+                webViewFactory: factory,
+                extensionService: _FakeExtensionService(),
+              ),
+            ),
+          ),
+        ),
+      );
+      return factory;
+    }
+
+    Future<Size> report(_FakeWebViewFactory factory, double width, double height) async {
+      factory.lastController!.emit(ExtensionPageSizeEvent(width: width, height: height));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      return tester.getSize(page);
+    }
+
+    var factory = await open('a');
+    // Until the page says, the default box, out of sight.
+    expect(tester.getSize(page).width, 380);
+    expect(tester.widget<Opacity>(find.ancestor(of: page, matching: find.byType(Opacity))).opacity, 0);
+    final first = factory.lastKey;
+    // Sizes reported while the page renders are passed over until they settle.
+    factory.lastController!.emit(const ExtensionPageSizeEvent(width: 10, height: 10));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.getSize(page).width, 380);
+    expect(await report(factory, 452, 531), const Size(452, 531));
+    // Loaded again in a new view at that size, and shown.
+    expect(factory.lastKey, isNot(first));
+    expect(factory.lastParams?.isExtensionPopup, isTrue);
+    expect(tester.widget<Opacity>(find.ancestor(of: page, matching: find.byType(Opacity))).opacity, 1);
+    // Afterwards the height follows in place; a new width loads it again
+    // (resizing a loaded page's width would zoom it).
+    final second = factory.lastKey;
+    expect(await report(factory, 452, 300), const Size(452, 300));
+    expect(factory.lastKey, second);
+    expect(await report(factory, 700, 300), const Size(700, 300));
+    expect(factory.lastKey, isNot(second));
+
+    factory = await open('b');
+    expect(await report(factory, 1200, 900), const Size(800, 600));
+    factory = await open('c');
+    // Never narrower than the title row needs.
+    expect(await report(factory, 3, 4), const Size(160, 25));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('ExtensionPopupSheet shows a page that never says its size', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: ExtensionPopupSheet(
+              extensionRecord: sampleExt,
+              profileId: 'p1',
+              webViewFactory: _FakeWebViewFactory(),
+              extensionService: _FakeExtensionService(),
+            ),
+          ),
+        ),
+      ),
+    );
+    final opacity = find.ancestor(of: find.byKey(const Key('fake_popup_webview')), matching: find.byType(Opacity));
+    expect(tester.widget<Opacity>(opacity).opacity, 0);
+    await tester.pump(const Duration(seconds: 2));
+    expect(tester.widget<Opacity>(opacity).opacity, 1);
   });
 
   testWidgets('ExtensionPopupSheet shows fallback when popupPath is absent', (tester) async {

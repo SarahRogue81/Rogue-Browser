@@ -47,6 +47,50 @@ object ContentScriptModuleLoader {
         return Result.Defined(ContentScriptBootstrap.buildModuleDefineJs(token, canonicalUrl, module))
     }
 
+    /** The namespace an extension page's `fetch` of a chrome-extension:// URL uses (handled natively). */
+    const val RESOURCE_NAMESPACE = ContentScriptBootstrap.RESOURCE_NAMESPACE
+
+    /** A file a content script or extension page fetches: its MIME type and bytes. */
+    class Resource(val mimeType: String, val bytes: ByteArray) {
+        /** The answer the page's fetch shim turns into a Response. */
+        fun toAnswer(): Map<String, String> = mapOf(
+            "type" to mimeType,
+            "body" to android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP),
+        )
+    }
+
+    private val resourceExecutor = java.util.concurrent.Executors.newFixedThreadPool(2) { r ->
+        Thread(r, "rogue-extension-fetch").apply { isDaemon = true }
+    }
+
+    /** [resource], read off the calling thread; [done] runs on the reading thread. */
+    fun resourceAsync(pageUrl: String, url: String, done: (Resource?) -> Unit) {
+        resourceExecutor.execute { done(resource(pageUrl, url)) }
+    }
+
+    /**
+     * Reads [url] for a page at [pageUrl], or null if Chrome wouldn't serve
+     * it there: any file of the extension to its own pages, otherwise a
+     * `web_accessible_resources` file for that page or extension.
+     */
+    fun resource(pageUrl: String, url: String): Resource? {
+        val uri = try { Uri.parse(url) } catch (_: Exception) { null }
+        if (uri == null || uri.scheme != "chrome-extension") return null
+        val ext = uri.host?.lowercase(Locale.ROOT) ?: return null
+        val rel = (uri.path ?: "").trimStart('/')
+        val server = assetServer ?: return null
+        val file = server.contentScriptModuleFile(ext, rel, pageUrl) ?: return null
+        if (!file.isFile || file.length() > MAX_RESOURCE_BYTES) return null
+        return try {
+            Resource(server.mimeTypeOf(rel), file.readBytes())
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** Sent as base64 through the page's message channel. */
+    private const val MAX_RESOURCE_BYTES = 32L * 1024 * 1024
+
     private fun transform(file: File): JsModuleTransform.Module {
         val key = file.path
         val modified = file.lastModified()

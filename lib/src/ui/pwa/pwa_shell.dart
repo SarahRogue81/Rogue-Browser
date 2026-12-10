@@ -368,6 +368,7 @@ class _PwaShellState extends State<PwaShell> {
       // A PWA's view doesn't open new windows (see supportsNewWindows).
       case CreateWindowEvent():
       case CloseWindowEvent():
+      case ExtensionPageSizeEvent():
         break;
       case HttpAuthRequestEvent():
         unawaited(answerHttpAuth(context, controller, event));

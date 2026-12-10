@@ -70,6 +70,9 @@ class ContentScriptBootstrapTest {
             null
         })
         b.putMember("leak", hostFn(leaked))
+        b.putMember("javaAtob", ProxyExecutable { args ->
+            String(java.util.Base64.getDecoder().decode(args[0].asString()), Charsets.ISO_8859_1)
+        })
         b.putMember("report", hostFn(reported))
         ctx.eval(
             "js",
@@ -100,6 +103,14 @@ class ContentScriptBootstrapTest {
               this._href = m[1] + (m[2] || '/');
             };
             Object.defineProperty(window.URL.prototype, 'href', { get: function () { return this._href; } });
+            // The page's fetch, and enough of Response and atob for a content script's.
+            window.fetch = function (input) { return Promise.resolve('page fetch: ' + input); };
+            window.Response = function Response(bytes, init) {
+              var s = ''; for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+              this.status = init.status; this.type = init.headers['Content-Type'];
+              this.text = function () { return Promise.resolve(s); };
+            };
+            window.atob = function (b64) { return javaAtob(b64); };
             """.trimIndent(),
         )
         ctx.eval("js", ContentScriptBootstrap.JS)
@@ -307,6 +318,37 @@ class ContentScriptBootstrapTest {
         serveModules(files)
         assertEquals("$ext | true | ${moduleBase}content.js | chunk:true | helped:$ext | [object Module]", reported.single())
         assertNothingLeaked(ext)
+    }
+
+    @Test
+    fun fetchOfExtensionFilesGoesToNativeAndOtherUrlsToThePage() {
+        runContentScript(
+            """
+            fetch(chrome.runtime.getURL('welcome/templates/index.html'))
+              .then(r => r.text().then(t => report('ext', r.status, r.type, t)), e => report('ext error', e.message));
+            window.fetch('${moduleBase}missing.css').then(() => report('loaded'), e => report('missing', e.name, e.message));
+            self.fetch('https://example.com/a').then(v => report(v));
+            """.trimIndent(),
+        )
+        val asks = posted.filter { it.optString("ns") == ContentScriptBootstrap.RESOURCE_NAMESPACE }
+        assertTrue("reported: $reported", asks.size == 2)
+        assertEquals(
+            listOf("${moduleBase}welcome/templates/index.html", "${moduleBase}missing.css"),
+            asks.map { JSONObject(it.getString("a")).getString("url") },
+        )
+        val body = java.util.Base64.getEncoder().encodeToString("<p>Welcome é</p>".toByteArray())
+        deliver(asks[0].getString("id"), JSONObject().put("type", "text/html").put("body", body).toString())
+        deliver(asks[1].getString("id"), null, "Failed to fetch")
+        assertTrue(reported.contains("ext | 200 | text/html | <p>Welcome \u00c3\u00a9</p>"))
+        assertTrue(reported.contains("missing | TypeError | Failed to fetch"))
+        assertTrue(reported.contains("page fetch: https://example.com/a"))
+        assertNothingLeaked(ext)
+    }
+
+    @Test
+    fun aContentScriptsOwnDeclarationsShadowItsGlobals() {
+        runContentScript("const fetch = 'own'; let self = 'mine'; report(fetch, self, typeof window.chrome.runtime);")
+        assertEquals("own | mine | object", reported.single())
     }
 
     @Test
