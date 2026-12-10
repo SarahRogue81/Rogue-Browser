@@ -1128,7 +1128,8 @@ internal object ChromeShimSupport {
 
     var tabsApi = tabsApi0;
     ['get', 'remove', 'reload', 'duplicate', 'highlight', 'move', 'discard', 'goBack', 'goForward',
-      'captureVisibleTab', 'detectLanguage', 'getZoom', 'setZoom', 'group', 'ungroup', 'connect'].forEach(function (m) {
+      'captureVisibleTab', 'detectLanguage', 'getZoom', 'setZoom', 'getZoomSettings', 'group', 'ungroup',
+      'connect'].forEach(function (m) {
       tabsApi[m] = generic('tabs', m);
     });
     ['onCreated', 'onUpdated', 'onMoved', 'onActivated', 'onHighlighted', 'onDetached', 'onAttached',

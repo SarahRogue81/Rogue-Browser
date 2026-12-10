@@ -275,7 +275,10 @@ class _FakeWebViewController implements WebViewControllerPort {
   Future<void> printPage({String? jobName}) async {}
 
   @override
-  Future<void> reload() async {}
+  Future<void> reload() async => reloads++;
+
+  /// How many times the page was reloaded.
+  int reloads = 0;
 
   @override
   Future<String?> saveWebArchive(String filePath) async => null;
@@ -1758,6 +1761,40 @@ void main() {
             method: method,
             args: <String, dynamic>{'args': args ?? <Object?>[]},
           );
+
+      test(
+        'tabs.reload and tabs.getZoomSettings, for a tab or the active one',
+        () async {
+          final page = _FakeWebViewController();
+          tabs.tabController = page;
+          await call('tabs', 'reload');
+          await call('tabs', 'reload', <Object?>[
+            1,
+            <String, Object?>{'bypassCache': true},
+          ]);
+          expect(page.reloads, 2);
+          const defaults = <String, Object?>{
+            'mode': 'automatic',
+            'scope': 'per-origin',
+            'defaultZoomFactor': 1,
+          };
+          expect(await call('tabs', 'getZoomSettings'), defaults);
+          expect(await call('tabs', 'getZoomSettings', <Object?>[1]), defaults);
+          for (final method in <String>['reload', 'getZoomSettings']) {
+            await expectLater(
+              call('tabs', method, <Object?>[5]),
+              throwsA(
+                isA<ExtensionApiException>().having(
+                  (e) => e.message,
+                  'message',
+                  'No tab with id: 5.',
+                ),
+              ),
+            );
+          }
+          expect(page.reloads, 2);
+        },
+      );
 
       test('come through the native channel, errors and all', () async {
         Future<Object?> viaChannel(String method, String argsJson) async {

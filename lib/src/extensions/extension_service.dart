@@ -3038,8 +3038,33 @@ class ExtensionService implements ExtensionServicePort {
       case 'detectLanguage':
         return 'und';
 
-      case 'duplicate':
       case 'reload':
+        // reload(tabId?, reloadProperties?): bypassCache is accepted, but
+        // WebView's reload may still use its cache.
+        final positional = _positional(args);
+        final id = positional.isNotEmpty && positional[0] is num
+            ? (positional[0] as num).toInt()
+            : null;
+        await (_tabController(
+          profileId,
+          await _tabIdOrActive(profileId, id),
+        )).reload();
+        return null;
+
+      case 'getZoomSettings':
+        // Rogue doesn't zoom pages: every tab has Chrome's defaults.
+        final positional = _positional(args);
+        final id = positional.isNotEmpty && positional[0] is num
+            ? (positional[0] as num).toInt()
+            : null;
+        _tabController(profileId, await _tabIdOrActive(profileId, id));
+        return <String, dynamic>{
+          'mode': 'automatic',
+          'scope': 'per-origin',
+          'defaultZoomFactor': 1,
+        };
+
+      case 'duplicate':
       case 'highlight':
       case 'move':
       case 'discard':
@@ -3057,6 +3082,24 @@ class ExtensionService implements ExtensionServicePort {
         throw UnsupportedError('Unsupported chrome.tabs.$method');
     }
   }
+
+  /// [tabId], or with none the current window's active tab, as Chrome
+  /// defaults it.
+  Future<int> _tabIdOrActive(String profileId, int? tabId) async {
+    if (tabId != null) return tabId;
+    final active = await _tabDelegate?.queryTabs(profileId, <String, dynamic>{
+      'active': true,
+      'currentWindow': true,
+    });
+    final id = active == null || active.isEmpty ? null : active.first['id'];
+    if (id is! num) throw const ExtensionApiException('No active tab.');
+    return id.toInt();
+  }
+
+  /// The web view of tab [tabId], or Chrome's error when there's none.
+  WebViewControllerPort _tabController(String profileId, int tabId) =>
+      _tabDelegate?.controllerForTab(profileId, tabId) ??
+      (throw ExtensionApiException('No tab with id: $tabId.'));
 
   /// Tab fields Chrome only exposes with the "tabs" permission or host
   /// access to the tab's URL.
