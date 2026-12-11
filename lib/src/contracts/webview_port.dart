@@ -11,6 +11,9 @@ String webViewMethodChannelName(int viewId) => 'rogue_browser/webview/$viewId';
 String webViewEventChannelName(int viewId) =>
     'rogue_browser/webview/$viewId/events';
 
+/// The editing items of Rogue's page menu, each sent as its key chord.
+enum PageEditKey { undo, redo, cut, copy, paste, pastePlain, selectAll }
+
 enum WebViewEditCommand {
   cut,
   copy,
@@ -159,6 +162,25 @@ sealed class WebViewEvent {
           pageUrl: map['pageUrl'] as String?,
           selectionText: map['selectionText'] as String? ?? '',
           editable: map['editable'] as bool? ?? false,
+        );
+      case 'onPageContextMenu':
+        final rawItems = map['extensionItems'];
+        return PageContextMenuEvent(
+          x: (map['x'] as num?)?.toDouble() ?? 0,
+          y: (map['y'] as num?)?.toDouble() ?? 0,
+          selectionText: map['selectionText'] as String? ?? '',
+          pageUrl: map['pageUrl'] as String?,
+          pageTitle: map['pageTitle'] as String?,
+          hasArticle: map['hasArticle'] as bool? ?? false,
+          editable: map['editable'] as bool? ?? false,
+          extensionItems: <PageMenuExtensionItem>[
+            if (rawItems is List)
+              for (final item in rawItems)
+                if (item is Map)
+                  PageMenuExtensionItem.fromMap(
+                    Map<String, dynamic>.from(item),
+                  ),
+          ],
         );
       case 'onMediaStateChanged':
         final rawState = map['state'];
@@ -376,6 +398,75 @@ final class ExtensionMenuItemClickedEvent extends WebViewEvent {
   final bool editable;
 }
 
+/// A mouse right-click on selected or editable text, for Rogue's own menu (WebView's
+/// was kept from showing). [x] and [y] are where, in logical pixels from
+/// the WebView's top left.
+final class PageContextMenuEvent extends WebViewEvent {
+  const PageContextMenuEvent({
+    required this.x,
+    required this.y,
+    required this.selectionText,
+    this.pageUrl,
+    this.pageTitle,
+    this.hasArticle = false,
+    this.editable = false,
+    this.extensionItems = const <PageMenuExtensionItem>[],
+  });
+
+  final double x;
+  final double y;
+  final String selectionText;
+  final String? pageUrl;
+  final String? pageTitle;
+
+  /// The page has an `<article>`, which reading mode shows.
+  final bool hasArticle;
+
+  /// The click was in text the user can edit ([selectionText] may be
+  /// empty then).
+  final bool editable;
+
+  /// The extensions' items that match, in order.
+  final List<PageMenuExtensionItem> extensionItems;
+}
+
+/// An extension's item in Rogue's page menu.
+@immutable
+class PageMenuExtensionItem {
+  const PageMenuExtensionItem({
+    required this.extensionId,
+    required this.itemKey,
+    required this.title,
+    this.enabled = true,
+    this.checkable = false,
+    this.checked = false,
+    this.iconFile,
+  });
+
+  factory PageMenuExtensionItem.fromMap(Map<String, dynamic> map) {
+    final icon = map['iconFile'];
+    return PageMenuExtensionItem(
+      extensionId: map['extensionId'] as String? ?? '',
+      itemKey: map['itemKey'] as String? ?? '',
+      title: map['title'] as String? ?? '',
+      enabled: map['enabled'] as bool? ?? true,
+      checkable: map['checkable'] as bool? ?? false,
+      checked: map['checked'] as bool? ?? false,
+      iconFile: icon is String && icon.isNotEmpty ? icon : null,
+    );
+  }
+
+  final String extensionId;
+  final String itemKey;
+  final String title;
+  final bool enabled;
+  final bool checkable;
+  final bool checked;
+
+  /// The extension's icon file, shown by the item as in Chrome.
+  final String? iconFile;
+}
+
 /// The size an extension page's content wants, in CSS pixels: its
 /// max-content width (at most 800) and its height at that width. A popup's
 /// host sizes to it, as Chrome sizes extension popups.
@@ -401,7 +492,16 @@ abstract interface class WebViewControllerPort {
   Future<void> findAllAsync(String query);
   Future<void> findNext({bool forward = true});
   Future<void> clearMatches();
+  /// Prints the selected text when there is some, otherwise the page.
   Future<void> printPage({String? jobName});
+
+  /// Gives the page back its focus and the selection it had when Rogue's
+  /// page menu opened (WebView clears it as the menu takes focus).
+  Future<void> restorePageMenuSelection();
+
+  /// Sends the page the key chord for one of the page menu's editing items
+  /// ([PageEditKey]), as typing it would.
+  Future<void> sendEditKey(PageEditKey key);
   Future<void> execEditCommand(WebViewEditCommand command);
   Future<String?> saveWebArchive(String filePath);
   Future<String?> captureHtml();

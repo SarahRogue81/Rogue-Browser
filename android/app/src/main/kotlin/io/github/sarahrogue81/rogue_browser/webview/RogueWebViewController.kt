@@ -125,6 +125,9 @@ class RogueWebViewController(
     @Volatile
     private var disposed: Boolean = false
 
+    /** The page a selection is printed from, kept until the next print or dispose. */
+    private var printSelection: WebView? = null
+
     val webView: WebView = RogueWebView(context)
 
     private val mediaSessionCoordinator = MediaSessionCoordinator(
@@ -322,6 +325,7 @@ class RogueWebViewController(
         installPageIdentity()
         installContentScriptIsolation()
         installCwsShim()
+        installPageContextMenu()
 
         if (initialUrl.isNotBlank() && initialUrl != "about:blank") {
             webRequestHookProvider()?.onAppNavigation(webView, initialUrl)
@@ -496,9 +500,39 @@ class RogueWebViewController(
                     result.error("UNAVAILABLE", "PrintManager service unavailable", null)
                     return
                 }
-                val adapter = webView.createPrintDocumentAdapter(jobName)
-                printManager.print(jobName, adapter, null)
-                result.success(null)
+                // With text selected, only the selection, as the user asked;
+                // otherwise the page.
+                webView.evaluateJavascript(PrintSelection.SELECTION_HTML_JS) { value ->
+                    if (disposed) {
+                        result.success(null)
+                        return@evaluateJavascript
+                    }
+                    val html = PrintSelection.decode(value)
+                    if (html == null) {
+                        printManager.print(jobName, webView.createPrintDocumentAdapter(jobName), null)
+                    } else {
+                        printSelection?.destroy()
+                        printSelection = PrintSelection.print(
+                            activity,
+                            printManager,
+                            jobName,
+                            PrintSelection.document(html, webView.title),
+                            webView.url,
+                        )
+                    }
+                    result.success(null)
+                }
+            }
+            "restorePageMenuSelection" -> {
+                (webView as RogueWebView).restorePageMenuSelection { result.success(null) }
+            }
+            "sendEditKey" -> {
+                val key = PageContextMenu.editKey(call.argument<String>("command") ?: "")
+                if (key != null) {
+                    webView.requestFocus()
+                    dispatchCtrlKey(key.first, shift = key.second)
+                }
+                result.success(key != null)
             }
             "execEditCommand" -> {
                 val command = call.argument<String>("command") ?: ""
@@ -598,6 +632,8 @@ class RogueWebViewController(
     fun hasActiveVideo(): Boolean = mediaSessionCoordinator.hasActiveVideo()
 
     override fun dispose() {
+        printSelection?.destroy()
+        printSelection = null
         if (disposed) return
         disposed = true
         WebRequestObserver.unregisterTab(webView)
@@ -733,14 +769,12 @@ class RogueWebViewController(
         webView.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0))
     }
 
-    private fun dispatchCtrlKey(keyCode: Int) {
+    private fun dispatchCtrlKey(keyCode: Int, shift: Boolean = false) {
         val now = SystemClock.uptimeMillis()
-        webView.dispatchKeyEvent(
-            KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, KeyEvent.META_CTRL_ON),
-        )
-        webView.dispatchKeyEvent(
-            KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, KeyEvent.META_CTRL_ON),
-        )
+        val meta = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON or
+            if (shift) KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON else 0
+        webView.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, meta))
+        webView.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, meta))
     }
 
     private fun emitEvent(payload: Map<String, Any?>) {
@@ -820,6 +854,63 @@ class RogueWebViewController(
             cwsShimInstalled = true
         } catch (_: Exception) {
         }
+    }
+
+    /** See [PageContextMenu]. An extension's popup keeps WebView's menu. */
+    private fun installPageContextMenu() {
+        if (isExtensionPopup ||
+            !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) ||
+            !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+        ) {
+            return
+        }
+        try {
+            WebViewCompat.addWebMessageListener(webView, PageContextMenu.CHANNEL_NAME, setOf("*")) {
+                    _, message, _, isMainFrame, _ ->
+                if (isMainFrame) onPageContextMenu(message.data)
+            }
+            WebViewCompat.addDocumentStartJavaScript(webView, PageContextMenu.JS, setOf("*"))
+        } catch (_: Exception) {
+        }
+    }
+
+    /** Asks Dart for Rogue's menu at the right-click, with the extensions' items that match. */
+    private fun onPageContextMenu(data: String?) {
+        if (disposed) return
+        val press = (webView as RogueWebView).takeSecondaryPress() ?: return
+        val request = PageContextMenu.parse(data) ?: return
+        val text = request.selectionText
+        (webView as RogueWebView).savePageMenuSelection()
+        val pageUrl = webView.url
+        val density = webView.resources.displayMetrics.density
+        val items = if (incognito) {
+            emptyList()
+        } else {
+            ExtensionContextMenus.pick(ExtensionContextMenus.itemsFor(profileId), text, request.editable, pageUrl)
+        }
+        emitEvent(
+            mapOf(
+                "type" to "onPageContextMenu",
+                "x" to (press.x / density).toDouble(),
+                "y" to (press.y / density).toDouble(),
+                "selectionText" to text,
+                "pageUrl" to pageUrl,
+                "pageTitle" to webView.title,
+                "hasArticle" to request.hasArticle,
+                "editable" to request.editable,
+                "extensionItems" to items.map {
+                    mapOf(
+                        "extensionId" to it.extensionId,
+                        "itemKey" to it.key,
+                        "title" to it.title,
+                        "enabled" to it.enabled,
+                        "checkable" to it.checkable,
+                        "checked" to it.checked,
+                        "iconFile" to it.iconFile,
+                    )
+                },
+            ),
+        )
     }
 
     /** The version of Chrome this WebView is, as Chrome reports itself. */

@@ -79,7 +79,9 @@ class PlatformBridgeHandler(
                 putExtra(Intent.EXTRA_SUBJECT, title)
             }
         }
-        val chooser = Intent.createChooser(sendIntent, title ?: "Share link")
+        // Shared text (from a page's menu) is not a link.
+        val chooserTitle = title ?: if (android.webkit.URLUtil.isNetworkUrl(url)) "Share link" else "Share"
+        val chooser = Intent.createChooser(sendIntent, chooserTitle)
         val targetContext = activity ?: appContext
         if (activity == null) {
             chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

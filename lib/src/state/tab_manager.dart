@@ -361,6 +361,8 @@ class TabManager extends ChangeNotifier {
     final list = _tabsByProfile[profileId]!;
 
     switch (event) {
+      case PageContextMenuEvent():
+        break;
       case PageStartedEvent():
         final normalizedUrl = InternalUrlRouter.isChromeUrl(event.url)
             ? InternalUrlRouter.redirectChromeToRb(event.url)

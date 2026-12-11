@@ -66,6 +66,12 @@ class _FakeTabWebViewController implements WebViewControllerPort {
   Future<void> clearMatches() async {}
 
   @override
+  Future<void> restorePageMenuSelection() async {}
+
+  @override
+  Future<void> sendEditKey(PageEditKey key) async {}
+
+  @override
   Future<void> printPage({String? jobName}) async {}
 
   @override
