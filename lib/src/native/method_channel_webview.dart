@@ -106,6 +106,12 @@ class MethodChannelWebViewController implements WebViewControllerPort {
   }
 
   @override
+  Future<void> reloadBypassingCache() {
+    _ensureNotDisposed();
+    return _methodChannel.invokeMethod<void>('reloadBypassingCache');
+  }
+
+  @override
   Future<void> stopLoading() {
     _ensureNotDisposed();
     return _methodChannel.invokeMethod<void>('stopLoading');

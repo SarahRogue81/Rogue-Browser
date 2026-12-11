@@ -134,6 +134,7 @@ class RogueWebViewClient(
 
     override fun onPageFinished(view: WebView, url: String?) {
         super.onPageFinished(view, url)
+        (view as? RogueWebView)?.onLoadFinished()
         val resolvedUrl = url ?: ""
         WebRequestObserver.onPageFinished(view, profileIdProvider(), resolvedUrl)
         pageLifecycleHookProvider()?.onPageFinished(view, resolvedUrl, profileIdProvider())

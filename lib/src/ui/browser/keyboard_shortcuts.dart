@@ -17,6 +17,7 @@ class BrowserKeyboardShortcuts extends StatelessWidget {
     required this.onEscape,
     this.onPrint,
     this.onReadingMode,
+    this.onHardReload,
     required this.child,
   });
 
@@ -33,6 +34,7 @@ class BrowserKeyboardShortcuts extends StatelessWidget {
   final VoidCallback onEscape;
   final VoidCallback? onPrint;
   final VoidCallback? onReadingMode;
+  final VoidCallback? onHardReload;
   final Widget child;
 
   @override
@@ -63,10 +65,19 @@ class BrowserKeyboardShortcuts extends StatelessWidget {
         ): onToggleBookmarksBar,
         const SingleActivator(LogicalKeyboardKey.keyR, control: true): onReload,
         const SingleActivator(LogicalKeyboardKey.f5): onReload,
+        // Chrome's reload that skips the cache.
+        const SingleActivator(
+          LogicalKeyboardKey.keyR,
+          control: true,
+          shift: true,
+        ): ?onHardReload,
+        const SingleActivator(LogicalKeyboardKey.f5, shift: true):
+            ?onHardReload,
+        const SingleActivator(LogicalKeyboardKey.f5, control: true):
+            ?onHardReload,
         const SingleActivator(LogicalKeyboardKey.f11): onToggleFullscreen,
         const SingleActivator(LogicalKeyboardKey.escape): onEscape,
-        const SingleActivator(LogicalKeyboardKey.keyP, control: true):
-            ?onPrint,
+        const SingleActivator(LogicalKeyboardKey.keyP, control: true): ?onPrint,
         const SingleActivator(LogicalKeyboardKey.keyR, alt: true, shift: true):
             ?onReadingMode,
       },

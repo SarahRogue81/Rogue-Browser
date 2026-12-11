@@ -725,6 +725,8 @@ class _BrowserShellState extends State<BrowserShell> {
         );
       case 'reload':
         if (!isInternal) controller?.reload();
+      case 'hardReload':
+        if (!isInternal) unawaited(controller?.reloadBypassingCache());
       case 'print':
         _printActiveTab(active);
       case 'readingMode':
@@ -1788,6 +1790,11 @@ class _BrowserShellState extends State<BrowserShell> {
         onReload: () {
           if (!isInternal) {
             activeController?.reload();
+          }
+        },
+        onHardReload: () {
+          if (!isInternal) {
+            unawaited(activeController?.reloadBypassingCache());
           }
         },
         onToggleFullscreen: _toggleWindowFullscreen,

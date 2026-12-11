@@ -145,6 +145,9 @@ class _TestWebViewController implements WebViewControllerPort {
   Future<void> sendEditKey(PageEditKey key) async {}
 
   @override
+  Future<void> reloadBypassingCache() async {}
+
+  @override
   Future<void> printPage({String? jobName}) async {}
 
   @override

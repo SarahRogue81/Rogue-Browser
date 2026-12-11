@@ -404,7 +404,8 @@ final class ExtensionMenuItemClickedEvent extends WebViewEvent {
 /// reserved ones (new tab, close tab, reopen a closed tab, new incognito)
 /// always, the rest when the page didn't take the key. [command] is one of
 /// newTab, closeTab, reopenTab, newIncognitoTab, focusOmnibox, find,
-/// toggleBookmarksBar, reload, print, readingMode, toggleFullscreen.
+/// toggleBookmarksBar, reload, hardReload, print, readingMode,
+/// toggleFullscreen.
 final class BrowserShortcutEvent extends WebViewEvent {
   const BrowserShortcutEvent(this.command);
 
@@ -496,6 +497,10 @@ abstract interface class WebViewControllerPort {
 
   Future<void> loadUrl(String url, {Map<String, String>? headers});
   Future<void> reload();
+
+  /// Reloads the page and everything in it from the network, skipping the
+  /// cache for this load (Chrome's Ctrl+Shift+R).
+  Future<void> reloadBypassingCache();
   Future<void> stopLoading();
   Future<void> goBack();
   Future<void> goForward();

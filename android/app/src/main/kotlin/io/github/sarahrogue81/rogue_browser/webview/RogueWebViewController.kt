@@ -422,6 +422,10 @@ class RogueWebViewController(
                 webView.reload()
                 result.success(null)
             }
+            "reloadBypassingCache" -> {
+                (webView as RogueWebView).reloadBypassingCache()
+                result.success(null)
+            }
             "stopLoading" -> {
                 webView.stopLoading()
                 result.success(null)

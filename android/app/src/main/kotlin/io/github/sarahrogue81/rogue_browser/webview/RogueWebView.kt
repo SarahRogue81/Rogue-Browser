@@ -12,6 +12,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import io.flutter.embedding.android.FlutterView
+import android.webkit.WebSettings
 import android.webkit.WebView
 
 /**
@@ -96,6 +97,27 @@ internal class RogueWebView(context: Context) : WebView(context) {
     fun restorePageMenuSelection(done: () -> Unit) {
         requestFocus()
         evaluateJavascript(SelectionSnapshot.restore(PAGE_MENU_KEY)) { done() }
+    }
+
+    /** Set while a reload skips the cache, until that load finishes. */
+    private var bypassingCache = false
+
+    /**
+     * Reloads the page and everything in it from the network, as Chrome's
+     * Ctrl+Shift+R (IDC_RELOAD_BYPASSING_CACHE): the cache is kept, just not
+     * used, for this load only.
+     */
+    fun reloadBypassingCache() {
+        settings.cacheMode = WebSettings.LOAD_NO_CACHE
+        bypassingCache = true
+        reload()
+    }
+
+    /** The main frame finished loading: later loads use the cache again. */
+    fun onLoadFinished() {
+        if (!bypassingCache) return
+        bypassingCache = false
+        settings.cacheMode = WebSettings.LOAD_DEFAULT
     }
 
     /** Runs a browser shortcut ([BrowserShortcuts]) typed while the page has the keyboard; null: none. */

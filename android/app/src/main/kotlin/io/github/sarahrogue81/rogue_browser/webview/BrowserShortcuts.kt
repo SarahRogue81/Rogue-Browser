@@ -22,12 +22,14 @@ internal object BrowserShortcuts {
                 KeyEvent.KEYCODE_L -> if (shift) null else "focusOmnibox"
                 KeyEvent.KEYCODE_F -> if (shift) null else "find"
                 KeyEvent.KEYCODE_B -> if (shift) "toggleBookmarksBar" else null
-                KeyEvent.KEYCODE_R -> if (shift) null else "reload"
+                KeyEvent.KEYCODE_R -> if (shift) "hardReload" else "reload"
+                KeyEvent.KEYCODE_F5 -> if (shift) null else "hardReload"
                 KeyEvent.KEYCODE_P -> if (shift) null else "print"
                 else -> null
             }
         }
         if (!ctrl && alt && shift && keyCode == KeyEvent.KEYCODE_R) return "readingMode"
+        if (!ctrl && !alt && shift && keyCode == KeyEvent.KEYCODE_F5) return "hardReload"
         if (!ctrl && !alt && !shift) {
             return when (keyCode) {
                 KeyEvent.KEYCODE_F5 -> "reload"
