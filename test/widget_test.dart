@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -60,6 +61,12 @@ class _StubWebViewController implements WebViewControllerPort {
 
   @override
   Future<void> sendEditKey(PageEditKey key) async {}
+
+  @override
+  Future<Uint8List?> captureVisibleTab() async => null;
+
+  @override
+  Future<String?> fetchPageSource() async => null;
 
   @override
   Future<void> reloadBypassingCache() async {}

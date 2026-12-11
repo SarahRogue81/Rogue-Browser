@@ -110,4 +110,22 @@ class MethodChannelPlatformIntegration implements PlatformIntegrationPort {
   Future<void> copyToClipboard(String text) {
     return Clipboard.setData(ClipboardData(text: text));
   }
+
+  @override
+  Future<bool> copyImageToClipboard(
+    Uint8List png, {
+    String fileName = 'image.png',
+  }) async {
+    return (await _methodChannel.invokeMethod<bool>(
+          'copyImageToClipboard',
+          <String, dynamic>{'png': png, 'fileName': fileName},
+        )) ??
+        false;
+  }
+
+  @override
+  Future<bool> openCastSettings() async {
+    return (await _methodChannel.invokeMethod<bool>('openCastSettings')) ??
+        false;
+  }
 }

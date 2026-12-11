@@ -70,6 +70,12 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <!-- Pictures Rogue copies (a QR code), for the app that pastes them. -->
+        <provider
+            android:name=".platform.ClipboardImageProvider"
+            android:authorities="${applicationId}.clipboard"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 
     <queries>

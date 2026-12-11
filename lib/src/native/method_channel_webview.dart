@@ -106,6 +106,18 @@ class MethodChannelWebViewController implements WebViewControllerPort {
   }
 
   @override
+  Future<String?> fetchPageSource() {
+    _ensureNotDisposed();
+    return _methodChannel.invokeMethod<String>('fetchPageSource');
+  }
+
+  @override
+  Future<Uint8List?> captureVisibleTab() {
+    _ensureNotDisposed();
+    return _methodChannel.invokeMethod<Uint8List>('captureVisibleTab');
+  }
+
+  @override
   Future<void> reloadBypassingCache() {
     _ensureNotDisposed();
     return _methodChannel.invokeMethod<void>('reloadBypassingCache');

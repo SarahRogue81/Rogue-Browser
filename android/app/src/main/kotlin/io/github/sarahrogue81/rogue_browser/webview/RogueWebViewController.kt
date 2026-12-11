@@ -422,6 +422,48 @@ class RogueWebViewController(
                 webView.reload()
                 result.success(null)
             }
+            "fetchPageSource" -> {
+                val url = webView.url
+                if (!PageSource.isFetchable(url)) {
+                    result.success(null)
+                    return
+                }
+                val cookies = CookieManager.getInstance().getCookie(url)
+                val userAgent = webView.settings.userAgentString
+                val main = Handler(Looper.getMainLooper())
+                Thread {
+                    val source = try {
+                        PageSource.fetch(url!!, cookies, userAgent)
+                    } catch (_: Exception) {
+                        null
+                    }
+                    main.post { result.success(source) }
+                }.start()
+            }
+            "captureVisibleTab" -> {
+                // What the tab shows, as a JPEG at most 1600 px wide: for
+                // "Search this tab with image search", as Chrome sends one.
+                val w = webView.width
+                val h = webView.height
+                if (w <= 0 || h <= 0) {
+                    result.success(null)
+                    return
+                }
+                val scale = minOf(1f, 1600f / w)
+                val bitmap = android.graphics.Bitmap.createBitmap(
+                    (w * scale).toInt().coerceAtLeast(1),
+                    (h * scale).toInt().coerceAtLeast(1),
+                    android.graphics.Bitmap.Config.ARGB_8888,
+                )
+                val canvas = android.graphics.Canvas(bitmap)
+                canvas.scale(scale, scale)
+                canvas.translate(-webView.scrollX.toFloat(), -webView.scrollY.toFloat())
+                webView.draw(canvas)
+                val out = java.io.ByteArrayOutputStream()
+                bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, out)
+                bitmap.recycle()
+                result.success(out.toByteArray())
+            }
             "reloadBypassingCache" -> {
                 (webView as RogueWebView).reloadBypassingCache()
                 result.success(null)

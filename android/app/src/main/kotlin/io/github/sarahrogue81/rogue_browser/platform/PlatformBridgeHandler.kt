@@ -48,6 +48,30 @@ class PlatformBridgeHandler(
             "getInitialLaunchParams" -> handleGetInitialLaunchParams(result)
             "setFullscreen" -> handleSetFullscreen(call, result)
             "copyToClipboard" -> handleCopyToClipboard(call, result)
+            "copyImageToClipboard" -> {
+                val png = call.argument<ByteArray>("png")
+                if (png == null || png.isEmpty()) {
+                    result.success(false)
+                } else {
+                    ClipboardImageProvider.copy(appContext, png, call.argument<String>("fileName") ?: "image.png")
+                    result.success(true)
+                }
+            }
+            "openCastSettings" -> {
+                // Chrome's Cast… picks a screen to cast the tab to; on
+                // Android the system's Cast screen does that.
+                val intent = android.content.Intent(android.provider.Settings.ACTION_CAST_SETTINGS)
+                val ctx = activity ?: appContext
+                if (activity == null) intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                result.success(
+                    try {
+                        ctx.startActivity(intent)
+                        true
+                    } catch (_: Exception) {
+                        false
+                    },
+                )
+            }
             else -> result.notImplemented()
         }
     }

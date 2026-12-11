@@ -145,6 +145,12 @@ class _TestWebViewController implements WebViewControllerPort {
   Future<void> sendEditKey(PageEditKey key) async {}
 
   @override
+  Future<Uint8List?> captureVisibleTab() async => null;
+
+  @override
+  Future<String?> fetchPageSource() async => null;
+
+  @override
   Future<void> reloadBypassingCache() async {}
 
   @override
@@ -338,6 +344,15 @@ class _TestPlatformIntegrationPort implements PlatformIntegrationPort {
 
   @override
   Future<void> setFullscreen(bool enabled) async {}
+
+  @override
+  Future<bool> copyImageToClipboard(
+    Uint8List png, {
+    String fileName = 'image.png',
+  }) async => true;
+
+  @override
+  Future<bool> openCastSettings() async => true;
 
   @override
   Future<void> copyToClipboard(String text) async {}

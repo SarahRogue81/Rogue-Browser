@@ -72,6 +72,12 @@ class _FakeTabWebViewController implements WebViewControllerPort {
   Future<void> sendEditKey(PageEditKey key) async {}
 
   @override
+  Future<Uint8List?> captureVisibleTab() async => null;
+
+  @override
+  Future<String?> fetchPageSource() async => null;
+
+  @override
   Future<void> reloadBypassingCache() async {}
 
   @override

@@ -25,6 +25,8 @@ internal object BrowserShortcuts {
                 KeyEvent.KEYCODE_R -> if (shift) "hardReload" else "reload"
                 KeyEvent.KEYCODE_F5 -> if (shift) null else "hardReload"
                 KeyEvent.KEYCODE_P -> if (shift) null else "print"
+                KeyEvent.KEYCODE_S -> if (shift) null else "savePage"
+                KeyEvent.KEYCODE_U -> if (shift) null else "viewSource"
                 else -> null
             }
         }
@@ -50,7 +52,7 @@ internal object BrowserShortcuts {
     fun isReserved(command: String): Boolean = command in RESERVED
 
     /** The command moves the keyboard to Rogue's own UI. */
-    fun movesKeyboard(command: String): Boolean = command == "focusOmnibox" || command == "find"
+    fun movesKeyboard(command: String): Boolean = command == "focusOmnibox" || command == "find" || command == "savePage"
 
     private val RESERVED = setOf("newTab", "closeTab", "reopenTab", "newIncognitoTab")
 

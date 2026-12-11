@@ -331,10 +331,21 @@ void main() {
         expect(find.byKey(AppKeys.qrCodeDownloadButton), findsOneWidget);
 
         await tester.tap(find.byKey(AppKeys.qrCodeCopyButton));
+        // The QR picture is drawn off the test's fake clock.
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 300)),
+        );
         await tester.pumpAndSettle();
-        expect(rig.platformPort.clipboardWrites, contains(url));
+        expect(
+          rig.platformPort.imageClipboardWrites,
+          contains('qrcode_sarah-rogue.me.png'),
+        );
 
         await tester.tap(find.byKey(AppKeys.qrCodeDownloadButton));
+        // The QR picture is drawn off the test's fake clock.
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 300)),
+        );
         await tester.pumpAndSettle();
         expect(rig.downloadPort.savedBytesRecords, isNotEmpty);
         expect(

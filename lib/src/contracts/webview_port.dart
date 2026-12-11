@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
 
@@ -501,6 +502,13 @@ abstract interface class WebViewControllerPort {
   /// Reloads the page and everything in it from the network, skipping the
   /// cache for this load (Chrome's Ctrl+Shift+R).
   Future<void> reloadBypassingCache();
+
+  /// What the tab shows, as a JPEG (null if it can't be drawn).
+  Future<Uint8List?> captureVisibleTab();
+
+  /// The page's HTML as its server sends it (null for pages that aren't on
+  /// the web, or when it can't be fetched).
+  Future<String?> fetchPageSource();
   Future<void> stopLoading();
   Future<void> goBack();
   Future<void> goForward();
