@@ -163,6 +163,8 @@ sealed class WebViewEvent {
           selectionText: map['selectionText'] as String? ?? '',
           editable: map['editable'] as bool? ?? false,
         );
+      case 'onBrowserShortcut':
+        return BrowserShortcutEvent(map['command'] as String? ?? '');
       case 'onPageContextMenu':
         final rawItems = map['extensionItems'];
         return PageContextMenuEvent(
@@ -396,6 +398,17 @@ final class ExtensionMenuItemClickedEvent extends WebViewEvent {
   final String? pageUrl;
   final String selectionText;
   final bool editable;
+}
+
+/// A browser shortcut typed while the page had the keyboard: Chrome's
+/// reserved ones (new tab, close tab, reopen a closed tab, new incognito)
+/// always, the rest when the page didn't take the key. [command] is one of
+/// newTab, closeTab, reopenTab, newIncognitoTab, focusOmnibox, find,
+/// toggleBookmarksBar, reload, print, readingMode, toggleFullscreen.
+final class BrowserShortcutEvent extends WebViewEvent {
+  const BrowserShortcutEvent(this.command);
+
+  final String command;
 }
 
 /// A mouse right-click on selected or editable text, for Rogue's own menu (WebView's

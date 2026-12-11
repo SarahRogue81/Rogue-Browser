@@ -8,6 +8,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.ActionMode
 import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import io.flutter.embedding.android.FlutterView
@@ -95,6 +96,46 @@ internal class RogueWebView(context: Context) : WebView(context) {
     fun restorePageMenuSelection(done: () -> Unit) {
         requestFocus()
         evaluateJavascript(SelectionSnapshot.restore(PAGE_MENU_KEY)) { done() }
+    }
+
+    /** Runs a browser shortcut ([BrowserShortcuts]) typed while the page has the keyboard; null: none. */
+    var onBrowserShortcut: ((String) -> Unit)? = null
+
+    /** The up of a reserved shortcut whose down the browser took. */
+    private var reservedKeyDown = -1
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val run = onBrowserShortcut
+        if (run != null) {
+            if (event.action == KeyEvent.ACTION_UP && event.keyCode == reservedKeyDown) {
+                reservedKeyDown = -1
+                return true
+            }
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                val command = BrowserShortcuts.commandFor(event)
+                if (command != null && BrowserShortcuts.isReserved(command)) {
+                    reservedKeyDown = event.keyCode
+                    runShortcut(run, command)
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    /** A key the page didn't take (WebViewClient.onUnhandledKeyEvent). */
+    fun onUnhandledKey(event: KeyEvent) {
+        val run = onBrowserShortcut ?: return
+        if (event.action != KeyEvent.ACTION_DOWN) return
+        val command = BrowserShortcuts.commandFor(event) ?: return
+        if (!BrowserShortcuts.isReserved(command)) runShortcut(run, command)
+    }
+
+    private fun runShortcut(run: (String) -> Unit, command: String) {
+        // Typing goes where the shortcut puts it (the address bar, the find
+        // bar), which is Flutter's, so Flutter's view takes the keyboard.
+        if (BrowserShortcuts.movesKeyboard(command)) flutterView()?.requestFocus()
+        run(command)
     }
 
     /** Where (view pixels) and when the mouse's right button last went down. */

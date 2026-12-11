@@ -362,6 +362,7 @@ class TabManager extends ChangeNotifier {
 
     switch (event) {
       case PageContextMenuEvent():
+      case BrowserShortcutEvent():
         break;
       case PageStartedEvent():
         final normalizedUrl = InternalUrlRouter.isChromeUrl(event.url)

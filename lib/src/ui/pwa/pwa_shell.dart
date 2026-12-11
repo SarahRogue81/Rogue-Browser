@@ -312,6 +312,7 @@ class _PwaShellState extends State<PwaShell> {
     switch (event) {
       // An installed app's window keeps WebView's own menu.
       case PageContextMenuEvent():
+      case BrowserShortcutEvent():
         break;
       case PageStartedEvent():
         setState(() {

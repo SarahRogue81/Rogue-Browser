@@ -126,6 +126,12 @@ class RogueWebViewClient(
         )
     }
 
+    /** A key the page didn't take: the browser's shortcut, if it is one ([BrowserShortcuts]). */
+    override fun onUnhandledKeyEvent(view: WebView, event: android.view.KeyEvent) {
+        (view as? RogueWebView)?.onUnhandledKey(event)
+        super.onUnhandledKeyEvent(view, event)
+    }
+
     override fun onPageFinished(view: WebView, url: String?) {
         super.onPageFinished(view, url)
         val resolvedUrl = url ?: ""
