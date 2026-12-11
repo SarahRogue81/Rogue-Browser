@@ -99,96 +99,110 @@ class _TabStripState extends State<TabStrip> {
     bool lit(int i) =>
         i == activeIndex || (activeSplit?.contains(tabs[i].id) ?? false);
 
-    return MenuAnchor(
-      controller: _menu,
-      useRootOverlay: true,
-      menuChildren: _menuChildren(),
-      child: Material(
-        key: AppKeys.tabStrip,
-        color: TabStripColors.frame(theme),
-        child: SizedBox(
-          key: _anchorKey,
-          height: kTabStripHeight,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: <Widget>[
-              const SizedBox(width: 8),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: _TabSearchButton(
-                  tabs: tabs,
-                  onSelectTab: widget.onSelectTab,
+    // The menu hangs from a point at the strip's corner rather than
+    // wrapping it, so a click on the strip is outside the menu and closes
+    // it. As in Chrome on Linux and ChromeOS, that click does nothing else.
+    final menuAnchor = Positioned(
+      left: 0,
+      top: 0,
+      child: MenuAnchor(
+        controller: _menu,
+        useRootOverlay: true,
+        consumeOutsideTap: true,
+        menuChildren: _menuChildren(),
+        child: const SizedBox.shrink(),
+      ),
+    );
+    return Material(
+      key: AppKeys.tabStrip,
+      color: TabStripColors.frame(theme),
+      child: Stack(
+        children: <Widget>[
+          SizedBox(
+            key: _anchorKey,
+            height: kTabStripHeight,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: <Widget>[
+                const SizedBox(width: 8),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: _TabSearchButton(
+                    tabs: tabs,
+                    onSelectTab: widget.onSelectTab,
+                  ),
                 ),
-              ),
-              Flexible(
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final widths = _tabWidths(
-                      constraints.maxWidth - _newTabButtonRoom,
-                    );
-                    return Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: <Widget>[
-                        Flexible(
-                          child: ReorderableListView.builder(
-                            scrollDirection: Axis.horizontal,
-                            shrinkWrap: true,
-                            buildDefaultDragHandles: false,
-                            // Room for the active tab's curves at either end.
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: _corner,
+                Flexible(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final widths = _tabWidths(
+                        constraints.maxWidth - _newTabButtonRoom,
+                      );
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: <Widget>[
+                          Flexible(
+                            child: ReorderableListView.builder(
+                              scrollDirection: Axis.horizontal,
+                              shrinkWrap: true,
+                              buildDefaultDragHandles: false,
+                              // Room for the active tab's curves at either end.
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: _corner,
+                              ),
+                              proxyDecorator: (child, _, _) => child,
+                              onReorderItem: (oldIndex, newIndex) {
+                                final rawNewIndex = newIndex > oldIndex
+                                    ? newIndex + 1
+                                    : newIndex;
+                                widget.onReorderTab(oldIndex, rawNewIndex);
+                              },
+                              itemCount: tabs.length,
+                              itemBuilder: (context, index) {
+                                final tab = tabs[index];
+                                final split = _splitOf(tab.id);
+                                final part = split == null
+                                    ? _SplitPart.none
+                                    : (split.startId == tab.id
+                                          ? _SplitPart.start
+                                          : _SplitPart.end);
+                                return ReorderableDragStartListener(
+                                  key: AppKeys.tabItem(tab.id),
+                                  index: index,
+                                  child: _Tab(
+                                    tab: tab,
+                                    width: widths[index],
+                                    isActive: index == activeIndex,
+                                    isLit: lit(index),
+                                    splitPart: part,
+                                    // No line beside a lit tab, between a
+                                    // split's tabs, or after the last tab
+                                    // (the new tab button's line is there).
+                                    showSeparator:
+                                        index + 1 < tabs.length &&
+                                        !lit(index) &&
+                                        !lit(index + 1) &&
+                                        part != _SplitPart.start,
+                                    onTap: () => widget.onSelectTab(tab.id),
+                                    onClose: () => widget.onCloseTab(tab.id),
+                                    onMenu: (position) =>
+                                        _openMenu(tab.id, position),
+                                  ),
+                                );
+                              },
                             ),
-                            proxyDecorator: (child, _, _) => child,
-                            onReorderItem: (oldIndex, newIndex) {
-                              final rawNewIndex = newIndex > oldIndex
-                                  ? newIndex + 1
-                                  : newIndex;
-                              widget.onReorderTab(oldIndex, rawNewIndex);
-                            },
-                            itemCount: tabs.length,
-                            itemBuilder: (context, index) {
-                              final tab = tabs[index];
-                              final split = _splitOf(tab.id);
-                              final part = split == null
-                                  ? _SplitPart.none
-                                  : (split.startId == tab.id
-                                        ? _SplitPart.start
-                                        : _SplitPart.end);
-                              return ReorderableDragStartListener(
-                                key: AppKeys.tabItem(tab.id),
-                                index: index,
-                                child: _Tab(
-                                  tab: tab,
-                                  width: widths[index],
-                                  isActive: index == activeIndex,
-                                  isLit: lit(index),
-                                  splitPart: part,
-                                  // No line beside a lit tab, between a
-                                  // split's tabs, or after the last tab
-                                  // (the new tab button's line is there).
-                                  showSeparator:
-                                      index + 1 < tabs.length &&
-                                      !lit(index) &&
-                                      !lit(index + 1) &&
-                                      part != _SplitPart.start,
-                                  onTap: () => widget.onSelectTab(tab.id),
-                                  onClose: () => widget.onCloseTab(tab.id),
-                                  onMenu: (position) =>
-                                      _openMenu(tab.id, position),
-                                ),
-                              );
-                            },
                           ),
-                        ),
-                        _newTabButton(theme),
-                      ],
-                    );
-                  },
+                          _newTabButton(theme),
+                        ],
+                      );
+                    },
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
+          menuAnchor,
+        ],
       ),
     );
   }

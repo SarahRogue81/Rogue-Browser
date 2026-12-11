@@ -718,6 +718,31 @@ void main() {
     },
   );
 
+  testWidgets('a click on the tab strip closes the tab menu and does '
+      'nothing else', (tester) async {
+    final rig = await _pumpShell(tester);
+    final tabManager = rig.tabManager;
+    final a = tabManager.activeProfileTabs.single.id;
+    final b = tabManager.createTab(url: 'https://b.sarah-rogue.me/').id;
+    await tester.pumpAndSettle();
+
+    // On another tab: the click closes the menu without switching tabs.
+    await _rightClickTab(tester, b);
+    expect(find.byKey(AppKeys.tabContextMenu), findsOneWidget);
+    await tester.tap(find.byKey(AppKeys.tabItem(a)));
+    await tester.pumpAndSettle();
+    expect(find.byKey(AppKeys.tabContextMenu), findsNothing);
+    expect(tabManager.activeTabId, b);
+
+    // On the strip's empty part.
+    await _rightClickTab(tester, b);
+    final strip = tester.getRect(find.byKey(AppKeys.tabStrip));
+    await tester.tapAt(Offset(strip.right - 40, strip.center.dy));
+    await tester.pumpAndSettle();
+    expect(find.byKey(AppKeys.tabContextMenu), findsNothing);
+    expect(tabManager.activeProfileTabs, hasLength(2));
+  });
+
   testWidgets("Chrome's tab menu: split view items, Mute site, shortcuts", (
     tester,
   ) async {
