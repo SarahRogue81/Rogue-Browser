@@ -113,4 +113,10 @@ abstract interface class PlatformIntegrationPort {
   Future<InitialLaunchParams> getInitialLaunchParams();
   Future<void> setFullscreen(bool enabled);
   Future<void> copyToClipboard(String text);
+
+  /// Puts a PNG picture on the clipboard, as Chrome's QR code Copy does.
+  Future<bool> copyImageToClipboard(Uint8List png, {String fileName});
+
+  /// Opens the system's Cast screen (Chrome's Cast…).
+  Future<bool> openCastSettings();
 }

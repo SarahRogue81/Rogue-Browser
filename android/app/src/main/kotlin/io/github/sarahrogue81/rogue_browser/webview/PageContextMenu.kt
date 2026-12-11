@@ -4,18 +4,21 @@ import android.view.KeyEvent
 import org.json.JSONObject
 
 /**
- * Rogue's own menu for a mouse right-click on selected text or in text
- * the user can edit, as Chrome's (for selected text: Copy, Copy link to
- * highlight, Search, Print, reading mode, Translate; for editable text:
- * Undo, Redo, Cut, Copy, Paste, Paste as plain text, Select all, Search,
- * Share; then the extensions' items and Inspect).
+ * Rogue's own menu for a mouse right-click, as Chrome's: on selected text
+ * (Copy, Copy link to highlight, Search, Print, reading mode, Translate),
+ * in editable text (Undo, Redo, Cut, Copy, Paste, Paste as plain text,
+ * Select all, Search, Share), or on the page itself (Back, Forward,
+ * Reload, Save as, Print, Cast, image search, reading mode, QR code,
+ * Translate, View page source); then the extensions' items and Inspect.
+ * Links, pictures and media, which have menus of their own in Chrome,
+ * keep WebView's behaviour for now.
  *
  * WebView shows its own dropdown for such a click, and an app can't add to
  * it or turn it off; it shows only when the page doesn't cancel the
  * `contextmenu` event. So [JS], in each page's top frame, listens after the
- * page's own listeners: when a mouse right-click on selected text or in
- * editable text reaches it uncancelled, it cancels the event (no dropdown)
- * and posts the selection on [CHANNEL_NAME]. The page keeps first say: a
+ * page's own listeners: when a mouse right-click reaches it uncancelled,
+ * it cancels the event (no dropdown) and posts what was clicked on
+ * [CHANNEL_NAME]. The page keeps first say: a
  * page that cancels the event shows its own menu, as in Chrome.
  */
 internal object PageContextMenu {
@@ -36,6 +39,7 @@ internal object PageContextMenu {
           var query = Document.prototype.querySelector;
           var textInputs = /^(text|search|url|tel|email|password|number)$/;
           var editable = 'textarea,[contenteditable]:not([contenteditable="false"])';
+          var ownMenus = 'a[href],area[href],img,video,audio,canvas,svg image,picture';
           function fieldOf(el) {
             if (!el) return null;
             if (el.tagName === 'TEXTAREA') return el;
@@ -54,28 +58,27 @@ internal object PageContextMenu {
               var sel = getSel.call(W);
               if (sel && !sel.isCollapsed) text = selText.call(sel);
             }
-            if (!inEditable && !(text && text.trim())) return;
+            var hasText = !!(text && text.trim());
+            if (!inEditable && !hasText && target && closest.call(target, ownMenus)) return;
             e.preventDefault();
             var article = false;
             try { article = !!query.call(document, 'article'); } catch (x) {}
-            post.call(channel, stringify({ text: text, editable: inEditable, article: article }));
+            post.call(channel, stringify({ text: hasText ? text : '', editable: inEditable, article: article }));
           });
         })();
     """.trimIndent()
 
     /**
      * What a page's request carries: the selection (empty in editable text
-     * with nothing selected), whether the click was in editable text, and
-     * whether the page has an `<article>`.
+     * with nothing selected, and on the page itself), whether the click was
+     * in editable text, and whether the page has an `<article>`.
      */
     data class Request(val selectionText: String, val editable: Boolean, val hasArticle: Boolean)
 
-    /** The request a message carries, or null: selected text or editable text is needed. */
+    /** The request a message carries, or null if it isn't one. */
     fun parse(data: String?): Request? = try {
         val o = JSONObject(data ?: "")
-        val text = o.optString("text")
-        val editable = o.optBoolean("editable", false)
-        if (text.isBlank() && !editable) null else Request(text, editable, o.optBoolean("article", false))
+        if (!o.has("text")) null else Request(o.optString("text"), o.optBoolean("editable", false), o.optBoolean("article", false))
     } catch (_: Exception) {
         null
     }

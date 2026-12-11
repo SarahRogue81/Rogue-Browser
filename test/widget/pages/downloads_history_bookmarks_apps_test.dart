@@ -84,6 +84,15 @@ class _FakePlatformPort implements PlatformIntegrationPort {
   }
 
   @override
+  Future<bool> copyImageToClipboard(
+    Uint8List png, {
+    String fileName = 'image.png',
+  }) async => true;
+
+  @override
+  Future<bool> openCastSettings() async => true;
+
+  @override
   Future<void> copyToClipboard(String text) async {}
 
   @override

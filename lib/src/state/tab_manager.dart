@@ -4,6 +4,7 @@ import '../contracts/app_keys.dart';
 import '../contracts/models.dart';
 import '../contracts/webview_port.dart';
 import '../routing/internal_url_router.dart';
+import '../routing/view_source.dart';
 
 enum OmniboxResolutionType {
   internalUrl,
@@ -65,7 +66,7 @@ class TabManager extends ChangeNotifier {
       <String, List<BrowserTab>>{};
 
   static final RegExp _explicitWebSchemeRegex = RegExp(
-    r'^(https?://|about:|file://|data:|javascript:)',
+    r'^(https?://|about:|file://|content://|data:|javascript:)',
     caseSensitive: false,
   );
   static final RegExp _ipv4HostRegex = RegExp(
@@ -504,6 +505,25 @@ class TabManager extends ChangeNotifier {
       );
     }
 
+    // view-source: and a web address, typed with or without its scheme, as
+    // Chrome takes it.
+    if (trimmed.toLowerCase().startsWith(kViewSourcePrefix)) {
+      final inner = resolveOmniboxInput(
+        trimmed.substring(kViewSourcePrefix.length),
+        searchEngineUrl: searchEngineUrl,
+      );
+      final target = inner.type == OmniboxResolutionType.webUrl
+          ? viewSourceTarget(viewSourceUrlFor(inner.resolvedUrl))
+          : null;
+      if (target != null) {
+        return OmniboxResolution(
+          type: OmniboxResolutionType.webUrl,
+          resolvedUrl: viewSourceUrlFor(target),
+          rawInput: rawInput,
+        );
+      }
+    }
+
     if (_explicitWebSchemeRegex.hasMatch(trimmed)) {
       return OmniboxResolution(
         type: OmniboxResolutionType.webUrl,
@@ -568,7 +588,21 @@ class TabManager extends ChangeNotifier {
       );
     }
 
-    if (scheme == 'about' || scheme == 'data' || scheme == 'file') {
+    // A local or shared file, as Chrome describes one: a file: URL, or a
+    // content: URI another app handed over (Files' "Open with").
+    if (scheme == 'file' || scheme == 'content') {
+      return SiteInfo(
+        url: trimmed,
+        host: host,
+        isSecure: false,
+        isInternal: false,
+        isFile: true,
+        securityLabel: "You're viewing a local or shared file",
+        activeExtensionIds: activeExtensionIds,
+      );
+    }
+
+    if (scheme == 'about' || scheme == 'data') {
       return SiteInfo(
         url: trimmed,
         host: host,

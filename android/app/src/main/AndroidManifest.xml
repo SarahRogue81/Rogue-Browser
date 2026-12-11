@@ -43,6 +43,22 @@
                 <data android:scheme="http" />
                 <data android:scheme="https" />
             </intent-filter>
+            <!-- Saved pages and other local web files a file manager opens
+                 ("Open with"), as Chrome takes them: HTML, text and web
+                 archives (.mht and .mhtml, which Android may type as
+                 message/rfc822). They open in a new tab. Android 7 and
+                 later hand apps content: URIs, never file: ones. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="text/html" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="application/xhtml+xml" />
+                <data android:mimeType="multipart/related" />
+                <data android:mimeType="message/rfc822" />
+                <data android:mimeType="application/x-mimearchive" />
+            </intent-filter>
         </activity>
 
         <activity
@@ -70,6 +86,12 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <!-- Pictures Rogue copies (a QR code), for the app that pastes them. -->
+        <provider
+            android:name=".platform.ClipboardImageProvider"
+            android:authorities="${applicationId}.clipboard"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 
     <queries>

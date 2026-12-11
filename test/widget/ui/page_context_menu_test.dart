@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rogue_browser/src/contracts/webview_port.dart';
@@ -27,6 +29,24 @@ class _Recorder implements PageContextMenuActions {
   void editKey(PageEditKey key) => calls.add('key:${key.name}');
   @override
   void share(String text) => calls.add('share:$text');
+  @override
+  void back() => calls.add('back');
+  @override
+  void forward() => calls.add('forward');
+  @override
+  void reload() => calls.add('reload');
+  @override
+  void saveAs() => calls.add('saveAs');
+  @override
+  void cast() => calls.add('cast');
+  @override
+  void searchTabWithImage() => calls.add('imageSearch');
+  @override
+  void createQrCode() => calls.add('qr');
+  @override
+  void translatePage() => calls.add('translatePage');
+  @override
+  void viewSource() => calls.add('viewSource');
 }
 
 PageContextMenuEvent _event({
@@ -44,7 +64,12 @@ PageContextMenuEvent _event({
   extensionItems: items,
 );
 
-Future<_Recorder> _open(WidgetTester tester, PageContextMenuEvent event) async {
+Future<_Recorder> _open(
+  WidgetTester tester,
+  PageContextMenuEvent event, {
+  bool canGoBack = false,
+  bool imageSearch = true,
+}) async {
   final recorder = _Recorder();
   await tester.pumpWidget(
     MaterialApp(
@@ -59,6 +84,8 @@ Future<_Recorder> _open(WidgetTester tester, PageContextMenuEvent event) async {
               translateTarget: 'English',
               actions: recorder,
               onClosed: () async => recorder.calls.add('restored'),
+              canGoBack: canGoBack,
+              imageSearch: imageSearch,
             ),
             child: const Text('open'),
           ),
@@ -325,5 +352,131 @@ void main() {
     await tester.tap(find.text('Paste'));
     await tester.pumpAndSettle();
     expect(recorder.calls, <String>['restored', 'key:paste']);
+  });
+
+  testWidgets('on the page itself it is Chrome’s page menu', (tester) async {
+    tester.view.physicalSize = const Size(1000, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final recorder = await _open(
+      tester,
+      _event(
+        text: '',
+        items: const <PageMenuExtensionItem>[
+          PageMenuExtensionItem(
+            extensionId: 'ihcjicgdanjaechkgeegckofjjedodee',
+            itemKey: 'ads',
+            title: 'Remove ads',
+          ),
+        ],
+      ),
+      canGoBack: true,
+    );
+    final labels = <String>[
+      'Back',
+      'Forward',
+      'Reload',
+      'Save as…',
+      'Print…',
+      'Cast…',
+      'Search this tab with image search',
+      'Open in reading mode',
+      'Create QR code for this page',
+      'Translate to English',
+      'Remove ads',
+      'View page source',
+      'Inspect',
+    ];
+    double lastY = -1;
+    for (final label in labels) {
+      final y = tester.getTopLeft(find.text(label)).dy;
+      expect(y, greaterThan(lastY), reason: label);
+      lastY = y;
+    }
+    for (final shortcut in <String>[
+      'Alt+Left arrow',
+      'Alt+Right arrow',
+      'Ctrl+R',
+      'Ctrl+S',
+      'Ctrl+P',
+      'Alt+Shift+R',
+      'Ctrl+U',
+    ]) {
+      expect(find.text(shortcut), findsOneWidget, reason: shortcut);
+    }
+    expect(find.byType(PopupMenuDivider), findsNWidgets(5));
+    expect(find.text('Copy'), findsNothing);
+    expect(find.textContaining('Search Google'), findsNothing);
+
+    // Forward is greyed: there is nowhere to go forward to.
+    await tester.tap(find.text('Forward'));
+    await tester.pumpAndSettle();
+    expect(recorder.calls, isEmpty);
+    await tester.tapAt(const Offset(5, 1190));
+    await tester.pumpAndSettle();
+
+    final expected = <String, String>{
+      'Back': 'back',
+      'Reload': 'reload',
+      'Save as…': 'saveAs',
+      'Print…': 'print',
+      'Cast…': 'cast',
+      'Search this tab with image search': 'imageSearch',
+      'Open in reading mode': 'reading',
+      'Create QR code for this page': 'qr',
+      'Translate to English': 'translatePage',
+      'Remove ads': 'ext:ihcjicgdanjaechkgeegckofjjedodee:ads',
+      'View page source': 'viewSource',
+    };
+    for (final entry in expected.entries) {
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(entry.key));
+      await tester.pumpAndSettle();
+      expect(recorder.calls.last, entry.value, reason: entry.key);
+    }
+  });
+
+  testWidgets('without an engine with image search, that item is gone', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1000, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await _open(tester, _event(text: ''), imageSearch: false);
+    expect(find.text('Search this tab with image search'), findsNothing);
+    expect(find.text('Cast…'), findsOneWidget);
+  });
+
+  group('page helpers', () {
+    test('Translate to … opens Google’s translation of the page', () {
+      expect(
+        translatePageUrlFor('https://sarah-rogue.me/a?b=1', 'en'),
+        'https://translate.google.com/translate?sl=auto&tl=en&u=https%3A%2F%2Fsarah-rogue.me%2Fa%3Fb%3D1',
+      );
+    });
+
+    test('image search needs Google as the engine', () {
+      expect(hasImageSearch('https://www.google.com/search?q={query}'), isTrue);
+      expect(hasImageSearch('https://www.google.co.uk/search?q='), isTrue);
+      expect(hasImageSearch('https://duckduckgo.com/?q={query}'), isFalse);
+      expect(hasImageSearch('https://google.evil.me/?q='), isFalse);
+      expect(hasImageSearch('https://google.com.evil.me/?q='), isFalse);
+      expect(hasImageSearch('https://www.google.com.au/search?q='), isTrue);
+    });
+
+    test('the image search page uploads the picture to Lens', () {
+      final html = imageSearchDocument(
+        Uint8List.fromList(<int>[1, 2, 3]),
+        languageCode: 'en',
+      );
+      expect(
+        html,
+        contains('action="https://lens.google.com/v3/upload?hl=en&amp;st='),
+      );
+      expect(html, contains('name="encoded_image"'));
+      expect(html, contains('atob("AQID")'));
+      expect(html, contains('f.submit()'));
+    });
   });
 }

@@ -27,6 +27,7 @@ class BrowserToolbar extends StatelessWidget {
     required this.onOmniboxSubmitted,
     required this.onToggleBookmark,
     required this.onManageExtensions,
+    this.onOpenPageInfoLink,
     required this.onOpenExtensionPopup,
     required this.onOpenExtensionsMenu,
     this.onExtensionContextMenu,
@@ -52,6 +53,9 @@ class BrowserToolbar extends StatelessWidget {
   final ValueChanged<String> onOmniboxSubmitted;
   final VoidCallback onToggleBookmark;
   final VoidCallback onManageExtensions;
+
+  /// Opens a link from the page info bubble (see Omnibox).
+  final ValueChanged<String>? onOpenPageInfoLink;
   final ValueChanged<ExtensionRecord> onOpenExtensionPopup;
   final VoidCallback onOpenExtensionsMenu;
 
@@ -143,7 +147,7 @@ class BrowserToolbar extends StatelessWidget {
                     focusNode: omniboxFocusNode,
                     onSubmitted: onOmniboxSubmitted,
                     onToggleBookmark: onToggleBookmark,
-                    onManageExtensions: onManageExtensions,
+                    onOpenPageInfoLink: onOpenPageInfoLink,
                     compact: true,
                   ),
                 ),
@@ -182,7 +186,7 @@ class BrowserToolbar extends StatelessWidget {
                           focusNode: omniboxFocusNode,
                           onSubmitted: onOmniboxSubmitted,
                           onToggleBookmark: onToggleBookmark,
-                          onManageExtensions: onManageExtensions,
+                          onOpenPageInfoLink: onOpenPageInfoLink,
                           compact: isCompact,
                         ),
                       ),

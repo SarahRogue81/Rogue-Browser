@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../contracts/app_keys.dart';
 import '../../contracts/models.dart';
+import 'page_info_bubble.dart';
 
 class Omnibox extends StatefulWidget {
   const Omnibox({
@@ -13,7 +14,7 @@ class Omnibox extends StatefulWidget {
     required this.focusNode,
     required this.onSubmitted,
     required this.onToggleBookmark,
-    this.onManageExtensions,
+    this.onOpenPageInfoLink,
     this.compact = false,
   });
 
@@ -24,7 +25,9 @@ class Omnibox extends StatefulWidget {
   final FocusNode focusNode;
   final ValueChanged<String> onSubmitted;
   final VoidCallback onToggleBookmark;
-  final VoidCallback? onManageExtensions;
+
+  /// Opens a link from the page info bubble (Learn more, Site settings).
+  final ValueChanged<String>? onOpenPageInfoLink;
   final bool compact;
 
   @override
@@ -89,127 +92,82 @@ class _OmniboxState extends State<Omnibox> {
     widget.onSubmitted(trimmed);
   }
 
+  /// The site information button (padlock or File chip), which the page
+  /// info bubble opens under.
+  final GlobalKey _siteInfoAnchorKey = GlobalKey();
+
   Future<void> _showSiteInfoDialog() {
-    final info = widget.siteInfo;
-    return showDialog<void>(
+    final box =
+        _siteInfoAnchorKey.currentContext?.findRenderObject() as RenderBox?;
+    final anchor = box != null && box.hasSize
+        ? box.localToGlobal(Offset.zero) & box.size
+        : Rect.zero;
+    return showPageInfoBubble(
       context: context,
-      builder: (dialogContext) {
-        final theme = Theme.of(dialogContext);
-        return Dialog(
-          key: AppKeys.siteInfoPopover,
-          insetPadding: const EdgeInsets.all(16),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 360),
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(16),
-              child: Column(
+      anchor: anchor,
+      info: widget.siteInfo,
+      onOpenLink: widget.onOpenPageInfoLink ?? (_) {},
+    );
+  }
+
+  /// A chip Chrome shows in place of the padlock: "ⓘ File" for a local or
+  /// shared file, "Not secure" for a site on plain http. It opens the site
+  /// information as the padlock does.
+  Widget _chip(
+    ThemeData theme,
+    double iconSize, {
+    required IconData icon,
+    required String label,
+  }) {
+    final color = theme.colorScheme.onSurfaceVariant;
+    return Padding(
+      padding: const EdgeInsets.only(left: 3, right: 2),
+      child: Tooltip(
+        message: 'View site information',
+        child: Material(
+          color: theme.colorScheme.surfaceContainerLow,
+          shape: const StadiumBorder(),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            key: AppKeys.siteInfoButton,
+            onTap: _showSiteInfoDialog,
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: 8,
+                vertical: widget.compact ? 3 : 4,
+              ),
+              child: Row(
                 mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  Row(
-                    children: <Widget>[
-                      Icon(
-                        _siteIconData(info),
-                        color: info.isSecure
-                            ? theme.colorScheme.primary
-                            : theme.colorScheme.error,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          info.securityLabel,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.titleMedium,
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: 'Close',
-                        icon: const Icon(Icons.close, size: 18),
-                        onPressed: () => Navigator.of(dialogContext).pop(),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
+                  Icon(icon, size: iconSize, color: color),
+                  const SizedBox(width: 5),
                   Text(
-                    info.host.isEmpty ? info.url : info.host,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
+                    label,
                     style: theme.textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
+                      fontSize: 13.5,
+                      color: color,
                     ),
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    info.url,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                  if (info.certificateSummary != null &&
-                      info.certificateSummary!.isNotEmpty) ...<Widget>[
-                    const SizedBox(height: 8),
-                    Text(
-                      info.certificateSummary!,
-                      style: theme.textTheme.bodySmall,
-                    ),
-                  ],
-                  const Divider(height: 20),
-                  Text(
-                    'Active extensions (${info.activeExtensionIds.length})',
-                    style: theme.textTheme.labelLarge,
-                  ),
-                  const SizedBox(height: 4),
-                  if (info.activeExtensionIds.isEmpty)
-                    Text(
-                      'No extensions running on this site.',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    )
-                  else
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: <Widget>[
-                        for (final extId in info.activeExtensionIds)
-                          Chip(
-                            label: Text(
-                              extId,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            visualDensity: VisualDensity.compact,
-                          ),
-                      ],
-                    ),
-                  if (widget.onManageExtensions != null) ...<Widget>[
-                    const SizedBox(height: 12),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton(
-                        onPressed: () {
-                          Navigator.of(dialogContext).pop();
-                          widget.onManageExtensions!();
-                        },
-                        child: const Text('Manage extensions'),
-                      ),
-                    ),
-                  ],
                 ],
               ),
             ),
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 
+  /// A site on plain http: Chrome's "Not secure" chip takes the padlock's
+  /// place.
+  static bool _isPlainHttp(SiteInfo info) =>
+      !info.isSecure &&
+      !info.isInternal &&
+      info.url.trim().toLowerCase().startsWith('http:');
+
   static IconData _siteIconData(SiteInfo info) {
-    if (info.isInternal) return Icons.info_outline;
-    if (info.isSecure) return Icons.lock;
+    if (info.isInternal || info.isFile) return Icons.info_outline;
+    // Chrome's page info icon for a secure site (two sliders).
+    if (info.isSecure) return Icons.tune;
     return Icons.lock_open;
   }
 
@@ -241,22 +199,39 @@ class _OmniboxState extends State<Omnibox> {
       ),
       child: Row(
         children: <Widget>[
-          IconButton(
-            key: AppKeys.siteInfoButton,
-            tooltip: 'View site information',
-            icon: Icon(
-              _siteIconData(info),
-              size: iconSize,
-              color: info.isInternal || info.isSecure
-                  ? theme.colorScheme.onSurfaceVariant
-                  : theme.colorScheme.error,
-            ),
-            style: buttonStyle,
-            constraints: BoxConstraints.tightFor(
-              width: buttonSize,
-              height: buttonSize,
-            ),
-            onPressed: _showSiteInfoDialog,
+          KeyedSubtree(
+            key: _siteInfoAnchorKey,
+            child: info.isFile
+                ? _chip(
+                    theme,
+                    iconSize,
+                    icon: Icons.info_outline,
+                    label: 'File',
+                  )
+                : _isPlainHttp(info)
+                ? _chip(
+                    theme,
+                    iconSize,
+                    icon: Icons.warning_amber_rounded,
+                    label: 'Not secure',
+                  )
+                : IconButton(
+                    key: AppKeys.siteInfoButton,
+                    tooltip: 'View site information',
+                    icon: Icon(
+                      _siteIconData(info),
+                      size: iconSize,
+                      color: info.isInternal || info.isSecure
+                          ? theme.colorScheme.onSurfaceVariant
+                          : theme.colorScheme.error,
+                    ),
+                    style: buttonStyle,
+                    constraints: BoxConstraints.tightFor(
+                      width: buttonSize,
+                      height: buttonSize,
+                    ),
+                    onPressed: _showSiteInfoDialog,
+                  ),
           ),
           Expanded(
             child: TextField(

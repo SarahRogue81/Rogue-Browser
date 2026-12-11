@@ -1,12 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:archive/archive.dart' show getCrc32;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
-import 'package:qr/qr.dart';
 
 import '../../contracts/app_keys.dart';
 import '../../contracts/download_port.dart';
@@ -15,6 +12,8 @@ import '../../contracts/platform_port.dart';
 import '../../contracts/webview_port.dart';
 import '../../routing/internal_url_router.dart';
 import '../../state/profile_repository.dart';
+
+export 'qr_code_dialog.dart' show showQrCodeModal;
 
 enum _SaveFormat { mht, html }
 
@@ -156,7 +155,7 @@ Future<void> showSavePageAsDialog({
       if (settings.askBeforeDownloading) {
         targetFileUri = await downloadPort.pickSaveFileUri(
           suggestedFileName: fileName,
-          mimeType: 'message/rfc822',
+          mimeType: 'multipart/related',
         );
         if (targetFileUri == null) return;
       }
@@ -164,7 +163,7 @@ Future<void> showSavePageAsDialog({
       final safUri = await downloadPort.saveLocalFileToSaf(
         localPath: savedLocalPath,
         fileName: fileName,
-        mimeType: 'message/rfc822',
+        mimeType: 'multipart/related',
         treeUri: settings.downloadTreeUri,
         targetFileUri: targetFileUri,
       );
@@ -179,7 +178,7 @@ Future<void> showSavePageAsDialog({
           profileId: profileId,
           url: currentUrl,
           fileName: fileName,
-          mimeType: 'message/rfc822',
+          mimeType: 'multipart/related',
           targetUri: safUri,
           status: DownloadStatus.completed,
           startedAt: now,
@@ -582,350 +581,4 @@ class _CreateShortcutDialogState extends State<_CreateShortcutDialog> {
       ],
     );
   }
-}
-
-Future<void> showQrCodeModal({
-  required BuildContext context,
-  required DownloadPlatformPort downloadPort,
-  required PlatformIntegrationPort platformPort,
-  required ProfileRepository profileRepository,
-  required String currentUrl,
-}) {
-  return showDialog<void>(
-    context: context,
-    builder: (dialogContext) {
-      return _QrCodeDialog(
-        downloadPort: downloadPort,
-        platformPort: platformPort,
-        profileRepository: profileRepository,
-        currentUrl: currentUrl,
-      );
-    },
-  );
-}
-
-class _QrCodeDialog extends StatefulWidget {
-  const _QrCodeDialog({
-    required this.downloadPort,
-    required this.platformPort,
-    required this.profileRepository,
-    required this.currentUrl,
-  });
-
-  final DownloadPlatformPort downloadPort;
-  final PlatformIntegrationPort platformPort;
-  final ProfileRepository profileRepository;
-  final String currentUrl;
-
-  @override
-  State<_QrCodeDialog> createState() => _QrCodeDialogState();
-}
-
-class _QrCodeDialogState extends State<_QrCodeDialog> {
-  QrImage? _qrImage;
-  String? _qrError;
-  String? _statusMessage;
-  bool _saving = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _buildQr();
-  }
-
-  void _buildQr() {
-    final url = widget.currentUrl.trim();
-    if (url.isEmpty) {
-      _qrImage = null;
-      _qrError = 'No URL to encode';
-      return;
-    }
-
-    try {
-      final payload = QrPayload.fromString(url);
-      try {
-        final code = QrCode(
-          payload: payload,
-          errorCorrectLevel: QrErrorCorrectLevel.medium,
-        );
-        _qrImage = QrImage(code);
-        _qrError = null;
-      } on InputTooLongException {
-        final code = QrCode(
-          payload: payload,
-          errorCorrectLevel: QrErrorCorrectLevel.low,
-        );
-        _qrImage = QrImage(code);
-        _qrError = null;
-      }
-    } on InputTooLongException {
-      _qrImage = null;
-      _qrError = 'URL is too long to encode as a QR code';
-    } catch (_) {
-      _qrImage = null;
-      _qrError = 'Unable to generate QR code for this URL';
-    }
-  }
-
-  Future<void> _copyLink() async {
-    final url = widget.currentUrl.trim();
-    if (url.isEmpty) return;
-    await widget.platformPort.copyToClipboard(url);
-    if (!mounted) return;
-    setState(() => _statusMessage = 'Link copied');
-  }
-
-  Future<void> _downloadQrPng() async {
-    final image = _qrImage;
-    if (image == null || _saving) return;
-    setState(() {
-      _saving = true;
-      _statusMessage = null;
-    });
-
-    try {
-      final pngBytes = _encodeQrToPng(image);
-      final settings = widget.profileRepository.activeSettings;
-      const fileName = 'qr_code.png';
-      String? targetFileUri;
-      if (settings.askBeforeDownloading) {
-        targetFileUri = await widget.downloadPort.pickSaveFileUri(
-          suggestedFileName: fileName,
-          mimeType: 'image/png',
-        );
-        if (targetFileUri == null) {
-          if (mounted) setState(() => _saving = false);
-          return;
-        }
-      }
-
-      final savedUri = await widget.downloadPort.saveBytesToSaf(
-        bytes: pngBytes,
-        fileName: fileName,
-        mimeType: 'image/png',
-        treeUri: settings.downloadTreeUri,
-        targetFileUri: targetFileUri,
-      );
-
-      if (savedUri == null || savedUri.trim().isEmpty) {
-        if (mounted) {
-          setState(() {
-            _saving = false;
-            _statusMessage = 'Failed to save QR code';
-          });
-        }
-        return;
-      }
-
-      final now = DateTime.now().toUtc();
-      await widget.profileRepository.upsertDownload(
-        DownloadItem(
-          id: 'qr_${now.microsecondsSinceEpoch}',
-          profileId: widget.profileRepository.activeProfileId,
-          url: widget.currentUrl,
-          fileName: fileName,
-          mimeType: 'image/png',
-          targetUri: savedUri,
-          bytesReceived: pngBytes.length,
-          totalBytes: pngBytes.length,
-          status: DownloadStatus.completed,
-          startedAt: now,
-          completedAt: DateTime.now().toUtc(),
-        ),
-      );
-      if (mounted) {
-        setState(() {
-          _saving = false;
-          _statusMessage = 'Saved $fileName';
-        });
-      }
-    } catch (_) {
-      if (mounted) {
-        setState(() {
-          _saving = false;
-          _statusMessage = 'Failed to save QR code';
-        });
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final screen = MediaQuery.sizeOf(context);
-    final qrSide = math.max(96.0, math.min(200.0, screen.shortestSide - 140));
-
-    return AlertDialog(
-      key: AppKeys.qrCodeModal,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-      scrollable: true,
-      title: const Text('Create QR Code'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          if (_qrImage != null)
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: theme.colorScheme.outlineVariant),
-              ),
-              child: SizedBox.square(
-                dimension: qrSide,
-                child: CustomPaint(painter: _QrPainter(_qrImage!)),
-              ),
-            )
-          else
-            Container(
-              width: qrSide,
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Text(
-                _qrError ?? 'Unavailable',
-                textAlign: TextAlign.center,
-                style: theme.textTheme.bodySmall,
-              ),
-            ),
-          const SizedBox(height: 12),
-          Text(
-            widget.currentUrl,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-          if (_statusMessage != null) ...<Widget>[
-            const SizedBox(height: 8),
-            Text(
-              _statusMessage!,
-              textAlign: TextAlign.center,
-              style: theme.textTheme.labelMedium?.copyWith(
-                color: theme.colorScheme.primary,
-              ),
-            ),
-          ],
-        ],
-      ),
-      actions: <Widget>[
-        OutlinedButton.icon(
-          key: AppKeys.qrCodeCopyButton,
-          icon: const Icon(Icons.content_copy, size: 16),
-          label: const Text('Copy'),
-          onPressed: widget.currentUrl.trim().isEmpty ? null : _copyLink,
-        ),
-        FilledButton.icon(
-          key: AppKeys.qrCodeDownloadButton,
-          icon: const Icon(Icons.download, size: 16),
-          label: const Text('Download'),
-          onPressed: (_qrImage == null || _saving) ? null : _downloadQrPng,
-        ),
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Close'),
-        ),
-      ],
-    );
-  }
-}
-
-class _QrPainter extends CustomPainter {
-  const _QrPainter(this.qrImage);
-
-  final QrImage qrImage;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final count = qrImage.moduleCount;
-    if (count <= 0) return;
-
-    final whitePaint = Paint()..color = Colors.white;
-    canvas.drawRect(Offset.zero & size, whitePaint);
-
-    final cellSize = size.width / count;
-    final darkPaint = Paint()..color = Colors.black;
-    for (var row = 0; row < count; row++) {
-      for (var col = 0; col < count; col++) {
-        if (qrImage.isDark(row, col)) {
-          canvas.drawRect(
-            Rect.fromLTWH(
-              col * cellSize,
-              row * cellSize,
-              cellSize + 0.25,
-              cellSize + 0.25,
-            ),
-            darkPaint,
-          );
-        }
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _QrPainter oldDelegate) {
-    return oldDelegate.qrImage != qrImage;
-  }
-}
-
-Uint8List _encodeQrToPng(
-  QrImage image, {
-  int scale = 8,
-  int quietZone = 4,
-}) {
-  final count = image.moduleCount;
-  final totalModules = count + quietZone * 2;
-  final dim = totalModules * scale;
-
-  final stride = 1 + dim;
-  final raw = Uint8List(stride * dim);
-  for (var y = 0; y < dim; y++) {
-    final rowOffset = y * stride;
-    raw[rowOffset] = 0; // filter type 0 (None)
-    final modY = (y ~/ scale) - quietZone;
-    final inRow = modY >= 0 && modY < count;
-    for (var x = 0; x < dim; x++) {
-      final modX = (x ~/ scale) - quietZone;
-      final isDark = inRow && modX >= 0 && modX < count && image.isDark(modY, modX);
-      raw[rowOffset + 1 + x] = isDark ? 0x00 : 0xFF;
-    }
-  }
-
-  final compressed = Uint8List.fromList(zlib.encode(raw));
-  final builder = BytesBuilder(copy: false)
-    ..add(const <int>[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
-
-  final ihdr = ByteData(13)
-    ..setUint32(0, dim, Endian.big)
-    ..setUint32(4, dim, Endian.big)
-    ..setUint8(8, 8) // bit depth
-    ..setUint8(9, 0) // grayscale
-    ..setUint8(10, 0) // compression
-    ..setUint8(11, 0) // filter
-    ..setUint8(12, 0); // interlace
-
-  _writePngChunk(builder, 'IHDR', ihdr.buffer.asUint8List());
-  _writePngChunk(builder, 'IDAT', compressed);
-  _writePngChunk(builder, 'IEND', Uint8List(0));
-  return builder.toBytes();
-}
-
-void _writePngChunk(BytesBuilder builder, String type, Uint8List data) {
-  final lengthData = ByteData(4)..setUint32(0, data.length, Endian.big);
-  final typeBytes = ascii.encode(type);
-  final crcInput = Uint8List(typeBytes.length + data.length)
-    ..setRange(0, typeBytes.length, typeBytes)
-    ..setRange(typeBytes.length, typeBytes.length + data.length, data);
-  final crc = getCrc32(crcInput);
-  final crcData = ByteData(4)..setUint32(0, crc, Endian.big);
-
-  builder
-    ..add(lengthData.buffer.asUint8List())
-    ..add(typeBytes)
-    ..add(data)
-    ..add(crcData.buffer.asUint8List());
 }

@@ -96,6 +96,11 @@ class _RogueBrowserAppState extends State<RogueBrowserApp> {
   bool _disposed = false;
   bool _registeredPlatformCallHandler = false;
 
+  /// Links handed to Rogue while it was still starting (see
+  /// [_applyWarmLaunchParams]); they open once it has.
+  final List<InitialLaunchParams> _pendingWarmLaunches =
+      <InitialLaunchParams>[];
+
   @override
   void initState() {
     super.initState();
@@ -120,6 +125,24 @@ class _RogueBrowserAppState extends State<RogueBrowserApp> {
     unawaited(_initialize());
   }
 
+  /// Completes once [profileId] has tabs: those the browser opens on
+  /// startup.
+  static Future<void> _startupTabsOpened(
+    TabManager tabManager,
+    String profileId,
+  ) {
+    if (tabManager.tabsFor(profileId).isNotEmpty) return Future<void>.value();
+    final opened = Completer<void>();
+    void check() {
+      if (tabManager.tabsFor(profileId).isEmpty) return;
+      tabManager.removeListener(check);
+      opened.complete();
+    }
+
+    tabManager.addListener(check);
+    return opened.future;
+  }
+
   Future<dynamic> _handleIncomingPlatformCall(MethodCall call) async {
     if (_disposed || !mounted) return null;
     if (call.method == 'onNewLaunchParams' && call.arguments is Map) {
@@ -134,7 +157,12 @@ class _RogueBrowserAppState extends State<RogueBrowserApp> {
   Future<void> _applyWarmLaunchParams(InitialLaunchParams params) async {
     final repo = _profileRepo;
     final tabManager = _tabManager;
-    if (!_initialized || repo == null || tabManager == null || _disposed) {
+    if (_disposed) return;
+    // A window Android brings back with its saved state starts Rogue again
+    // and then hands it the link (a file from Files' "Open with", say)
+    // before Rogue has loaded: keep it until Rogue has.
+    if (!_initialized || repo == null || tabManager == null) {
+      _pendingWarmLaunches.add(params);
       return;
     }
     final requestedProfileId = params.profileId?.trim();
@@ -150,6 +178,10 @@ class _RogueBrowserAppState extends State<RogueBrowserApp> {
     if (rawUrl != null && rawUrl.isNotEmpty) {
       final resolvedUrl = _normalizeInitialUrl(rawUrl);
       final targetProfileId = repo.activeProfileId;
+      // The browser opens its startup tabs (a restored session) as it
+      // starts; the link opens after them, as the tab shown.
+      await _startupTabsOpened(tabManager, targetProfileId);
+      if (_disposed || !mounted) return;
       tabManager.createTab(
         url: resolvedUrl,
         activate: true,
@@ -272,6 +304,21 @@ class _RogueBrowserAppState extends State<RogueBrowserApp> {
           : null;
       _initialized = true;
     });
+    final pending = List<InitialLaunchParams>.of(_pendingWarmLaunches);
+    _pendingWarmLaunches.clear();
+    // Android hands the link over and also makes it the intent Rogue
+    // starts with, so the start may already have opened it: once is enough.
+    final startedWith = launchParams.initialUrl?.trim();
+    final again = pending.indexWhere(
+      (params) =>
+          startedWith != null &&
+          startedWith.isNotEmpty &&
+          params.initialUrl?.trim() == startedWith,
+    );
+    if (again >= 0) pending.removeAt(again);
+    for (final params in pending) {
+      await _applyWarmLaunchParams(params);
+    }
   }
 
   void _pruneClosedTrackedControllers() {

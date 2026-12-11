@@ -425,10 +425,17 @@ void main() {
 
           expect(find.byKey(AppKeys.qrCodeModal), findsOneWidget);
           await tester.tap(find.byKey(AppKeys.qrCodeCopyButton));
+          // The QR picture is drawn off the test's fake clock.
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 300)),
+          );
           await tester.pumpAndSettle();
         });
 
-        expect(rig.platformPort.clipboardWrites, contains(longQrUrl));
+        expect(
+          rig.platformPort.imageClipboardWrites,
+          contains('qrcode_sarah-rogue.me.png'),
+        );
       },
     );
 

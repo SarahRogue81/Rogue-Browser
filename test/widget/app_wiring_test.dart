@@ -145,6 +145,12 @@ class _TestWebViewController implements WebViewControllerPort {
   Future<void> sendEditKey(PageEditKey key) async {}
 
   @override
+  Future<Uint8List?> captureVisibleTab() async => null;
+
+  @override
+  Future<void> focusPage() async {}
+
+  @override
   Future<void> reloadBypassingCache() async {}
 
   @override
@@ -340,6 +346,15 @@ class _TestPlatformIntegrationPort implements PlatformIntegrationPort {
   Future<void> setFullscreen(bool enabled) async {}
 
   @override
+  Future<bool> copyImageToClipboard(
+    Uint8List png, {
+    String fileName = 'image.png',
+  }) async => true;
+
+  @override
+  Future<bool> openCastSettings() async => true;
+
+  @override
   Future<void> copyToClipboard(String text) async {}
 }
 
@@ -385,6 +400,76 @@ void main() {
       expect(find.byKey(AppKeys.tabStrip), findsOneWidget);
       expect(find.byKey(AppKeys.browserToolbar), findsOneWidget);
       expect(find.byKey(AppKeys.newTabPage), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'A link handed to Rogue while it is starting opens once it has, as the tab shown',
+    (WidgetTester tester) async {
+      await tester.pumpWidget(const RogueBrowserApp());
+      // Android brings a window back with its saved state and then hands it
+      // the link, before Rogue has loaded.
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        kPlatformMethodChannel,
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('onNewLaunchParams', <String, dynamic>{
+            'initialUrl': 'chrome://settings/downloads',
+            'isPwa': false,
+          }),
+        ),
+        (_) {},
+      );
+      await _pumpUntilInitialized(
+        tester,
+        find.byKey(AppKeys.settingsDownloadsLocationText),
+      );
+
+      expect(find.byKey(AppKeys.settingsPage), findsOneWidget);
+      expect(find.byKey(AppKeys.settingsDownloadsLocationText), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'A link Rogue started with and is also handed during startup opens once',
+    (WidgetTester tester) async {
+      const link = 'chrome://settings/downloads';
+      const channel = MethodChannel(kPlatformMethodChannel);
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        (call) async => call.method == 'getInitialLaunchParams'
+            ? <String, dynamic>{'initialUrl': link, 'isPwa': false}
+            : null,
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
+      await tester.pumpWidget(const RogueBrowserApp());
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        kPlatformMethodChannel,
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('onNewLaunchParams', <String, dynamic>{
+            'initialUrl': link,
+            'isPwa': false,
+          }),
+        ),
+        (_) {},
+      );
+      await _pumpUntilInitialized(
+        tester,
+        find.byKey(AppKeys.settingsDownloadsLocationText),
+      );
+
+      final tabs = find.byWidgetPredicate((widget) {
+        final key = widget.key;
+        return key is ValueKey<String> &&
+            RegExp(r'^rb_tab_tab_').hasMatch(key.value);
+      });
+      expect(tabs, findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

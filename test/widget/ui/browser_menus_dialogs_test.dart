@@ -77,6 +77,12 @@ class _FakeWebViewController implements WebViewControllerPort {
   Future<void> sendEditKey(PageEditKey key) async {}
 
   @override
+  Future<Uint8List?> captureVisibleTab() async => null;
+
+  @override
+  Future<void> focusPage() async {}
+
+  @override
   Future<void> reloadBypassingCache() async {}
 
   @override
@@ -349,6 +355,20 @@ class _FakePlatformPort implements PlatformIntegrationPort {
 
   @override
   Future<void> setFullscreen(bool enabled) async {}
+
+  @override
+  Future<bool> copyImageToClipboard(
+    Uint8List png, {
+    String fileName = 'image.png',
+  }) async {
+    copiedImages.add(fileName);
+    return true;
+  }
+
+  final List<String> copiedImages = <String>[];
+
+  @override
+  Future<bool> openCastSettings() async => true;
 
   @override
   Future<void> copyToClipboard(String text) async {
@@ -713,7 +733,7 @@ void main() {
       await tester.tap(find.byKey(AppKeys.savePageMhtOption));
       await tester.pumpAndSettle();
       expect(dlPort.savedLocalFiles.length, 1);
-      expect(dlPort.savedLocalFiles.first.mimeType, 'message/rfc822');
+      expect(dlPort.savedLocalFiles.first.mimeType, 'multipart/related');
       expect(repo.activeDownloads.length, 1);
 
       // 2. HTML export with askBeforeDownloading ON
@@ -823,18 +843,25 @@ void main() {
       expect(platformPort.launchedPwas.length, 1);
       expect(repo.activePwaApps.length, 1); // deduplicated by startUrl
 
-      // 3. Create QR Code modal: copy link + download PNG (verify PNG signature).
+      // 3. Create QR Code modal: copy the picture + download PNG (verify PNG
+      // signature). The picture is drawn off the test's fake clock.
       await _openSaveAndShareViaTap(tester);
       await tester.tap(find.byKey(AppKeys.createQrCodeMenuItem));
       await tester.pumpAndSettle();
       expect(find.byKey(AppKeys.qrCodeModal), findsOneWidget);
 
       await tester.tap(find.byKey(AppKeys.qrCodeCopyButton));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 300)),
+      );
       await tester.pumpAndSettle();
-      expect(platformPort.copied, contains('https://app.example.org/workspace'));
-      expect(find.text('Link copied'), findsOneWidget);
+      expect(platformPort.copiedImages, <String>['qrcode_app.example.org.png']);
+      expect(find.text('Copied'), findsOneWidget);
 
       await tester.tap(find.byKey(AppKeys.qrCodeDownloadButton));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 300)),
+      );
       await tester.pumpAndSettle();
       expect(dlPort.savedBytes.length, 1);
       final png = dlPort.savedBytes.first.bytes;
@@ -842,8 +869,12 @@ void main() {
         png.sublist(0, 8),
         <int>[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A],
       );
-      expect(find.text('Saved qr_code.png'), findsOneWidget);
-      await tester.tap(find.text('Close'));
+      expect(dlPort.savedBytes.first.fileName, 'qrcode_app.example.org.png');
+      expect(
+        find.text('Downloaded qrcode_app.example.org.png'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byTooltip('Close'));
       await tester.pumpAndSettle();
 
       // 4. Oversized >3.5KB URL in QR Code modal degrades gracefully without crash.
@@ -855,9 +886,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(AppKeys.qrCodeModal), findsOneWidget);
       expect(
-        find.text('URL is too long to encode as a QR code'),
-        findsOneWidget,
+        find.textContaining('the text is longer than 2000 characters'),
+        findsWidgets,
       );
+      final copy = tester.widget<OutlinedButton>(
+        find.byKey(AppKeys.qrCodeCopyButton),
+      );
+      expect(copy.onPressed, isNull);
       expect(tester.takeException(), isNull);
     },
   );

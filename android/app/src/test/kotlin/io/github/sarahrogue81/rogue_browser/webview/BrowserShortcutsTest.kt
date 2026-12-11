@@ -21,6 +21,8 @@ class BrowserShortcutsTest {
         assertEquals("toggleBookmarksBar", ctrl(KeyEvent.KEYCODE_B, shift = true))
         assertEquals("reload", ctrl(KeyEvent.KEYCODE_R))
         assertEquals("print", ctrl(KeyEvent.KEYCODE_P))
+        assertEquals("savePage", ctrl(KeyEvent.KEYCODE_S))
+        assertEquals("viewSource", ctrl(KeyEvent.KEYCODE_U))
         assertEquals("hardReload", ctrl(KeyEvent.KEYCODE_R, shift = true))
         assertEquals("hardReload", ctrl(KeyEvent.KEYCODE_F5))
         assertEquals("hardReload", BrowserShortcuts.commandFor(KeyEvent.KEYCODE_F5, false, true, false))
@@ -49,10 +51,12 @@ class BrowserShortcutsTest {
     @Test
     fun `only Chrome's reserved shortcuts go before the page`() {
         for (c in listOf("newTab", "closeTab", "reopenTab", "newIncognitoTab")) assertTrue(c, BrowserShortcuts.isReserved(c))
-        for (c in listOf("focusOmnibox", "find", "reload", "print", "hardReload", "readingMode", "back", "forward", "toggleFullscreen", "toggleBookmarksBar")) {
+        for (c in listOf("focusOmnibox", "find", "reload", "print", "hardReload", "readingMode", "back", "forward", "toggleFullscreen", "toggleBookmarksBar", "savePage", "viewSource")) {
             assertFalse(c, BrowserShortcuts.isReserved(c))
         }
         assertTrue(BrowserShortcuts.movesKeyboard("focusOmnibox"))
+        assertTrue(BrowserShortcuts.movesKeyboard("savePage"))
         assertFalse(BrowserShortcuts.movesKeyboard("reload"))
+        assertFalse(BrowserShortcuts.movesKeyboard("viewSource"))
     }
 }

@@ -171,6 +171,64 @@ void main() {
     );
 
     testWidgets(
+      'T1-A8-02b: A local or shared file shows the File chip, not a padlock',
+      (tester) async {
+        final rig = await E2ETestRig.create();
+        await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
+
+        const fileUrl =
+            'content://com.android.providers.downloads.documents/document/msf%3A1';
+        await rig.enterOmniboxText(tester, fileUrl);
+        rig.activeWebView!.emitPageFinished(fileUrl, title: 'Saved page');
+        await tester.pumpAndSettle();
+
+        final chip = find.byKey(AppKeys.siteInfoButton);
+        expect(
+          find.descendant(of: chip, matching: find.text('File')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: chip, matching: find.byIcon(Icons.info_outline)),
+          findsOneWidget,
+        );
+        expect(find.byIcon(Icons.lock), findsNothing);
+        expect(find.byIcon(Icons.lock_open), findsNothing);
+
+        await tester.tap(chip);
+        await tester.pumpAndSettle();
+        expect(find.byKey(AppKeys.siteInfoPopover), findsOneWidget);
+        expect(
+          find.text("You're viewing a local or shared file"),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'T1-A8-02c: A site on plain http shows the Not secure chip, as Chrome does',
+      (tester) async {
+        final rig = await E2ETestRig.create();
+        await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
+
+        const url = 'http://sarah-rogue.me/';
+        await rig.enterOmniboxText(tester, url);
+        rig.activeWebView!.emitPageFinished(url, title: 'Plain');
+        await tester.pumpAndSettle();
+
+        final chip = find.byKey(AppKeys.siteInfoButton);
+        expect(
+          find.descendant(of: chip, matching: find.text('Not secure')),
+          findsOneWidget,
+        );
+        expect(find.byIcon(Icons.lock_open), findsNothing);
+
+        await tester.tap(chip);
+        await tester.pumpAndSettle();
+        expect(find.text('Connection is not secure'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
       'T1-A8-03 (F4.3): Bookmark star adds URL to Bookmarks bar, toggles visibility, and navigates on tap',
       (tester) async {
         final rig = await E2ETestRig.create();
@@ -331,10 +389,21 @@ void main() {
         expect(find.byKey(AppKeys.qrCodeDownloadButton), findsOneWidget);
 
         await tester.tap(find.byKey(AppKeys.qrCodeCopyButton));
+        // The QR picture is drawn off the test's fake clock.
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 300)),
+        );
         await tester.pumpAndSettle();
-        expect(rig.platformPort.clipboardWrites, contains(url));
+        expect(
+          rig.platformPort.imageClipboardWrites,
+          contains('qrcode_sarah-rogue.me.png'),
+        );
 
         await tester.tap(find.byKey(AppKeys.qrCodeDownloadButton));
+        // The QR picture is drawn off the test's fake clock.
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 300)),
+        );
         await tester.pumpAndSettle();
         expect(rig.downloadPort.savedBytesRecords, isNotEmpty);
         expect(

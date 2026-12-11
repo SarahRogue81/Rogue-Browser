@@ -390,7 +390,7 @@ class _ProfileEditorDialogState extends State<_ProfileEditorDialog> {
           ),
           const SizedBox(height: 16),
           Text(
-            'Theme color',
+            'Theme colour',
             style: Theme.of(context).textTheme.labelLarge,
           ),
           const SizedBox(height: 8),

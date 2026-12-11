@@ -1459,6 +1459,7 @@ class SiteInfo {
     required this.host,
     required this.isSecure,
     this.isInternal = false,
+    this.isFile = false,
     required this.securityLabel,
     this.certificateSummary,
     this.activeExtensionIds = const <String>[],
@@ -1468,6 +1469,10 @@ class SiteInfo {
   final String host;
   final bool isSecure;
   final bool isInternal;
+
+  /// A local or shared file (`file:` or `content:`): the address bar shows
+  /// Chrome's "File" chip in place of the padlock.
+  final bool isFile;
   final String securityLabel;
   final String? certificateSummary;
   final List<String> activeExtensionIds;
@@ -1477,6 +1482,7 @@ class SiteInfo {
     String? host,
     bool? isSecure,
     bool? isInternal,
+    bool? isFile,
     String? securityLabel,
     String? certificateSummary,
     bool clearCertificateSummary = false,
@@ -1487,6 +1493,7 @@ class SiteInfo {
       host: host ?? this.host,
       isSecure: isSecure ?? this.isSecure,
       isInternal: isInternal ?? this.isInternal,
+      isFile: isFile ?? this.isFile,
       securityLabel: securityLabel ?? this.securityLabel,
       certificateSummary: clearCertificateSummary
           ? null
@@ -1501,6 +1508,7 @@ class SiteInfo {
       'host': host,
       'isSecure': isSecure,
       'isInternal': isInternal,
+      'isFile': isFile,
       'securityLabel': securityLabel,
       'certificateSummary': certificateSummary,
       'activeExtensionIds': activeExtensionIds,
@@ -1513,6 +1521,7 @@ class SiteInfo {
       host: json['host'] as String,
       isSecure: json['isSecure'] as bool? ?? false,
       isInternal: json['isInternal'] as bool? ?? false,
+      isFile: json['isFile'] as bool? ?? false,
       securityLabel: json['securityLabel'] as String? ?? '',
       certificateSummary: json['certificateSummary'] as String?,
       activeExtensionIds: _stringList(json['activeExtensionIds']),
@@ -1527,6 +1536,7 @@ class SiteInfo {
         other.host == host &&
         other.isSecure == isSecure &&
         other.isInternal == isInternal &&
+        other.isFile == isFile &&
         other.securityLabel == securityLabel &&
         other.certificateSummary == certificateSummary &&
         listEquals(other.activeExtensionIds, activeExtensionIds);
@@ -1538,6 +1548,7 @@ class SiteInfo {
         host,
         isSecure,
         isInternal,
+        isFile,
         securityLabel,
         certificateSummary,
         Object.hashAll(activeExtensionIds),

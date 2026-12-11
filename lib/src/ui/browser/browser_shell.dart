@@ -19,6 +19,7 @@ import '../../native/method_channel_platform.dart';
 import '../../native/method_channel_webview.dart';
 import '../../pages/internal_page_host.dart';
 import '../../routing/internal_url_router.dart';
+import '../../routing/view_source.dart';
 import '../../state/persistence_store.dart';
 import '../../state/profile_repository.dart';
 import '../../state/startup_session.dart';
@@ -517,8 +518,31 @@ class _BrowserShellState extends State<BrowserShell> {
         _findQuery = '';
       }
       _syncWindowFullscreenPlatform();
+      if (currentActiveId != null) _focusPageOf(currentActiveId);
     }
     setState(() {});
+  }
+
+  /// Gives a web page's tab the keyboard once it is the one shown, as Chrome
+  /// does for a tab opened from a link or switched to (the new tab page keeps
+  /// the address bar's). Without it, browser shortcuts did nothing until the
+  /// page was clicked.
+  void _focusPageOf(String tabId) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final tab = _tabManager?.tabById(tabId);
+      final controller = _controllersByTabId[tabId];
+      if (_disposed ||
+          !mounted ||
+          tab == null ||
+          controller == null ||
+          _tabManager?.activeTabId != tabId ||
+          InternalUrlRouter.isInternalUrl(tab.url) ||
+          _omniboxFocusNode.hasFocus ||
+          _isFindBarVisible) {
+        return;
+      }
+      unawaited(controller.focusPage().catchError((Object _) {}));
+    });
   }
 
   void _onDownloadCompletedNotification(DownloadItem item) {
@@ -589,6 +613,7 @@ class _BrowserShellState extends State<BrowserShell> {
     if (createdUrl != null && createdUrl != tab.url) {
       unawaited(controller.loadUrl(tab.url).catchError((Object _) {}));
     }
+    _focusPageOf(tabId);
   }
 
   void _disposeTabController(String tabId) {
@@ -733,6 +758,10 @@ class _BrowserShellState extends State<BrowserShell> {
         if (!isInternal) unawaited(controller?.reloadBypassingCache());
       case 'print':
         _printActiveTab(active);
+      case 'savePage':
+        _saveTabAs(active);
+      case 'viewSource':
+        _viewSource(active);
       case 'readingMode':
         if (controller != null && !isInternal) {
           unawaited(_openReadingMode(active, controller));
@@ -764,6 +793,9 @@ class _BrowserShellState extends State<BrowserShell> {
         searchEngineName: settings.defaultSearchEngineName,
         translateTarget: translateTargetName(language),
         onClosed: controller.restorePageMenuSelection,
+        canGoBack: tab.canGoBack,
+        canGoForward: tab.canGoForward,
+        imageSearch: hasImageSearch(settings.defaultSearchEngineUrl),
         actions: _PageMenuActions(
           this,
           tab,
@@ -782,6 +814,72 @@ class _BrowserShellState extends State<BrowserShell> {
       url: url,
       profileId: tab.profileId,
       isIncognito: tab.isIncognito,
+    );
+  }
+
+  /// The device's language, for translating.
+  String get _language =>
+      View.of(context).platformDispatcher.locale.languageCode;
+
+  /// Save as… (Ctrl+S): the page as a web archive or HTML.
+  void _saveTabAs(BrowserTab tab) {
+    final repo = _profileRepo;
+    if (repo == null) return;
+    unawaited(
+      showSavePageAsDialog(
+        context: context,
+        controller: _controllersByTabId[tab.id],
+        downloadPort: _downloadPort,
+        platformPort: _platformPort,
+        profileRepository: repo,
+        currentUrl: tab.url,
+        currentTitle: tab.title,
+      ),
+    );
+  }
+
+  /// Create QR code for this page.
+  void _showQrCodeFor(BrowserTab tab) {
+    final repo = _profileRepo;
+    if (repo == null) return;
+    unawaited(
+      showQrCodeModal(
+        context: context,
+        downloadPort: _downloadPort,
+        platformPort: _platformPort,
+        profileRepository: repo,
+        currentUrl: tab.url,
+      ),
+    );
+  }
+
+  /// View page source (Ctrl+U): a new tab after the page, at its
+  /// `view-source:` address, as Chrome opens it (native code fetches the
+  /// page and has Blink show its source).
+  void _viewSource(BrowserTab tab) {
+    final target = viewSourceTarget(viewSourceUrlFor(tab.url));
+    if (target == null) return;
+    _openFromPageMenu(tab, viewSourceUrlFor(target));
+  }
+
+  /// Search this tab with image search: a picture of what the tab shows,
+  /// sent to Google Lens in a new tab.
+  Future<void> _searchTabWithImage(
+    BrowserTab tab,
+    WebViewControllerPort controller,
+  ) async {
+    final jpeg = await controller.captureVisibleTab().catchError(
+      (Object _) => null,
+    );
+    if (_disposed || !mounted) return;
+    if (jpeg == null || jpeg.isEmpty) {
+      _showSnack('Can’t take a picture of this tab');
+      return;
+    }
+    final html = imageSearchDocument(jpeg, languageCode: _language);
+    _openFromPageMenu(
+      tab,
+      'data:text/html;charset=utf-8;base64,${base64Encode(utf8.encode(html))}',
     );
   }
 
@@ -1810,6 +1908,8 @@ class _BrowserShellState extends State<BrowserShell> {
         onToggleFullscreen: _toggleWindowFullscreen,
         onEscape: _handleEscape,
         onPrint: () => _printActiveTab(activeTab),
+        onSavePage: () => _saveTabAs(activeTab),
+        onViewSource: () => _viewSource(activeTab),
         onReadingMode: () {
           if (activeController != null && !isInternal) {
             unawaited(_openReadingMode(activeTab, activeController));
@@ -1877,6 +1977,10 @@ class _BrowserShellState extends State<BrowserShell> {
                       },
                       onManageExtensions: () =>
                           _openSingletonTab(RbRoutes.extensions),
+                      onOpenPageInfoLink: (url) =>
+                          InternalUrlRouter.isInternalUrl(url)
+                          ? _openSingletonTab(url)
+                          : tabManager.createTab(url: url),
                       onOpenExtensionPopup: _openExtensionPopup,
                       onOpenExtensionsMenu: _openExtensionsPopover,
                       onExtensionContextMenu: _openExtensionToolbarMenu,
@@ -1930,19 +2034,7 @@ class _BrowserShellState extends State<BrowserShell> {
                             ),
                           );
                         },
-                        onSavePageAs: () {
-                          unawaited(
-                            showSavePageAsDialog(
-                              context: context,
-                              controller: activeController,
-                              downloadPort: _downloadPort,
-                              platformPort: _platformPort,
-                              profileRepository: repo,
-                              currentUrl: activeTab.url,
-                              currentTitle: activeTab.title,
-                            ),
-                          );
-                        },
+                        onSavePageAs: () => _saveTabAs(activeTab),
                         onInstallPageAsApp: () {
                           unawaited(
                             showInstallPageAsAppDialog(
@@ -1973,17 +2065,7 @@ class _BrowserShellState extends State<BrowserShell> {
                             unawaited(_copyCurrentLink(activeTab)),
                         onSendToDevices: () =>
                             unawaited(_sendToDevices(activeTab)),
-                        onCreateQrCode: () {
-                          unawaited(
-                            showQrCodeModal(
-                              context: context,
-                              downloadPort: _downloadPort,
-                              platformPort: _platformPort,
-                              profileRepository: repo,
-                              currentUrl: activeTab.url,
-                            ),
-                          );
-                        },
+                        onCreateQrCode: () => _showQrCodeFor(activeTab),
                         onFind: _openFindBar,
                         onPrint: () => _printActiveTab(activeTab),
                         onCut: () =>
@@ -2417,6 +2499,51 @@ class _PageMenuActions implements PageContextMenuActions {
       ),
     );
   }
+
+  @override
+  void back() {
+    if (_tab.canGoBack) unawaited(_controller.goBack());
+  }
+
+  @override
+  void forward() {
+    if (_tab.canGoForward) unawaited(_controller.goForward());
+  }
+
+  @override
+  void reload() => unawaited(_controller.reload());
+
+  @override
+  void saveAs() => _shell._saveTabAs(_tab);
+
+  @override
+  void cast() {
+    unawaited(
+      _shell._platformPort.openCastSettings().then((opened) {
+        if (!opened) _shell._showSnack('Casting isn’t available');
+      }, onError: (Object _) {}),
+    );
+  }
+
+  @override
+  void searchTabWithImage() {
+    unawaited(_shell._searchTabWithImage(_tab, _controller));
+  }
+
+  @override
+  void createQrCode() => _shell._showQrCodeFor(_tab);
+
+  @override
+  void translatePage() {
+    unawaited(
+      _controller
+          .loadUrl(translatePageUrlFor(_tab.url, _language))
+          .catchError((Object _) {}),
+    );
+  }
+
+  @override
+  void viewSource() => _shell._viewSource(_tab);
 
   @override
   void inspect() {

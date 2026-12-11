@@ -383,6 +383,12 @@ class FakeWebViewController implements WebViewControllerPort {
   Future<void> sendEditKey(PageEditKey key) async {}
 
   @override
+  Future<Uint8List?> captureVisibleTab() async => null;
+
+  @override
+  Future<void> focusPage() async {}
+
+  @override
   Future<void> reloadBypassingCache() async {}
 
   @override
@@ -1152,6 +1158,21 @@ class FakePlatformIntegrationPort implements PlatformIntegrationPort {
     isFullscreen = enabled;
     fullscreenHistory.add(enabled);
   }
+
+  /// Pictures put on the clipboard, by file name.
+  final List<String> imageClipboardWrites = <String>[];
+
+  @override
+  Future<bool> copyImageToClipboard(
+    Uint8List png, {
+    String fileName = 'image.png',
+  }) async {
+    if (png.length > 8 && png[1] == 0x50) imageClipboardWrites.add(fileName);
+    return true;
+  }
+
+  @override
+  Future<bool> openCastSettings() async => true;
 
   @override
   Future<void> copyToClipboard(String text) async {

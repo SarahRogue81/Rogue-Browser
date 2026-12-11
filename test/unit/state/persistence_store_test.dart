@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'dart:convert';
 import 'dart:io';
 
@@ -13,6 +14,15 @@ class _FakePlatformPort implements PlatformIntegrationPort {
 
   @override
   Future<AppDirectories> getAppDirectories() async => directories;
+
+  @override
+  Future<bool> copyImageToClipboard(
+    Uint8List png, {
+    String fileName = 'image.png',
+  }) async => true;
+
+  @override
+  Future<bool> openCastSettings() async => true;
 
   @override
   Future<void> copyToClipboard(String text) async {}

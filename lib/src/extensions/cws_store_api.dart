@@ -286,7 +286,7 @@ class CwsStoreApi {
     'tabCapture': 'Capture content of your screen',
     'tabs': 'Read your browsing history',
     'topSites': 'Read a list of your most frequently visited websites',
-    'tts': 'Read all text spoken using synthesized speech',
+    'tts': 'Read all text spoken using synthesised speech',
     'webNavigation': 'Read your browsing history',
   };
 

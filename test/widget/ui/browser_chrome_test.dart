@@ -92,6 +92,12 @@ class _FakeWebViewController implements WebViewControllerPort {
   Future<void> sendEditKey(PageEditKey key) async {}
 
   @override
+  Future<Uint8List?> captureVisibleTab() async => null;
+
+  @override
+  Future<void> focusPage() async {}
+
+  @override
   Future<void> reloadBypassingCache() async {}
 
   @override
@@ -371,6 +377,15 @@ class _FakePlatformPort implements PlatformIntegrationPort {
   Future<void> setFullscreen(bool enabled) async {
     fullscreenCalls.add(enabled);
   }
+
+  @override
+  Future<bool> copyImageToClipboard(
+    Uint8List png, {
+    String fileName = 'image.png',
+  }) async => true;
+
+  @override
+  Future<bool> openCastSettings() async => true;
 
   @override
   Future<void> copyToClipboard(String text) async {
@@ -772,7 +787,15 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Site info popover opens cleanly.
+      // Site info popover opens cleanly. A secure site's button is Chrome's
+      // page info icon (two sliders), not a padlock.
+      expect(
+        find.descendant(
+          of: find.byKey(AppKeys.siteInfoButton),
+          matching: find.byIcon(Icons.tune),
+        ),
+        findsOneWidget,
+      );
       await tester.tap(find.byKey(AppKeys.siteInfoButton));
       await tester.pumpAndSettle();
       expect(find.byKey(AppKeys.siteInfoPopover), findsOneWidget);

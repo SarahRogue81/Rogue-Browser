@@ -330,7 +330,9 @@ class RogueWebViewController(
         installCwsShim()
         installPageContextMenu()
 
-        if (initialUrl.isNotBlank() && initialUrl != "about:blank") {
+        if (PageSource.isViewSource(initialUrl)) {
+            loadViewSource(initialUrl)
+        } else if (initialUrl.isNotBlank() && initialUrl != "about:blank") {
             webRequestHookProvider()?.onAppNavigation(webView, initialUrl)
             webView.loadUrl(initialUrl)
         }
@@ -409,6 +411,11 @@ class RogueWebViewController(
                     result.error("INVALID_ARGS", "url is required", null)
                     return
                 }
+                if (PageSource.isViewSource(url)) {
+                    loadViewSource(url)
+                    result.success(null)
+                    return
+                }
                 val headers = call.argument<Map<String, String>>("headers")
                 webRequestHookProvider()?.onAppNavigation(webView, url)
                 if (!headers.isNullOrEmpty()) {
@@ -421,6 +428,34 @@ class RogueWebViewController(
             "reload" -> {
                 webView.reload()
                 result.success(null)
+            }
+            "focusPage" -> {
+                (webView as RogueWebView).focusPage()
+                result.success(null)
+            }
+            "captureVisibleTab" -> {
+                // What the tab shows, as a JPEG at most 1600 px wide: for
+                // "Search this tab with image search", as Chrome sends one.
+                val w = webView.width
+                val h = webView.height
+                if (w <= 0 || h <= 0) {
+                    result.success(null)
+                    return
+                }
+                val scale = minOf(1f, 1600f / w)
+                val bitmap = android.graphics.Bitmap.createBitmap(
+                    (w * scale).toInt().coerceAtLeast(1),
+                    (h * scale).toInt().coerceAtLeast(1),
+                    android.graphics.Bitmap.Config.ARGB_8888,
+                )
+                val canvas = android.graphics.Canvas(bitmap)
+                canvas.scale(scale, scale)
+                canvas.translate(-webView.scrollX.toFloat(), -webView.scrollY.toFloat())
+                webView.draw(canvas)
+                val out = java.io.ByteArrayOutputStream()
+                bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, out)
+                bitmap.recycle()
+                result.success(out.toByteArray())
             }
             "reloadBypassingCache" -> {
                 (webView as RogueWebView).reloadBypassingCache()
@@ -679,6 +714,36 @@ class RogueWebViewController(
         pendingCwsCalls.clear()
         webView.destroy()
         onDisposed()
+    }
+
+    /**
+     * Opens a view-source: address as Chrome does. WebView can't load one,
+     * so the page is requested again with the tab's cookies and user agent
+     * ([PageSource]), and handed to Blink with the page as its base and the
+     * view-source: address as its URL: Blink then shows Chrome's own source
+     * view (line numbers, colours, Line wrap, links to the page's files).
+     */
+    private fun loadViewSource(viewSourceUrl: String) {
+        val pageUrl = viewSourceUrl.removePrefix(PageSource.VIEW_SOURCE)
+        val cookies = CookieManager.getInstance().getCookie(pageUrl)
+        val userAgent = webView.settings.userAgentString
+        val main = Handler(Looper.getMainLooper())
+        Thread {
+            val source = try {
+                PageSource.fetch(pageUrl, cookies, userAgent)
+            } catch (_: Exception) {
+                null
+            }
+            main.post {
+                if (!disposed) {
+                    (webView as RogueWebView).showSource(
+                        source ?: PageSource.unavailable(pageUrl),
+                        pageUrl,
+                        viewSourceUrl,
+                    )
+                }
+            }
+        }.start()
     }
 
     private fun resolveActivity(): Activity? {

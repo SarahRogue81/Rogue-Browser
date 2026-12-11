@@ -31,11 +31,23 @@ class PageContextMenuTest {
     }
 
     @Test
-    fun `a request without a selection asks for nothing`() {
-        assertNull(PageContextMenu.parse("""{"text":"   "}"""))
+    fun `a right-click on the page itself asks for the page's menu`() {
+        val request = PageContextMenu.parse("""{"text":"","editable":false}""")!!
+        assertEquals("", request.selectionText)
+        assertEquals(false, request.editable)
+    }
+
+    @Test
+    fun `anything else asks for nothing`() {
         assertNull(PageContextMenu.parse("""{}"""))
         assertNull(PageContextMenu.parse("not json"))
         assertNull(PageContextMenu.parse(null))
+    }
+
+    @Test
+    fun `links, pictures and media keep their own menus`() {
+        assertTrue(PageContextMenu.JS.contains("a[href]"))
+        assertTrue(PageContextMenu.JS.contains("img,video,audio"))
     }
 
     @Test

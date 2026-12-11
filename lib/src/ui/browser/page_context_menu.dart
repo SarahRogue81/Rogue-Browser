@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -19,6 +20,15 @@ abstract interface class PageContextMenuActions {
   void inspect();
   void editKey(PageEditKey key);
   void share(String text);
+  void back();
+  void forward();
+  void reload();
+  void saveAs();
+  void cast();
+  void searchTabWithImage();
+  void createQrCode();
+  void translatePage();
+  void viewSource();
 }
 
 /// Chrome's limit for the selection in "Search … for “…”"
@@ -124,6 +134,53 @@ String readingModeDocument({
       '</style></head><body>$articleHtml</body></html>';
 }
 
+/// Google's page translation for [pageUrl] into [languageCode], as
+/// Chrome's "Translate to …" shows the page translated.
+String translatePageUrlFor(String pageUrl, String languageCode) => Uri.https(
+  'translate.google.com',
+  '/translate',
+  <String, String>{'sl': 'auto', 'tl': languageCode, 'u': pageUrl},
+).toString();
+
+/// Whether "Search this tab with image search" can go to [engineUrl]: Chrome
+/// shows it only for an engine with image search, which here is Google's
+/// (Google Lens).
+bool hasImageSearch(String engineUrl) {
+  final host = Uri.tryParse(engineUrl.replaceAll('{query}', ''))?.host ?? '';
+  // google.com, google.<country>, google.co.<country>, google.com.<country>.
+  return RegExp(r'^(www\.)?google\.(com|[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2})$')
+      .hasMatch(host);
+}
+
+/// A page that sends [jpeg] (a picture of the tab) to Google Lens, as
+/// Chrome's "Search this tab with image search" uploads it. Lens takes the
+/// picture as a form upload, so the page builds the form and sends it.
+String imageSearchDocument(Uint8List jpeg, {required String languageCode}) {
+  final action = Uri.https('lens.google.com', '/v3/upload', <String, String>{
+    'hl': languageCode,
+    'st': '${DateTime.now().millisecondsSinceEpoch}',
+  }).toString();
+  final escapedAction = const HtmlEscape(HtmlEscapeMode.attribute)
+      .convert(action);
+  return '<!DOCTYPE html>\n'
+      '<html><head><meta charset="utf-8"><title>Image search</title>'
+      '<meta name="viewport" content="width=device-width, initial-scale=1">'
+      '<style>:root{color-scheme:light dark}'
+      'body{font:16px system-ui,sans-serif;display:grid;place-items:center;'
+      'height:100vh;margin:0}</style></head><body>'
+      '<p>Searching with Google Lens…</p>'
+      '<form id="f" method="post" enctype="multipart/form-data" '
+      'action="$escapedAction">'
+      '<input type="file" name="encoded_image" hidden></form>'
+      '<script>(function(){'
+      'var b=atob("${base64Encode(jpeg)}"),a=new Uint8Array(b.length);'
+      'for(var i=0;i<b.length;i++)a[i]=b.charCodeAt(i);'
+      'var t=new DataTransfer();'
+      't.items.add(new File([a],"tab.jpg",{type:"image/jpeg"}));'
+      'var f=document.getElementById("f");f.encoded_image.files=t.files;'
+      'f.submit();})();</script></body></html>';
+}
+
 /// "Translate selection to …": the device's language, by its own name for
 /// the common ones, as Chrome names the target language.
 String translateTargetName(String languageCode) =>
@@ -159,7 +216,9 @@ const Map<String, String> _languageNames = <String, String>{
 /// Chrome's. On selected text: Copy, Copy link to highlight, Search, Print,
 /// Open in reading mode, Translate. In editable text: Undo, Redo, Cut,
 /// Copy, Paste, Paste as plain text, Select all, then Search and Share when
-/// text is selected. Then the extensions' items, and Inspect.
+/// text is selected. On the page itself: Back, Forward, Reload, Save as,
+/// Print, Cast, image search, reading mode, Create QR code, Translate. Then
+/// the extensions' items, View page source on the page itself, and Inspect.
 Future<void> showPageContextMenu({
   required BuildContext context,
   required Offset position,
@@ -168,11 +227,28 @@ Future<void> showPageContextMenu({
   required String translateTarget,
   required PageContextMenuActions actions,
   Future<void> Function()? onClosed,
+  bool canGoBack = false,
+  bool canGoForward = false,
+  bool imageSearch = true,
 }) async {
   final overlay = Overlay.of(context).context.findRenderObject()! as RenderBox;
   final link = highlightLink(event.pageUrl, event.selectionText);
   final shown = elidedSelection(event.selectionText);
   final hasText = event.selectionText.trim().isNotEmpty;
+  final onPage = !hasText && !event.editable;
+  final readingMode = _item(
+    key: const ValueKey<String>('pageMenuReadingMode'),
+    label: 'Open in reading mode',
+    shortcut: 'Alt+Shift+R',
+    enabled: event.hasArticle,
+    run: actions.openReadingMode,
+  );
+  final print = _item(
+    key: const ValueKey<String>('pageMenuPrint'),
+    label: 'Print…',
+    shortcut: 'Ctrl+P',
+    run: actions.print,
+  );
   PopupMenuItem<VoidCallback> editItem(
     String name,
     String label,
@@ -216,6 +292,62 @@ Future<void> showPageContextMenu({
           run: () => actions.share(event.selectionText),
         ),
       ],
+    ] else if (onPage) ...<PopupMenuEntry<VoidCallback>>[
+      _item(
+        key: const ValueKey<String>('pageMenuBack'),
+        label: 'Back',
+        shortcut: 'Alt+Left arrow',
+        enabled: canGoBack,
+        run: actions.back,
+      ),
+      _item(
+        key: const ValueKey<String>('pageMenuForward'),
+        label: 'Forward',
+        shortcut: 'Alt+Right arrow',
+        enabled: canGoForward,
+        run: actions.forward,
+      ),
+      _item(
+        key: const ValueKey<String>('pageMenuReload'),
+        label: 'Reload',
+        shortcut: 'Ctrl+R',
+        run: actions.reload,
+      ),
+      const PopupMenuDivider(),
+      _item(
+        key: const ValueKey<String>('pageMenuSaveAs'),
+        label: 'Save as…',
+        shortcut: 'Ctrl+S',
+        run: actions.saveAs,
+      ),
+      print,
+      _item(
+        key: const ValueKey<String>('pageMenuCast'),
+        label: 'Cast…',
+        run: actions.cast,
+      ),
+      if (imageSearch)
+        _item(
+          key: const ValueKey<String>('pageMenuImageSearch'),
+          label: 'Search this tab with image search',
+          leading: const Icon(Icons.search, size: 18),
+          run: actions.searchTabWithImage,
+        ),
+      readingMode,
+      const PopupMenuDivider(),
+      _item(
+        key: const ValueKey<String>('pageMenuQrCode'),
+        label: 'Create QR code for this page',
+        leading: const Icon(Icons.qr_code_2, size: 18),
+        run: actions.createQrCode,
+      ),
+      const PopupMenuDivider(),
+      _item(
+        key: const ValueKey<String>('pageMenuTranslatePage'),
+        label: 'Translate to $translateTarget',
+        leading: const Icon(Icons.translate, size: 18),
+        run: actions.translatePage,
+      ),
     ] else ...<PopupMenuEntry<VoidCallback>>[
       _item(
         key: const ValueKey<String>('pageMenuCopy'),
@@ -230,19 +362,8 @@ Future<void> showPageContextMenu({
         run: () => actions.copyLinkToHighlight(link!),
       ),
       search,
-      _item(
-        key: const ValueKey<String>('pageMenuPrint'),
-        label: 'Print…',
-        shortcut: 'Ctrl+P',
-        run: actions.print,
-      ),
-      _item(
-        key: const ValueKey<String>('pageMenuReadingMode'),
-        label: 'Open in reading mode',
-        shortcut: 'Alt+Shift+R',
-        enabled: event.hasArticle,
-        run: actions.openReadingMode,
-      ),
+      print,
+      readingMode,
       _item(
         key: const ValueKey<String>('pageMenuTranslate'),
         label: 'Translate selection to $translateTarget',
@@ -265,6 +386,13 @@ Future<void> showPageContextMenu({
         ),
     ],
     const PopupMenuDivider(),
+    if (onPage)
+      _item(
+        key: const ValueKey<String>('pageMenuViewSource'),
+        label: 'View page source',
+        shortcut: 'Ctrl+U',
+        run: actions.viewSource,
+      ),
     _item(
       key: const ValueKey<String>('pageMenuInspect'),
       label: 'Inspect',

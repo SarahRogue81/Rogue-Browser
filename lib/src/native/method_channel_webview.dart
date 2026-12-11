@@ -106,6 +106,18 @@ class MethodChannelWebViewController implements WebViewControllerPort {
   }
 
   @override
+  Future<void> focusPage() {
+    _ensureNotDisposed();
+    return _methodChannel.invokeMethod<void>('focusPage');
+  }
+
+  @override
+  Future<Uint8List?> captureVisibleTab() {
+    _ensureNotDisposed();
+    return _methodChannel.invokeMethod<Uint8List>('captureVisibleTab');
+  }
+
+  @override
   Future<void> reloadBypassingCache() {
     _ensureNotDisposed();
     return _methodChannel.invokeMethod<void>('reloadBypassingCache');

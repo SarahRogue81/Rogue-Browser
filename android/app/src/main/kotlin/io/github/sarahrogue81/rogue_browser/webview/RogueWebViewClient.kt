@@ -115,7 +115,8 @@ class RogueWebViewClient(
 
     override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
         super.onPageStarted(view, url, favicon)
-        val resolvedUrl = url ?: ""
+        (view as? RogueWebView)?.onLoadStarted()
+        val resolvedUrl = (view as? RogueWebView)?.shownUrl(url) ?: url ?: ""
         WebRequestObserver.onPageStarted(view, profileIdProvider(), resolvedUrl)
         pageLifecycleHookProvider()?.onPageStarted(view, resolvedUrl, profileIdProvider())
         emitEvent(
@@ -135,7 +136,7 @@ class RogueWebViewClient(
     override fun onPageFinished(view: WebView, url: String?) {
         super.onPageFinished(view, url)
         (view as? RogueWebView)?.onLoadFinished()
-        val resolvedUrl = url ?: ""
+        val resolvedUrl = (view as? RogueWebView)?.shownUrl(url) ?: url ?: ""
         WebRequestObserver.onPageFinished(view, profileIdProvider(), resolvedUrl)
         pageLifecycleHookProvider()?.onPageFinished(view, resolvedUrl, profileIdProvider())
 
