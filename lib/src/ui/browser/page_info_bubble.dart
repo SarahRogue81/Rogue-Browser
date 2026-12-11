@@ -54,19 +54,27 @@ Future<void> showPageInfoBubble({
       final screen = MediaQuery.sizeOf(dialogContext);
       final width = kPageInfoBubbleWidth.clamp(0.0, screen.width - 16);
       final left = anchor.left.clamp(8.0, screen.width - width - 8);
+      // The one-line bubble is as wide as its line, as in Chrome; it may
+      // reach the window's right edge.
+      final oneLine = pageInfoInternalMessage(info) != null;
       return Stack(
         children: <Widget>[
           Positioned(
             left: left,
             top: anchor.bottom + 6,
-            width: width,
-            child: PageInfoBubble(
-              info: info,
-              onClose: () => Navigator.of(dialogContext).pop(),
-              onOpenLink: (url) {
-                Navigator.of(dialogContext).pop();
-                onOpenLink(url);
-              },
+            width: oneLine ? null : width,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: oneLine ? screen.width - left - 8 : width,
+              ),
+              child: PageInfoBubble(
+                info: info,
+                onClose: () => Navigator.of(dialogContext).pop(),
+                onOpenLink: (url) {
+                  Navigator.of(dialogContext).pop();
+                  onOpenLink(url);
+                },
+              ),
             ),
           ),
         ],
@@ -154,8 +162,10 @@ class _PageInfoBubbleState extends State<PageInfoBubble> {
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 10, 8, 10),
       child: Row(
+        mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          Expanded(child: Text(message, style: theme.textTheme.bodyLarge)),
+          Flexible(child: Text(message, style: theme.textTheme.bodyLarge)),
+          const SizedBox(width: 16),
           _closeButton(),
         ],
       ),
@@ -367,7 +377,7 @@ class _PageInfoBubbleState extends State<PageInfoBubble> {
                 const TextSpan(
                   text:
                       'Cookies and other site data are used to remember '
-                      'you, for example to sign you in or to personalize '
+                      'you, for example to sign you in or to personalise '
                       'ads. To manage cookies for all sites, see ',
                 ),
                 _link(theme, 'Settings', kPageInfoSettingsRoute),

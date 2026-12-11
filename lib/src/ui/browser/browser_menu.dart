@@ -106,7 +106,7 @@ class _BrowserMenuState extends State<BrowserMenu> {
       builder: (context, controller, child) {
         return IconButton(
           key: AppKeys.browserMenuButton,
-          tooltip: 'Customize and control Rogue Browser',
+          tooltip: 'Customise and control Rogue Browser',
           icon: Icon(Icons.more_vert, size: iconSize),
           style: IconButton.styleFrom(
             minimumSize: Size(buttonSize, buttonSize),

@@ -87,6 +87,41 @@ void main() {
     expect(closed, 1);
   });
 
+  testWidgets('the one-line bubble is as wide as its line, as in Chrome', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => showPageInfoBubble(
+                context: context,
+                anchor: const Rect.fromLTWH(100, 40, 30, 30),
+                info: _infoFor('content://downloads/document/1'),
+                onOpenLink: (_) {},
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    const message = "You're viewing a local or shared file";
+    final line = tester.getSize(find.text(message));
+    final style = Theme.of(tester.element(find.text(message)))
+        .textTheme
+        .bodyLarge!;
+    expect(line.height, lessThan(style.fontSize! * 2));
+    expect(tester.getTopLeft(find.byKey(AppKeys.siteInfoPopover)).dx, 100);
+  });
+
   testWidgets('a secure site: host, its three rows, and the Security page', (
     tester,
   ) async {

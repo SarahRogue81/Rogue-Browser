@@ -110,9 +110,15 @@ class _OmniboxState extends State<Omnibox> {
     );
   }
 
-  /// Chrome's "ⓘ File" chip, shown for a local or shared file in place of
-  /// the padlock; it opens the site information as the padlock does.
-  Widget _fileChip(ThemeData theme, double iconSize) {
+  /// A chip Chrome shows in place of the padlock: "ⓘ File" for a local or
+  /// shared file, "Not secure" for a site on plain http. It opens the site
+  /// information as the padlock does.
+  Widget _chip(
+    ThemeData theme,
+    double iconSize, {
+    required IconData icon,
+    required String label,
+  }) {
     final color = theme.colorScheme.onSurfaceVariant;
     return Padding(
       padding: const EdgeInsets.only(left: 3, right: 2),
@@ -133,10 +139,10 @@ class _OmniboxState extends State<Omnibox> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
-                  Icon(Icons.info_outline, size: iconSize, color: color),
+                  Icon(icon, size: iconSize, color: color),
                   const SizedBox(width: 5),
                   Text(
-                    'File',
+                    label,
                     style: theme.textTheme.bodyMedium?.copyWith(
                       fontSize: 13.5,
                       color: color,
@@ -150,6 +156,13 @@ class _OmniboxState extends State<Omnibox> {
       ),
     );
   }
+
+  /// A site on plain http: Chrome's "Not secure" chip takes the padlock's
+  /// place.
+  static bool _isPlainHttp(SiteInfo info) =>
+      !info.isSecure &&
+      !info.isInternal &&
+      info.url.trim().toLowerCase().startsWith('http:');
 
   static IconData _siteIconData(SiteInfo info) {
     if (info.isInternal || info.isFile) return Icons.info_outline;
@@ -189,7 +202,19 @@ class _OmniboxState extends State<Omnibox> {
           KeyedSubtree(
             key: _siteInfoAnchorKey,
             child: info.isFile
-                ? _fileChip(theme, iconSize)
+                ? _chip(
+                    theme,
+                    iconSize,
+                    icon: Icons.info_outline,
+                    label: 'File',
+                  )
+                : _isPlainHttp(info)
+                ? _chip(
+                    theme,
+                    iconSize,
+                    icon: Icons.warning_amber_rounded,
+                    label: 'Not secure',
+                  )
                 : IconButton(
                     key: AppKeys.siteInfoButton,
                     tooltip: 'View site information',

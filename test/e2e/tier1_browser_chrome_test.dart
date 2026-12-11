@@ -205,6 +205,30 @@ void main() {
     );
 
     testWidgets(
+      'T1-A8-02c: A site on plain http shows the Not secure chip, as Chrome does',
+      (tester) async {
+        final rig = await E2ETestRig.create();
+        await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
+
+        const url = 'http://sarah-rogue.me/';
+        await rig.enterOmniboxText(tester, url);
+        rig.activeWebView!.emitPageFinished(url, title: 'Plain');
+        await tester.pumpAndSettle();
+
+        final chip = find.byKey(AppKeys.siteInfoButton);
+        expect(
+          find.descendant(of: chip, matching: find.text('Not secure')),
+          findsOneWidget,
+        );
+        expect(find.byIcon(Icons.lock_open), findsNothing);
+
+        await tester.tap(chip);
+        await tester.pumpAndSettle();
+        expect(find.text('Connection is not secure'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
       'T1-A8-03 (F4.3): Bookmark star adds URL to Bookmarks bar, toggles visibility, and navigates on tap',
       (tester) async {
         final rig = await E2ETestRig.create();
