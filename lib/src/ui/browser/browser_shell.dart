@@ -725,6 +725,10 @@ class _BrowserShellState extends State<BrowserShell> {
         );
       case 'reload':
         if (!isInternal) controller?.reload();
+      case 'back':
+        if (active.canGoBack) controller?.goBack();
+      case 'forward':
+        if (active.canGoForward) controller?.goForward();
       case 'hardReload':
         if (!isInternal) unawaited(controller?.reloadBypassingCache());
       case 'print':
@@ -1791,6 +1795,12 @@ class _BrowserShellState extends State<BrowserShell> {
           if (!isInternal) {
             activeController?.reload();
           }
+        },
+        onBack: () {
+          if (activeTab.canGoBack) activeController?.goBack();
+        },
+        onForward: () {
+          if (activeTab.canGoForward) activeController?.goForward();
         },
         onHardReload: () {
           if (!isInternal) {

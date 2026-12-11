@@ -29,6 +29,12 @@ internal object BrowserShortcuts {
             }
         }
         if (!ctrl && alt && shift && keyCode == KeyEvent.KEYCODE_R) return "readingMode"
+        if (!ctrl && alt && !shift) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> return "back"
+                KeyEvent.KEYCODE_DPAD_RIGHT -> return "forward"
+            }
+        }
         if (!ctrl && !alt && shift && keyCode == KeyEvent.KEYCODE_F5) return "hardReload"
         if (!ctrl && !alt && !shift) {
             return when (keyCode) {

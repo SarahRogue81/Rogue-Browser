@@ -405,7 +405,7 @@ final class ExtensionMenuItemClickedEvent extends WebViewEvent {
 /// always, the rest when the page didn't take the key. [command] is one of
 /// newTab, closeTab, reopenTab, newIncognitoTab, focusOmnibox, find,
 /// toggleBookmarksBar, reload, hardReload, print, readingMode,
-/// toggleFullscreen.
+/// toggleFullscreen, back, forward.
 final class BrowserShortcutEvent extends WebViewEvent {
   const BrowserShortcutEvent(this.command);
 
