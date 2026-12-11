@@ -432,6 +432,49 @@ void main() {
   );
 
   testWidgets(
+    'A link Rogue started with and is also handed during startup opens once',
+    (WidgetTester tester) async {
+      const link = 'chrome://settings/downloads';
+      const channel = MethodChannel(kPlatformMethodChannel);
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        (call) async => call.method == 'getInitialLaunchParams'
+            ? <String, dynamic>{'initialUrl': link, 'isPwa': false}
+            : null,
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
+      await tester.pumpWidget(const RogueBrowserApp());
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        kPlatformMethodChannel,
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('onNewLaunchParams', <String, dynamic>{
+            'initialUrl': link,
+            'isPwa': false,
+          }),
+        ),
+        (_) {},
+      );
+      await _pumpUntilInitialized(
+        tester,
+        find.byKey(AppKeys.settingsDownloadsLocationText),
+      );
+
+      final tabs = find.byWidgetPredicate((widget) {
+        final key = widget.key;
+        return key is ValueKey<String> &&
+            RegExp(r'^rb_tab_tab_').hasMatch(key.value);
+      });
+      expect(tabs, findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'RogueBrowserApp applies InitialLaunchParams for external URL and chrome:// redirect',
     (WidgetTester tester) async {
       _installExtensionsChannelMock();

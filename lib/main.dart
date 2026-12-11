@@ -306,6 +306,16 @@ class _RogueBrowserAppState extends State<RogueBrowserApp> {
     });
     final pending = List<InitialLaunchParams>.of(_pendingWarmLaunches);
     _pendingWarmLaunches.clear();
+    // Android hands the link over and also makes it the intent Rogue
+    // starts with, so the start may already have opened it: once is enough.
+    final startedWith = launchParams.initialUrl?.trim();
+    final again = pending.indexWhere(
+      (params) =>
+          startedWith != null &&
+          startedWith.isNotEmpty &&
+          params.initialUrl?.trim() == startedWith,
+    );
+    if (again >= 0) pending.removeAt(again);
     for (final params in pending) {
       await _applyWarmLaunchParams(params);
     }

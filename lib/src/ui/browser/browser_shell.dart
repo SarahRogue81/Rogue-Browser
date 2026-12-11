@@ -1977,6 +1977,10 @@ class _BrowserShellState extends State<BrowserShell> {
                       },
                       onManageExtensions: () =>
                           _openSingletonTab(RbRoutes.extensions),
+                      onOpenPageInfoLink: (url) =>
+                          InternalUrlRouter.isInternalUrl(url)
+                          ? _openSingletonTab(url)
+                          : tabManager.createTab(url: url),
                       onOpenExtensionPopup: _openExtensionPopup,
                       onOpenExtensionsMenu: _openExtensionsPopover,
                       onExtensionContextMenu: _openExtensionToolbarMenu,
