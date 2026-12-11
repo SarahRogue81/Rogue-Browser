@@ -28,6 +28,7 @@ class InternalPageHost extends StatelessWidget {
     this.platformPort,
     this.isIncognito = false,
     this.currentPages,
+    this.splitViewNewTab,
     this.appVersion = '1.0.0',
   });
 
@@ -42,6 +43,9 @@ class InternalPageHost extends StatelessWidget {
 
   /// The pages open in the profile's tabs, for Settings' "Use current pages".
   final List<String> Function()? currentPages;
+
+  /// Builds the split view's new tab page, which lists the browser's tabs.
+  final WidgetBuilder? splitViewNewTab;
   final String appVersion;
 
   void _runSafe(Future<Object?> future) {
@@ -185,6 +189,17 @@ class InternalPageHost extends StatelessWidget {
                   ),
                 );
               },
+            );
+          case InternalPageKind.splitViewNewTab:
+            final build = splitViewNewTab;
+            if (build != null) return build(context);
+            return NewTabPage(
+              key: ValueKey<String>('newtab_${profile.id}'),
+              profileName: profile.name,
+              isIncognito: isIncognito,
+              settings: settings,
+              shortcuts: profileRepository.bookmarksBarFor(profile.id),
+              onNavigate: onNavigate,
             );
           case InternalPageKind.unknown:
             return Scaffold(

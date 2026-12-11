@@ -34,6 +34,7 @@ class WebViewCreationParams {
     this.supportsNewWindows = false,
     this.adoptWindowId,
     this.isExtensionPopup = false,
+    this.mutedSites = const <String>[],
   });
 
   final String tabId;
@@ -55,6 +56,10 @@ class WebViewCreationParams {
   /// as wide as the view (as Chrome's popups), however the view is resized.
   final bool isExtensionPopup;
 
+  /// The origins whose sound is muted ("Mute site"): a page from one, and
+  /// its frames, start muted.
+  final List<String> mutedSites;
+
   Map<String, dynamic> toCreationParams() {
     return <String, dynamic>{
       'tabId': tabId,
@@ -66,6 +71,7 @@ class WebViewCreationParams {
       if (supportsNewWindows) 'supportsNewWindows': true,
       if (adoptWindowId != null) 'adoptWindowId': adoptWindowId,
       if (isExtensionPopup) 'isExtensionPopup': true,
+      if (mutedSites.isNotEmpty) 'mutedSites': mutedSites,
     };
   }
 }
@@ -509,6 +515,10 @@ abstract interface class WebViewControllerPort {
   /// Gives the page the keyboard, as Chrome does for a tab opened from a
   /// link or switched to.
   Future<void> focusPage();
+
+  /// Sets the origins whose sound is muted ("Mute site"), for the page
+  /// shown and those loaded later.
+  Future<void> setMutedSites(List<String> sites);
   Future<void> stopLoading();
   Future<void> goBack();
   Future<void> goForward();
@@ -524,6 +534,13 @@ abstract interface class WebViewControllerPort {
   /// Gives the page back its focus and the selection it had when Rogue's
   /// page menu opened (WebView clears it as the menu takes focus).
   Future<void> restorePageMenuSelection();
+
+  /// For a menu of Rogue's own (the tab menu) opening while this page has
+  /// the keyboard: saves the page's selection, as the page menu does, and
+  /// hands the keyboard to Rogue's UI so the menu gets Esc and arrow keys.
+  /// True if the page had the keyboard; then [restorePageMenuSelection]
+  /// gives it back when the menu closes.
+  Future<bool> keepSelectionForMenu();
 
   /// Sends the page the key chord for one of the page menu's editing items
   /// ([PageEditKey]), as typing it would.

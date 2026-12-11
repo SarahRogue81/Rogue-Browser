@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rogue_browser/src/contracts/app_keys.dart';
@@ -50,6 +51,21 @@ List<String> _discoverTabIds(WidgetTester tester) {
         (w) => (w.key! as ValueKey<String>).value.substring('rb_tab_'.length),
       )
       .toList();
+}
+
+/// Pins (or unpins) a tab from its right-click menu, as in Chrome.
+Future<void> _toggleTabPin(WidgetTester tester, String tabId) async {
+  await tester.tap(
+    find.byKey(AppKeys.tabItem(tabId)),
+    buttons: kSecondaryMouseButton,
+    kind: PointerDeviceKind.mouse,
+  );
+  await tester.pumpAndSettle();
+  final item = find.text('Pin').evaluate().isNotEmpty
+      ? find.text('Pin')
+      : find.text('Unpin');
+  await tester.tap(item);
+  await tester.pumpAndSettle();
 }
 
 void main() {
@@ -119,15 +135,17 @@ void main() {
           contains('tab-two.sarah-rogue.me'),
         );
 
-        // Pin tab 1 via tabPinButton.
-        final pinBtn = find.byKey(AppKeys.tabPinButton(tab1Id));
-        expect(pinBtn, findsOneWidget);
-        await tester.tap(pinBtn);
-        await tester.pumpAndSettle();
+        // Pin tab 1 from its right-click menu.
+        await _toggleTabPin(tester, tab1Id);
         expect(find.byKey(AppKeys.tabItem(tab1Id)), findsOneWidget);
 
         // Create incognito tab.
-        await tester.tap(find.byKey(AppKeys.incognitoButton));
+        await _sendShortcut(
+          tester,
+          LogicalKeyboardKey.keyN,
+          ctrl: true,
+          shift: true,
+        );
         await tester.pumpAndSettle();
         expect(
           rig.webViewFactory.creations.any((c) => c.params.incognito) ||

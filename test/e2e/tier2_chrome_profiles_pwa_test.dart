@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rogue_browser/src/contracts/app_keys.dart';
@@ -196,6 +197,21 @@ Future<String> _installCrxViaCws(
   return extId;
 }
 
+/// Pins (or unpins) a tab from its right-click menu, as in Chrome.
+Future<void> _toggleTabPin(WidgetTester tester, String tabId) async {
+  await tester.tap(
+    find.byKey(AppKeys.tabItem(tabId)),
+    buttons: kSecondaryMouseButton,
+    kind: PointerDeviceKind.mouse,
+  );
+  await tester.pumpAndSettle();
+  final item = find.text('Pin').evaluate().isNotEmpty
+      ? find.text('Pin')
+      : find.text('Unpin');
+  await tester.tap(item);
+  await tester.pumpAndSettle();
+}
+
 void main() {
   group('A8: Main Browser Chrome, Tab Strip, Toolbar, Omnibox & Responsive Layout (Tier 2)', () {
     testWidgets(
@@ -272,7 +288,12 @@ void main() {
         final rig = await E2ETestRig.create();
         await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
 
-        await tester.tap(find.byKey(AppKeys.incognitoButton));
+        await _sendShortcut(
+          tester,
+          LogicalKeyboardKey.keyN,
+          ctrl: true,
+          shift: true,
+        );
         await tester.pumpAndSettle();
 
         const secretUrl = 'https://incognito-history.sarah-rogue.me/secret';
@@ -372,7 +393,12 @@ void main() {
 
         await rig.enterOmniboxText(tester, 'https://stay.sarah-rogue.me');
 
-        await tester.tap(find.byKey(AppKeys.incognitoButton));
+        await _sendShortcut(
+          tester,
+          LogicalKeyboardKey.keyN,
+          ctrl: true,
+          shift: true,
+        );
         await tester.pumpAndSettle();
         await rig.enterOmniboxText(tester, 'https://ephemeral.sarah-rogue.me');
 
@@ -475,8 +501,7 @@ void main() {
 
         final tab1Id = _discoverTabIds(tester).first;
         await rig.enterOmniboxText(tester, 'https://pinned.sarah-rogue.me');
-        await tester.tap(find.byKey(AppKeys.tabPinButton(tab1Id)));
-        await tester.pumpAndSettle();
+        await _toggleTabPin(tester, tab1Id);
 
         await tester.tap(find.byKey(AppKeys.newTabButton));
         await tester.pumpAndSettle();

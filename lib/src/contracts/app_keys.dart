@@ -17,6 +17,10 @@ abstract final class RbRoutes {
   static const String history = 'rb://history';
   static const String bookmarks = 'rb://bookmarks';
   static const String apps = 'rb://apps';
+
+  /// The page a new split view's second view shows: the other tabs to
+  /// choose from (Chrome's split view new tab page).
+  static const String splitViewNewTab = 'rb://split-view-new-tab';
 }
 
 abstract final class AppKeys {
@@ -27,10 +31,24 @@ abstract final class AppKeys {
   // Tab Strip
   static const Key tabStrip = Key('rb_tab_strip');
   static const Key newTabButton = Key('rb_new_tab_button');
-  static const Key incognitoButton = Key('rb_incognito_button');
+  static const Key tabSearchButton = Key('rb_tabsearch_button');
+  static const Key tabSearchPopover = Key('rb_tabsearch_popover');
   static Key tabItem(String tabId) => Key('rb_tab_$tabId');
   static Key tabCloseButton(String tabId) => Key('rb_tab_close_$tabId');
-  static Key tabPinButton(String tabId) => Key('rb_tab_pin_$tabId');
+  static const Key tabContextMenu = Key('rb_tabmenu');
+  static const Key tabMenuSplit = Key('rb_tabmenu_split');
+  static const Key tabMenuMute = Key('rb_tabmenu_mute');
+
+  // Split view
+  static const Key splitViewButton = Key('rb_split_button');
+  static const Key splitMenuSeparate = Key('rb_split_separate');
+  static const Key splitViewNewTabPage = Key('rb_split_newtab');
+  static const Key splitResizeHandle = Key('rb_split_resize');
+  static Key splitViewChoice(String tabId) => Key('rb_split_choice_$tabId');
+  static Key splitPane(String tabId) => Key('rb_split_pane_$tabId');
+  static Key splitPaneMiniToolbar(String tabId) =>
+      Key('rb_split_minibar_$tabId');
+  static Key splitPaneClose(String tabId) => Key('rb_split_close_$tabId');
 
   // Toolbar & Nav
   static const Key browserToolbar = Key('rb_browser_toolbar');

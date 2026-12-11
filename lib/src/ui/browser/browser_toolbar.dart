@@ -36,7 +36,12 @@ class BrowserToolbar extends StatelessWidget {
     required this.buildBrowserMenu,
     this.actionViewFor,
     this.actionChanges,
+    this.splitViewButton,
   });
+
+  /// Builds Chrome's split view button, shown after Home while the active
+  /// tab is in a split, at the toolbar's button and icon sizes.
+  final Widget? Function(double buttonSize, double iconSize)? splitViewButton;
 
   final BrowserTab activeTab;
   final SiteInfo siteInfo;
@@ -105,6 +110,7 @@ class BrowserToolbar extends StatelessWidget {
                           onForward: onForward,
                           onReloadOrStop: onReloadOrStop,
                           onHome: onHome,
+                          splitViewButton: splitViewButton,
                         ),
                         Expanded(
                           child: pinnedExtensions.isEmpty
@@ -175,6 +181,7 @@ class BrowserToolbar extends StatelessWidget {
                         onForward: onForward,
                         onReloadOrStop: onReloadOrStop,
                         onHome: onHome,
+                        splitViewButton: splitViewButton,
                       ),
                       const SizedBox(width: 4),
                       Expanded(
@@ -289,8 +296,10 @@ class _NavButtons extends StatelessWidget {
     required this.onForward,
     required this.onReloadOrStop,
     required this.onHome,
+    this.splitViewButton,
   });
 
+  final Widget? Function(double buttonSize, double iconSize)? splitViewButton;
   final BrowserTab activeTab;
   final double buttonSize;
   final double iconSize;
@@ -352,6 +361,7 @@ class _NavButtons extends StatelessWidget {
           ),
           onPressed: onHome,
         ),
+        ?splitViewButton?.call(buttonSize, iconSize),
       ],
     );
   }

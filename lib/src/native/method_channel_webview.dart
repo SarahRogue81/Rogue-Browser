@@ -112,6 +112,13 @@ class MethodChannelWebViewController implements WebViewControllerPort {
   }
 
   @override
+  Future<void> setMutedSites(List<String> sites) {
+    return _methodChannel.invokeMethod<void>('setMutedSites', <String, dynamic>{
+      'sites': sites,
+    });
+  }
+
+  @override
   Future<Uint8List?> captureVisibleTab() {
     _ensureNotDisposed();
     return _methodChannel.invokeMethod<Uint8List>('captureVisibleTab');
@@ -199,6 +206,13 @@ class MethodChannelWebViewController implements WebViewControllerPort {
   Future<void> restorePageMenuSelection() {
     _ensureNotDisposed();
     return _methodChannel.invokeMethod<void>('restorePageMenuSelection');
+  }
+
+  @override
+  Future<bool> keepSelectionForMenu() async {
+    _ensureNotDisposed();
+    return await _methodChannel.invokeMethod<bool>('keepSelectionForMenu') ??
+        false;
   }
 
   @override

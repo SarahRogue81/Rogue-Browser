@@ -56,6 +56,7 @@ class AppSettings {
     this.clearHistoryOnExit = false,
     this.startupMode = StartupMode.newTabPage,
     this.startupPages = const <String>[],
+    this.mutedSites = const <String>[],
   });
 
   final bool askBeforeDownloading;
@@ -76,6 +77,10 @@ class AppSettings {
   /// The pages [StartupMode.specificPages] opens, in order.
   final List<String> startupPages;
 
+  /// The origins whose sound is muted ("Mute site"; Chrome's SOUND content
+  /// setting, kept per top-frame origin).
+  final List<String> mutedSites;
+
   AppSettings copyWith({
     bool? askBeforeDownloading,
     bool? showDownloadsWhenDone,
@@ -94,6 +99,7 @@ class AppSettings {
     bool? clearHistoryOnExit,
     StartupMode? startupMode,
     List<String>? startupPages,
+    List<String>? mutedSites,
   }) {
     return AppSettings(
       askBeforeDownloading: askBeforeDownloading ?? this.askBeforeDownloading,
@@ -119,6 +125,7 @@ class AppSettings {
       clearHistoryOnExit: clearHistoryOnExit ?? this.clearHistoryOnExit,
       startupMode: startupMode ?? this.startupMode,
       startupPages: startupPages ?? this.startupPages,
+      mutedSites: mutedSites ?? this.mutedSites,
     );
   }
 
@@ -139,6 +146,7 @@ class AppSettings {
       'clearHistoryOnExit': clearHistoryOnExit,
       'startupMode': startupMode.name,
       'startupPages': startupPages,
+      'mutedSites': mutedSites,
     };
   }
 
@@ -165,6 +173,9 @@ class AppSettings {
         (json['startupPages'] as List?)?.whereType<String>() ??
             const <String>[],
       ),
+      mutedSites: List<String>.unmodifiable(
+        (json['mutedSites'] as List?)?.whereType<String>() ?? const <String>[],
+      ),
     );
   }
 
@@ -186,7 +197,8 @@ class AppSettings {
         other.doNotTrack == doNotTrack &&
         other.clearHistoryOnExit == clearHistoryOnExit &&
         other.startupMode == startupMode &&
-        listEquals(other.startupPages, startupPages);
+        listEquals(other.startupPages, startupPages) &&
+        listEquals(other.mutedSites, mutedSites);
   }
 
   @override
@@ -206,6 +218,7 @@ class AppSettings {
         clearHistoryOnExit,
         startupMode,
         Object.hashAll(startupPages),
+        Object.hashAll(mutedSites),
       );
 }
 

@@ -421,7 +421,12 @@ void main() {
         );
 
         // 5. Open incognito tab, browse private URL, and close it
-        await tester.tap(find.byKey(AppKeys.incognitoButton));
+        await _sendShortcut(
+          tester,
+          LogicalKeyboardKey.keyN,
+          ctrl: true,
+          shift: true,
+        );
         await tester.pumpAndSettle();
         await rig.enterOmniboxText(tester, 'https://private.sarah-rogue.me');
         rig.activeWebView?.emitPageFinished(

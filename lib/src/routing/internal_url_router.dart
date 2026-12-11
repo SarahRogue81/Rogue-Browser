@@ -10,6 +10,7 @@ enum InternalPageKind {
   history,
   bookmarks,
   apps,
+  splitViewNewTab,
   unknown,
 }
 
@@ -209,6 +210,9 @@ abstract final class InternalUrlRouter {
       case 'apps':
         kind = InternalPageKind.apps;
         baseCanonical = RbRoutes.apps;
+      case 'split-view-new-tab':
+        kind = InternalPageKind.splitViewNewTab;
+        baseCanonical = RbRoutes.splitViewNewTab;
       default:
         kind = InternalPageKind.unknown;
         baseCanonical = '${RbRoutes.scheme}://$host$normalizedPath';
@@ -258,6 +262,8 @@ abstract final class InternalUrlRouter {
         return 'Bookmarks';
       case InternalPageKind.apps:
         return 'Apps';
+      case InternalPageKind.splitViewNewTab:
+        return 'Choose a tab';
       case InternalPageKind.unknown:
         return 'Page Not Found';
     }

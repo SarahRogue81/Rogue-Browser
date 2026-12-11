@@ -74,6 +74,9 @@ class _FakeWebViewController implements WebViewControllerPort {
   Future<void> restorePageMenuSelection() async {}
 
   @override
+  Future<bool> keepSelectionForMenu() async => false;
+
+  @override
   Future<void> sendEditKey(PageEditKey key) async {}
 
   @override
@@ -81,6 +84,9 @@ class _FakeWebViewController implements WebViewControllerPort {
 
   @override
   Future<void> focusPage() async {}
+
+  @override
+  Future<void> setMutedSites(List<String> sites) async {}
 
   @override
   Future<void> reloadBypassingCache() async {}

@@ -34,6 +34,7 @@ import 'keyboard_shortcuts.dart';
 import 'page_context_menu.dart';
 import 'profile_popover.dart';
 import 'save_share_dialogs.dart';
+import 'split_view.dart';
 import 'tab_strip.dart';
 
 const String kDefaultMobileUserAgent =
@@ -521,6 +522,33 @@ class _BrowserShellState extends State<BrowserShell> {
       if (currentActiveId != null) _focusPageOf(currentActiveId);
     }
     setState(() {});
+  }
+
+  /// The page that had the keyboard when the tab menu opened, which gets it
+  /// back, with its selection, when the menu closes.
+  WebViewControllerPort? _pageBeforeTabMenu;
+
+  /// Rogue's menus are Flutter's, but Android sends keys to the view with
+  /// the focus, so a page with the keyboard would keep Esc from the tab menu.
+  void _pageKeyboardToMenu(String tabId) {
+    final controller = _controllersByTabId[tabId];
+    _pageBeforeTabMenu = null;
+    if (controller == null) return;
+    unawaited(
+      controller
+          .keepSelectionForMenu()
+          .then((had) {
+            if (had && mounted && !_disposed) _pageBeforeTabMenu = controller;
+          })
+          .catchError((Object _) {}),
+    );
+  }
+
+  void _pageKeyboardFromMenu() {
+    final controller = _pageBeforeTabMenu;
+    _pageBeforeTabMenu = null;
+    if (controller == null || _disposed) return;
+    unawaited(controller.restorePageMenuSelection().catchError((Object _) {}));
   }
 
   /// Gives a web page's tab the keyboard once it is the one shown, as Chrome
@@ -1162,6 +1190,327 @@ class _BrowserShellState extends State<BrowserShell> {
     _tabManager!.closeTab(tabId);
   }
 
+  /// A tab's right-click menu (Chrome's tab context menu).
+  void _onTabMenuAction(String tabId, TabMenuAction action) {
+    final tabManager = _tabManager;
+    final tab = tabManager?.tabById(tabId);
+    if (tabManager == null || tab == null) return;
+    final tabs = tabManager.tabsFor(tab.profileId);
+    final index = tabs.indexWhere((t) => t.id == tabId);
+    // A new tab goes right after [tab], as Chrome places it.
+    void placeAfter(BrowserTab created) {
+      final from = tabManager
+          .tabsFor(tab.profileId)
+          .indexWhere((t) => t.id == created.id);
+      if (from > index + 1) {
+        tabManager.reorderTab(from, index + 1, profileId: tab.profileId);
+      }
+    }
+
+    switch (action) {
+      case TabMenuAction.newTabToRight:
+        placeAfter(
+          tabManager.createTab(
+            isIncognito: tab.isIncognito,
+            profileId: tab.profileId,
+          ),
+        );
+      case TabMenuAction.reload:
+        if (!InternalUrlRouter.isInternalUrl(tab.url)) {
+          _controllersByTabId[tabId]?.reload();
+        }
+      case TabMenuAction.duplicate:
+        placeAfter(
+          tabManager.createTab(
+            url: tab.url,
+            title: tab.title,
+            isIncognito: tab.isIncognito,
+            profileId: tab.profileId,
+          ),
+        );
+      case TabMenuAction.addToNewSplit:
+        // The active tab splits with a new view; another tab splits with
+        // the active one (TabStripModel::ExecuteAddToNewSplitCommand).
+        if (tabId == tabManager.activeTabIdFor(tab.profileId)) {
+          tabManager.splitActiveWithNewTab(profileId: tab.profileId);
+        } else {
+          final activeId = tabManager.activeTabIdFor(tab.profileId);
+          if (activeId != null) tabManager.createSplit(activeId, tabId);
+        }
+      case TabMenuAction.togglePin:
+        tabManager.setPinned(tabId, !tab.isPinned);
+      case TabMenuAction.toggleMuteSite:
+        unawaited(_toggleMuteSite(tab));
+      case TabMenuAction.close:
+        _closeTab(tabId);
+      case TabMenuAction.closeOthers:
+        final keep = tabManager.splitFor(tabId)?.partnerOf(tabId);
+        tabManager.selectTab(tabId);
+        closesOthers(tabs, tabId, keep: keep).forEach(_closeTab);
+      case TabMenuAction.closeToRight:
+        final keep = tabManager.splitFor(tabId)?.partnerOf(tabId);
+        closesToRight(tabs, tabId, keep: keep).forEach(_closeTab);
+    }
+  }
+
+  /// Chrome's split view menu, for the split [tabId] is in.
+  void _onSplitMenuAction(String tabId, SplitMenuAction action) {
+    final tabManager = _tabManager;
+    final split = tabManager?.splitFor(tabId);
+    if (tabManager == null || split == null) return;
+    switch (action) {
+      case SplitMenuAction.separate:
+        tabManager.separateSplit(tabId);
+      case SplitMenuAction.closeStart:
+        _closeTab(split.startId);
+      case SplitMenuAction.closeEnd:
+        _closeTab(split.endId);
+      case SplitMenuAction.toggleStacked:
+        tabManager.setSplitStacked(tabId, !split.stacked);
+      case SplitMenuAction.reverse:
+        tabManager.reverseSplit(tabId);
+    }
+  }
+
+  /// The origin "Mute site" keys on: a web page's, or null for a page with
+  /// no site to mute (an internal page, a file).
+  static String? siteOriginOf(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return null;
+    }
+    if (uri.host.isEmpty) return null;
+    return uri.origin;
+  }
+
+  /// Incognito changes to "Mute site", per profile and origin: kept for the
+  /// session only, over the profile's saved list, as Chrome's incognito
+  /// content settings inherit the regular ones without writing to them.
+  final Map<String, Map<String, bool>> _incognitoMuteOverrides =
+      <String, Map<String, bool>>{};
+
+  /// The muted origins [tab] sees.
+  List<String> _mutedSitesFor(BrowserTab tab) {
+    final saved =
+        _profileRepo?.profileById(tab.profileId)?.settings.mutedSites ??
+        const <String>[];
+    if (!tab.isIncognito) return saved;
+    final overrides =
+        _incognitoMuteOverrides[tab.profileId] ?? const <String, bool>{};
+    return <String>{
+      ...saved.where((o) => overrides[o] != false),
+      ...overrides.entries.where((e) => e.value).map((e) => e.key),
+    }.toList();
+  }
+
+  /// Whether [tab]'s site is muted, or null when it has no site to mute.
+  bool? _siteMuted(BrowserTab tab) {
+    final origin = siteOriginOf(tab.url);
+    if (origin == null) return null;
+    return _mutedSitesFor(tab).contains(origin);
+  }
+
+  /// "Mute site" / "Unmute site": every tab of the profile showing the site
+  /// follows.
+  Future<void> _toggleMuteSite(BrowserTab tab) async {
+    final origin = siteOriginOf(tab.url);
+    final repo = _profileRepo;
+    if (origin == null || repo == null) return;
+    final mute = !(_siteMuted(tab) ?? false);
+    if (tab.isIncognito) {
+      _incognitoMuteOverrides.putIfAbsent(
+        tab.profileId,
+        () => <String, bool>{},
+      )[origin] = mute;
+    } else {
+      await repo.transformSettings(
+        (current) => current.copyWith(
+          mutedSites: mute
+              ? <String>{...current.mutedSites, origin}.toList()
+              : current.mutedSites.where((o) => o != origin).toList(),
+        ),
+        profileId: tab.profileId,
+      );
+    }
+    if (!mounted || _disposed) return;
+    for (final open in _tabManager?.tabsFor(tab.profileId) ?? <BrowserTab>[]) {
+      final controller = _controllersByTabId[open.id];
+      if (controller == null) continue;
+      unawaited(
+        controller
+            .setMutedSites(_mutedSitesFor(open))
+            .catchError((Object _) {}),
+      );
+    }
+    setState(() {});
+  }
+
+  /// Chrome's split view toolbar button, while [activeTab] is in a split:
+  /// its icon shows which view is active; it opens the split view menu.
+  Widget? _splitViewButton(
+    BrowserTab activeTab,
+    double buttonSize,
+    double iconSize,
+  ) {
+    final split = _tabManager?.splitFor(activeTab.id);
+    if (split == null) return null;
+    return MenuAnchor(
+      useRootOverlay: true,
+      menuChildren: splitMenuItems(
+        split: split,
+        onAction: (action) => _onSplitMenuAction(activeTab.id, action),
+      ),
+      builder: (context, controller, _) => IconButton(
+        key: AppKeys.splitViewButton,
+        tooltip: 'Split view',
+        icon: SplitViewIcon(
+          size: iconSize,
+          stacked: split.stacked,
+          activeEnd: activeTab.id == split.endId,
+        ),
+        style: IconButton.styleFrom(
+          minimumSize: Size(buttonSize, buttonSize),
+          fixedSize: Size(buttonSize, buttonSize),
+          padding: EdgeInsets.zero,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+        constraints: BoxConstraints.tightFor(
+          width: buttonSize,
+          height: buttonSize,
+        ),
+        onPressed: () =>
+            controller.isOpen ? controller.close() : controller.open(),
+      ),
+    );
+  }
+
+  /// The page content: the active tab's, or both views of its split, each
+  /// in a rounded pane with a mini toolbar, a handle between them that
+  /// resizes them. Every tab's content stays built, hidden when not shown,
+  /// so a page keeps its state.
+  Widget _buildContentArea(
+    TabManager tabManager,
+    List<BrowserTab> tabs,
+    BrowserTab activeTab,
+  ) {
+    final split = tabManager.splitFor(activeTab.id);
+    final theme = Theme.of(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final size = constraints.biggest;
+        const pad = 6.0;
+        const gap = 8.0;
+        Rect? startRect;
+        Rect? endRect;
+        Rect? handleRect;
+        if (split != null) {
+          final inner = Rect.fromLTWH(
+            pad,
+            pad,
+            (size.width - 2 * pad).clamp(0, double.infinity),
+            (size.height - 2 * pad).clamp(0, double.infinity),
+          );
+          if (split.stacked) {
+            final startH = ((inner.height - gap) * split.ratio).clamp(
+              0.0,
+              double.infinity,
+            );
+            startRect = Rect.fromLTWH(
+              inner.left,
+              inner.top,
+              inner.width,
+              startH,
+            );
+            handleRect = Rect.fromLTWH(
+              inner.left,
+              startRect.bottom,
+              inner.width,
+              gap,
+            );
+            endRect = Rect.fromLTRB(
+              inner.left,
+              handleRect.bottom,
+              inner.right,
+              inner.bottom,
+            );
+          } else {
+            final startW = ((inner.width - gap) * split.ratio).clamp(
+              0.0,
+              double.infinity,
+            );
+            startRect = Rect.fromLTWH(
+              inner.left,
+              inner.top,
+              startW,
+              inner.height,
+            );
+            handleRect = Rect.fromLTWH(
+              startRect.right,
+              inner.top,
+              gap,
+              inner.height,
+            );
+            endRect = Rect.fromLTRB(
+              handleRect.right,
+              inner.top,
+              inner.right,
+              inner.bottom,
+            );
+          }
+        }
+        final full = Offset.zero & size;
+        return ColoredBox(
+          color: split == null ? Colors.transparent : theme.colorScheme.surface,
+          child: Stack(
+            children: <Widget>[
+              for (final tab in tabs)
+                () {
+                  final inSplit = split?.contains(tab.id) ?? false;
+                  final rect = !inSplit
+                      ? full
+                      : (tab.id == split!.startId ? startRect! : endRect!);
+                  return Positioned.fromRect(
+                    key: ValueKey<String>('content_${tab.id}'),
+                    rect: rect,
+                    child: Visibility(
+                      visible: tab.id == activeTab.id || inSplit,
+                      maintainState: true,
+                      child: _SplitPane(
+                        key: AppKeys.splitPane(tab.id),
+                        inSplit: inSplit,
+                        isActive: tab.id == activeTab.id,
+                        tab: tab,
+                        onActivate: () => tabManager.selectTab(tab.id),
+                        onClose: () => _closeTab(tab.id),
+                        child: _buildTabContent(tab),
+                      ),
+                    ),
+                  );
+                }(),
+              if (split != null && handleRect != null)
+                Positioned.fromRect(
+                  rect: handleRect,
+                  child: _SplitResizeHandle(
+                    stacked: split.stacked,
+                    onDrag: (delta) {
+                      final extent = split.stacked
+                          ? size.height - 2 * pad - gap
+                          : size.width - 2 * pad - gap;
+                      if (extent <= 0) return;
+                      tabManager.setSplitRatio(
+                        activeTab.id,
+                        split.ratio + delta / extent,
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   void _openFindBar() {
     setState(() => _isFindBarVisible = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1789,6 +2138,24 @@ class _BrowserShellState extends State<BrowserShell> {
             if (!open.isIncognito && !InternalUrlRouter.isInternalUrl(open.url))
               open.url,
         ],
+        splitViewNewTab: (_) => SplitViewNewTabPage(
+          tabs: <BrowserTab>[
+            for (final open in _tabManager!.tabsFor(tab.profileId))
+              if (open.id != tab.id &&
+                  open.isIncognito == tab.isIncognito &&
+                  open.url != RbRoutes.splitViewNewTab &&
+                  _tabManager!.splitFor(open.id) == null)
+                open,
+          ],
+          onChoose: (chosenId) {
+            final service = _extensionService;
+            if (service is ExtensionService) {
+              service.onTabNewPage(tab.id, closed: true);
+            }
+            _tabManager!.replaceInSplit(tab.id, chosenId);
+          },
+          onClose: () => _closeTab(tab.id),
+        ),
       );
     }
 
@@ -1803,6 +2170,7 @@ class _BrowserShellState extends State<BrowserShell> {
         userAgent: _effectiveUserAgent(),
         supportsNewWindows: true,
         adoptWindowId: _adoptWindowIdByTabId[tab.id],
+        mutedSites: _mutedSitesFor(tab),
       ),
       onControllerCreated: (controller) {
         _adoptWindowIdByTabId.remove(tab.id);
@@ -1872,8 +2240,6 @@ class _BrowserShellState extends State<BrowserShell> {
         )
         .length;
     final isEffectiveFullscreen = _effectiveFullscreen();
-    final activeIndex = tabs.indexWhere((t) => t.id == activeTab.id);
-
     return Theme(
       data: themeData,
       child: BrowserKeyboardShortcuts(
@@ -1927,11 +2293,15 @@ class _BrowserShellState extends State<BrowserShell> {
                     activeTabId: activeTab.id,
                     onSelectTab: tabManager.selectTab,
                     onCloseTab: _closeTab,
-                    onTogglePin: tabManager.setPinned,
+                    onMenuOpened: () => _pageKeyboardToMenu(activeTab.id),
+                    onMenuClosed: _pageKeyboardFromMenu,
                     onReorderTab: tabManager.reorderTab,
                     onNewTab: () => tabManager.createTab(),
-                    onNewIncognitoTab: () =>
-                        tabManager.createTab(isIncognito: true),
+                    onTabMenuAction: _onTabMenuAction,
+                    splitFor: tabManager.splitFor,
+                    siteMuted: _siteMuted,
+                    onSplitMenuAction: _onSplitMenuAction,
+                    onSwapIntoSplit: tabManager.swapIntoSplit,
                   ),
                   KeyedSubtree(
                     key: _toolbarAnchorKey,
@@ -1964,6 +2334,8 @@ class _BrowserShellState extends State<BrowserShell> {
                         }
                       },
                       onHome: () => _navigateTab(activeTab.id, RbRoutes.newTab),
+                      splitViewButton: (buttonSize, iconSize) =>
+                          _splitViewButton(activeTab, buttonSize, iconSize),
                       onOmniboxSubmitted: (input) =>
                           _navigateTab(activeTab.id, input),
                       onToggleBookmark: () {
@@ -2152,11 +2524,8 @@ class _BrowserShellState extends State<BrowserShell> {
                   child: Stack(
                     children: <Widget>[
                       if (tabs.isNotEmpty)
-                        IndexedStack(
-                          index: activeIndex < 0 ? 0 : activeIndex,
-                          children: tabs
-                              .map(_buildTabContent)
-                              .toList(growable: false),
+                        Positioned.fill(
+                          child: _buildContentArea(tabManager, tabs, activeTab),
                         ),
                       if (_completedDownloadToast != null &&
                           !_isDownloadsDialogOpen)
@@ -2551,3 +2920,116 @@ class _PageMenuActions implements PageContextMenuActions {
   }
 }
 
+/// A tab's content. In a split it sits in a rounded pane, outlined (more
+/// strongly when active), with Chrome's mini toolbar at its bottom corner;
+/// a press in an inactive pane makes its tab active. The widget tree is the
+/// same in and out of a split, so the page is never rebuilt.
+class _SplitPane extends StatelessWidget {
+  const _SplitPane({
+    super.key,
+    required this.inSplit,
+    required this.isActive,
+    required this.tab,
+    required this.onActivate,
+    required this.onClose,
+    required this.child,
+  });
+
+  final bool inSplit;
+  final bool isActive;
+  final BrowserTab tab;
+  final VoidCallback onActivate;
+  final VoidCallback onClose;
+  final Widget child;
+
+  static const double _radius = 8;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (_) {
+        if (inSplit && !isActive) onActivate();
+      },
+      child: Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          ClipRRect(
+            borderRadius: BorderRadius.circular(inSplit ? _radius : 0),
+            clipBehavior: inSplit ? Clip.antiAlias : Clip.none,
+            child: child,
+          ),
+          IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(_radius),
+                border: inSplit
+                    ? Border.all(
+                        color: isActive
+                            ? theme.colorScheme.primary
+                            : theme.colorScheme.outlineVariant,
+                        width: isActive ? 2 : 1,
+                      )
+                    : null,
+              ),
+            ),
+          ),
+          if (inSplit)
+            Positioned(
+              right: 0,
+              bottom: 0,
+              child: ClipRRect(
+                borderRadius: const BorderRadius.only(
+                  bottomRight: Radius.circular(_radius),
+                ),
+                child: SplitPaneMiniToolbar(
+                  tab: tab,
+                  isActive: isActive,
+                  onClose: onClose,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The gap between a split's views: dragging it resizes them.
+class _SplitResizeHandle extends StatelessWidget {
+  const _SplitResizeHandle({required this.stacked, required this.onDrag});
+
+  final bool stacked;
+  final ValueChanged<double> onDrag;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return MouseRegion(
+      cursor: stacked
+          ? SystemMouseCursors.resizeRow
+          : SystemMouseCursors.resizeColumn,
+      child: GestureDetector(
+        key: AppKeys.splitResizeHandle,
+        behavior: HitTestBehavior.opaque,
+        onHorizontalDragUpdate: stacked
+            ? null
+            : (details) => onDrag(details.delta.dx),
+        onVerticalDragUpdate: stacked
+            ? (details) => onDrag(details.delta.dy)
+            : null,
+        child: Center(
+          child: Container(
+            width: stacked ? 32 : 4,
+            height: stacked ? 4 : 32,
+            decoration: BoxDecoration(
+              color: theme.colorScheme.outline,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
