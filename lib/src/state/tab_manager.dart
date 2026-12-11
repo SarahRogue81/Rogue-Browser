@@ -588,7 +588,21 @@ class TabManager extends ChangeNotifier {
       );
     }
 
-    if (scheme == 'about' || scheme == 'data' || scheme == 'file') {
+    // A local or shared file, as Chrome describes one: a file: URL, or a
+    // content: URI another app handed over (Files' "Open with").
+    if (scheme == 'file' || scheme == 'content') {
+      return SiteInfo(
+        url: trimmed,
+        host: host,
+        isSecure: false,
+        isInternal: false,
+        isFile: true,
+        securityLabel: "You're viewing a local or shared file",
+        activeExtensionIds: activeExtensionIds,
+      );
+    }
+
+    if (scheme == 'about' || scheme == 'data') {
       return SiteInfo(
         url: trimmed,
         host: host,

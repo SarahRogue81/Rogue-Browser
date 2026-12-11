@@ -110,7 +110,9 @@ class _OmniboxState extends State<Omnibox> {
                     children: <Widget>[
                       Icon(
                         _siteIconData(info),
-                        color: info.isSecure
+                        color: info.isFile
+                            ? theme.colorScheme.onSurfaceVariant
+                            : info.isSecure
                             ? theme.colorScheme.primary
                             : theme.colorScheme.error,
                       ),
@@ -118,7 +120,7 @@ class _OmniboxState extends State<Omnibox> {
                       Expanded(
                         child: Text(
                           info.securityLabel,
-                          maxLines: 1,
+                          maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.titleMedium,
                         ),
@@ -207,8 +209,49 @@ class _OmniboxState extends State<Omnibox> {
     );
   }
 
+  /// Chrome's "ⓘ File" chip, shown for a local or shared file in place of
+  /// the padlock; it opens the site information as the padlock does.
+  Widget _fileChip(ThemeData theme, double iconSize) {
+    final color = theme.colorScheme.onSurfaceVariant;
+    return Padding(
+      padding: const EdgeInsets.only(left: 3, right: 2),
+      child: Tooltip(
+        message: 'View site information',
+        child: Material(
+          color: theme.colorScheme.surfaceContainerLow,
+          shape: const StadiumBorder(),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            key: AppKeys.siteInfoButton,
+            onTap: _showSiteInfoDialog,
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: 8,
+                vertical: widget.compact ? 3 : 4,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(Icons.info_outline, size: iconSize, color: color),
+                  const SizedBox(width: 5),
+                  Text(
+                    'File',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontSize: 13.5,
+                      color: color,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   static IconData _siteIconData(SiteInfo info) {
-    if (info.isInternal) return Icons.info_outline;
+    if (info.isInternal || info.isFile) return Icons.info_outline;
     if (info.isSecure) return Icons.lock;
     return Icons.lock_open;
   }
@@ -241,23 +284,26 @@ class _OmniboxState extends State<Omnibox> {
       ),
       child: Row(
         children: <Widget>[
-          IconButton(
-            key: AppKeys.siteInfoButton,
-            tooltip: 'View site information',
-            icon: Icon(
-              _siteIconData(info),
-              size: iconSize,
-              color: info.isInternal || info.isSecure
-                  ? theme.colorScheme.onSurfaceVariant
-                  : theme.colorScheme.error,
+          if (info.isFile)
+            _fileChip(theme, iconSize)
+          else
+            IconButton(
+              key: AppKeys.siteInfoButton,
+              tooltip: 'View site information',
+              icon: Icon(
+                _siteIconData(info),
+                size: iconSize,
+                color: info.isInternal || info.isSecure
+                    ? theme.colorScheme.onSurfaceVariant
+                    : theme.colorScheme.error,
+              ),
+              style: buttonStyle,
+              constraints: BoxConstraints.tightFor(
+                width: buttonSize,
+                height: buttonSize,
+              ),
+              onPressed: _showSiteInfoDialog,
             ),
-            style: buttonStyle,
-            constraints: BoxConstraints.tightFor(
-              width: buttonSize,
-              height: buttonSize,
-            ),
-            onPressed: _showSiteInfoDialog,
-          ),
           Expanded(
             child: TextField(
               key: AppKeys.omniboxField,

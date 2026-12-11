@@ -274,6 +274,30 @@ void main() {
     );
     expect(httpInfo.isSecure, isFalse);
     expect(httpInfo.securityLabel, 'Not secure');
+    expect(httpInfo.isFile, isFalse);
+  });
+
+  test('buildSiteInfo marks local and shared files, as Chrome does', () {
+    for (final url in <String>[
+      'content://com.android.providers.downloads.documents/document/msf%3A1',
+      'file:///sdcard/Download/page.html',
+    ]) {
+      final info = TabManager.buildSiteInfo(
+        BrowserTab(id: '4', profileId: 'default', url: url, title: 'Page'),
+      );
+      expect(info.isFile, isTrue, reason: url);
+      expect(info.isSecure, isFalse, reason: url);
+      expect(info.securityLabel, "You're viewing a local or shared file");
+    }
+    final blank = TabManager.buildSiteInfo(
+      const BrowserTab(
+        id: '5',
+        profileId: 'default',
+        url: 'about:blank',
+        title: '',
+      ),
+    );
+    expect(blank.isFile, isFalse);
   });
 
   test('view-source: and a web address opens its source, as in Chrome', () {

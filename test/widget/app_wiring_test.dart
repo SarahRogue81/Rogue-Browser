@@ -405,6 +405,33 @@ void main() {
   );
 
   testWidgets(
+    'A link handed to Rogue while it is starting opens once it has, as the tab shown',
+    (WidgetTester tester) async {
+      await tester.pumpWidget(const RogueBrowserApp());
+      // Android brings a window back with its saved state and then hands it
+      // the link, before Rogue has loaded.
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        kPlatformMethodChannel,
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('onNewLaunchParams', <String, dynamic>{
+            'initialUrl': 'chrome://settings/downloads',
+            'isPwa': false,
+          }),
+        ),
+        (_) {},
+      );
+      await _pumpUntilInitialized(
+        tester,
+        find.byKey(AppKeys.settingsDownloadsLocationText),
+      );
+
+      expect(find.byKey(AppKeys.settingsPage), findsOneWidget);
+      expect(find.byKey(AppKeys.settingsDownloadsLocationText), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'RogueBrowserApp applies InitialLaunchParams for external URL and chrome:// redirect',
     (WidgetTester tester) async {
       _installExtensionsChannelMock();

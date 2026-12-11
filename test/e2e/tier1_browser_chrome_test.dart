@@ -171,6 +171,40 @@ void main() {
     );
 
     testWidgets(
+      'T1-A8-02b: A local or shared file shows the File chip, not a padlock',
+      (tester) async {
+        final rig = await E2ETestRig.create();
+        await rig.pumpBrowserApp(tester, viewportSize: ViewportPresets.desktop);
+
+        const fileUrl =
+            'content://com.android.providers.downloads.documents/document/msf%3A1';
+        await rig.enterOmniboxText(tester, fileUrl);
+        rig.activeWebView!.emitPageFinished(fileUrl, title: 'Saved page');
+        await tester.pumpAndSettle();
+
+        final chip = find.byKey(AppKeys.siteInfoButton);
+        expect(
+          find.descendant(of: chip, matching: find.text('File')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: chip, matching: find.byIcon(Icons.info_outline)),
+          findsOneWidget,
+        );
+        expect(find.byIcon(Icons.lock), findsNothing);
+        expect(find.byIcon(Icons.lock_open), findsNothing);
+
+        await tester.tap(chip);
+        await tester.pumpAndSettle();
+        expect(find.byKey(AppKeys.siteInfoPopover), findsOneWidget);
+        expect(
+          find.text("You're viewing a local or shared file"),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
       'T1-A8-03 (F4.3): Bookmark star adds URL to Bookmarks bar, toggles visibility, and navigates on tap',
       (tester) async {
         final rig = await E2ETestRig.create();
