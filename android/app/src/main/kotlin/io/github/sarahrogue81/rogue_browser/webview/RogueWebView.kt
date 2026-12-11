@@ -10,6 +10,7 @@ import android.view.ActionMode
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
+import io.flutter.embedding.android.FlutterView
 import android.webkit.WebView
 
 /**
@@ -76,7 +77,20 @@ internal class RogueWebView(context: Context) : WebView(context) {
      * saved as the menu opens and put back, with the page's focus, as the
      * menu closes (before the chosen item runs).
      */
-    fun savePageMenuSelection() = evaluateJavascript(SelectionSnapshot.save(PAGE_MENU_KEY), null)
+    fun savePageMenuSelection() = evaluateJavascript(SelectionSnapshot.save(PAGE_MENU_KEY)) {
+        // The menu is Flutter's, but keys go to the focused Android view:
+        // Flutter's gets them while the menu is open (Esc, arrow keys).
+        if (isAttachedToWindow) flutterView()?.requestFocus()
+    }
+
+    private fun flutterView(): View? {
+        var p = parent
+        while (p != null) {
+            if (p is FlutterView) return p
+            p = p.parent
+        }
+        return null
+    }
 
     fun restorePageMenuSelection(done: () -> Unit) {
         requestFocus()
