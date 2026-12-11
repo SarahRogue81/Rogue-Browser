@@ -27,10 +27,10 @@ abstract final class AppKeys {
   // Tab Strip
   static const Key tabStrip = Key('rb_tab_strip');
   static const Key newTabButton = Key('rb_new_tab_button');
-  static const Key incognitoButton = Key('rb_incognito_button');
+  static const Key tabSearchButton = Key('rb_tabsearch_button');
+  static const Key tabSearchPopover = Key('rb_tabsearch_popover');
   static Key tabItem(String tabId) => Key('rb_tab_$tabId');
   static Key tabCloseButton(String tabId) => Key('rb_tab_close_$tabId');
-  static Key tabPinButton(String tabId) => Key('rb_tab_pin_$tabId');
 
   // Toolbar & Nav
   static const Key browserToolbar = Key('rb_browser_toolbar');

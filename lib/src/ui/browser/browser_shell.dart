@@ -1162,6 +1162,56 @@ class _BrowserShellState extends State<BrowserShell> {
     _tabManager!.closeTab(tabId);
   }
 
+  /// A tab's right-click menu (Chrome's tab context menu).
+  void _onTabMenuAction(String tabId, TabMenuAction action) {
+    final tabManager = _tabManager;
+    final tab = tabManager?.tabById(tabId);
+    if (tabManager == null || tab == null) return;
+    final tabs = tabManager.tabsFor(tab.profileId);
+    final index = tabs.indexWhere((t) => t.id == tabId);
+    // A new tab goes right after [tab], as Chrome places it.
+    void placeAfter(BrowserTab created) {
+      final from = tabManager
+          .tabsFor(tab.profileId)
+          .indexWhere((t) => t.id == created.id);
+      if (from > index + 1) {
+        tabManager.reorderTab(from, index + 1, profileId: tab.profileId);
+      }
+    }
+
+    switch (action) {
+      case TabMenuAction.newTabToRight:
+        placeAfter(
+          tabManager.createTab(
+            isIncognito: tab.isIncognito,
+            profileId: tab.profileId,
+          ),
+        );
+      case TabMenuAction.reload:
+        if (!InternalUrlRouter.isInternalUrl(tab.url)) {
+          _controllersByTabId[tabId]?.reload();
+        }
+      case TabMenuAction.duplicate:
+        placeAfter(
+          tabManager.createTab(
+            url: tab.url,
+            title: tab.title,
+            isIncognito: tab.isIncognito,
+            profileId: tab.profileId,
+          ),
+        );
+      case TabMenuAction.togglePin:
+        tabManager.setPinned(tabId, !tab.isPinned);
+      case TabMenuAction.close:
+        _closeTab(tabId);
+      case TabMenuAction.closeOthers:
+        tabManager.selectTab(tabId);
+        closesOthers(tabs, tabId).forEach(_closeTab);
+      case TabMenuAction.closeToRight:
+        closesToRight(tabs, tabId).forEach(_closeTab);
+    }
+  }
+
   void _openFindBar() {
     setState(() => _isFindBarVisible = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1927,11 +1977,9 @@ class _BrowserShellState extends State<BrowserShell> {
                     activeTabId: activeTab.id,
                     onSelectTab: tabManager.selectTab,
                     onCloseTab: _closeTab,
-                    onTogglePin: tabManager.setPinned,
                     onReorderTab: tabManager.reorderTab,
                     onNewTab: () => tabManager.createTab(),
-                    onNewIncognitoTab: () =>
-                        tabManager.createTab(isIncognito: true),
+                    onTabMenuAction: _onTabMenuAction,
                   ),
                   KeyedSubtree(
                     key: _toolbarAnchorKey,

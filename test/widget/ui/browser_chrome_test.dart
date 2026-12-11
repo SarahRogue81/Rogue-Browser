@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rogue_browser/src/contracts/app_keys.dart';
@@ -597,6 +598,21 @@ class _PendingKeyPersistenceStore implements PersistenceStore {
       _inner.listKeys(prefix: prefix);
 }
 
+/// Pins (or unpins) a tab from its right-click menu, as in Chrome.
+Future<void> _toggleTabPin(WidgetTester tester, String tabId) async {
+  await tester.tap(
+    find.byKey(AppKeys.tabItem(tabId)),
+    buttons: kSecondaryMouseButton,
+    kind: PointerDeviceKind.mouse,
+  );
+  await tester.pumpAndSettle();
+  final item = find.text('Pin').evaluate().isNotEmpty
+      ? find.text('Pin')
+      : find.text('Unpin');
+  await tester.tap(item);
+  await tester.pumpAndSettle();
+}
+
 void main() {
   testWidgets(
     'BrowserShell falls back to InMemoryPersistenceStore when platform channel is unmocked',
@@ -645,6 +661,138 @@ void main() {
   );
 
   testWidgets(
+    "A tab's right-click menu, tab search and middle-click work as in Chrome",
+    (tester) async {
+      final store = InMemoryPersistenceStore();
+      final dlPort = _FakeDownloadPort();
+      final platformPort = _FakePlatformPort();
+      final wvFactory = _FakeWebViewFactory();
+      final extService = _FakeExtensionService();
+      final repo = ProfileRepository(
+        persistenceStore: store,
+        downloadPort: dlPort,
+      );
+      await repo.initialize();
+      final tabManager = TabManager(initialProfileId: repo.activeProfileId);
+      addTearDown(repo.dispose);
+      addTearDown(tabManager.dispose);
+      addTearDown(dlPort.dispose);
+      addTearDown(extService.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: BrowserShell(
+            webViewFactory: wvFactory,
+            downloadPort: dlPort,
+            platformPort: platformPort,
+            extensionService: extService,
+            persistenceStore: store,
+            profileRepository: repo,
+            tabManager: tabManager,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      List<String> urls() =>
+          tabManager.activeProfileTabs.map((t) => t.url).toList();
+      Future<void> menu(String tabId, String item) async {
+        await tester.tap(
+          find.byKey(AppKeys.tabItem(tabId)),
+          buttons: kSecondaryMouseButton,
+          kind: PointerDeviceKind.mouse,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(item));
+        await tester.pumpAndSettle();
+      }
+
+      final a = tabManager.activeProfileTabs.single.id;
+      tabManager.navigateFromOmnibox(a, 'https://a.sarah-rogue.me/');
+      final b = tabManager.createTab(url: 'https://b.sarah-rogue.me/').id;
+      await tester.pumpAndSettle();
+
+      // The menu lists Chrome's items in Chrome's order.
+      await tester.tap(
+        find.byKey(AppKeys.tabItem(a)),
+        buttons: kSecondaryMouseButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      final labels = <String>[
+        'New tab to the right',
+        'Reload',
+        'Duplicate',
+        'Pin',
+        'Close',
+        'Close other tabs',
+        'Close tabs to the right',
+      ];
+      final tops = <double>[
+        for (final label in labels) tester.getTopLeft(find.text(label)).dy,
+      ];
+      expect(tops, List<double>.of(tops)..sort());
+      await tester.tapAt(const Offset(5, 500));
+      await tester.pumpAndSettle();
+
+      // Duplicate and New tab to the right open right after the tab.
+      await menu(a, 'Duplicate');
+      expect(urls(), <String>[
+        'https://a.sarah-rogue.me/',
+        'https://a.sarah-rogue.me/',
+        'https://b.sarah-rogue.me/',
+      ]);
+      await menu(a, 'New tab to the right');
+      expect(urls()[1], RbRoutes.newTab);
+      expect(tabManager.activeTab!.url, RbRoutes.newTab);
+      expect(urls(), hasLength(4));
+
+      // Close tabs to the right, then Close other tabs, leave pinned tabs.
+      await menu(b, 'Pin');
+      expect(tabManager.activeProfileTabs.first.id, b);
+      await menu(a, 'Close tabs to the right');
+      expect(urls(), <String>[
+        'https://b.sarah-rogue.me/',
+        'https://a.sarah-rogue.me/',
+      ]);
+      tabManager.createTab(url: 'https://c.sarah-rogue.me/');
+      await tester.pumpAndSettle();
+      await menu(a, 'Close other tabs');
+      expect(urls(), <String>[
+        'https://b.sarah-rogue.me/',
+        'https://a.sarah-rogue.me/',
+      ]);
+      expect(tabManager.activeTabId, a);
+
+      // Tab search lists the tabs, filters them and switches to one.
+      await tester.tap(find.byKey(AppKeys.tabSearchButton));
+      await tester.pumpAndSettle();
+      expect(find.byKey(AppKeys.tabSearchPopover), findsOneWidget);
+      await tester.enterText(
+        find.descendant(
+          of: find.byKey(AppKeys.tabSearchPopover),
+          matching: find.byType(TextField),
+        ),
+        'b.sarah',
+      );
+      await tester.pumpAndSettle();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(find.byKey(AppKeys.tabSearchPopover), findsNothing);
+      expect(tabManager.activeTabId, b);
+
+      // Middle-click closes a tab.
+      await tester.tap(
+        find.byKey(AppKeys.tabItem(a)),
+        buttons: kMiddleMouseButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      expect(urls(), <String>['https://b.sarah-rogue.me/']);
+    },
+  );
+
+  testWidgets(
     'TabStrip creates, selects, pins, reorders, closes tabs, and auto-creates rb://newtab on sole close',
     (tester) async {
       final store = InMemoryPersistenceStore();
@@ -687,7 +835,11 @@ void main() {
       expect(tabManager.activeProfileTabs.length, 2);
       final secondId = tabManager.activeTabId!;
 
-      await tester.tap(find.byKey(AppKeys.incognitoButton));
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       await tester.pumpAndSettle();
       expect(tabManager.activeProfileTabs.length, 3);
       final thirdId = tabManager.activeTabId!;
@@ -698,8 +850,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(tabManager.activeTabId, firstId);
 
-      await tester.tap(find.byKey(AppKeys.tabPinButton(secondId)));
-      await tester.pumpAndSettle();
+      await _toggleTabPin(tester, secondId);
       expect(tabManager.tabById(secondId)!.isPinned, isTrue);
       // Pinned tab moves to index 0 before unpinned tabs.
       expect(tabManager.activeProfileTabs.first.id, secondId);
@@ -711,7 +862,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(tabManager.activeProfileTabs.length, 1);
 
-      await tester.tap(find.byKey(AppKeys.tabCloseButton(secondId)));
+      // A pinned tab shows only its icon, as in Chrome: close it from its
+      // right-click menu.
+      expect(find.byKey(AppKeys.tabCloseButton(secondId)), findsNothing);
+      await tester.tap(
+        find.byKey(AppKeys.tabItem(secondId)),
+        buttons: kSecondaryMouseButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Close'));
       await tester.pumpAndSettle();
       expect(tabManager.activeProfileTabs.length, 1);
       expect(tabManager.activeTab!.url, RbRoutes.newTab);

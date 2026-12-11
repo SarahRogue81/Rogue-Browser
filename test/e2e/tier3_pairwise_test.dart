@@ -692,7 +692,12 @@ void main() {
         await _sendShortcut(tester, LogicalKeyboardKey.keyW, ctrl: true);
 
         // Open and close an incognito tab.
-        await tester.tap(find.byKey(AppKeys.incognitoButton));
+        await _sendShortcut(
+          tester,
+          LogicalKeyboardKey.keyN,
+          ctrl: true,
+          shift: true,
+        );
         await tester.pumpAndSettle();
         await rig.enterOmniboxText(tester, 'https://secret.example.org');
         await _sendShortcut(tester, LogicalKeyboardKey.keyW, ctrl: true);
