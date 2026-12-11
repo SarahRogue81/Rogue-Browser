@@ -717,6 +717,7 @@ class _BrowserShellState extends State<BrowserShell> {
           controller,
           language,
           event.selectionText,
+          event.editable,
         ),
       ),
     );
@@ -2277,6 +2278,7 @@ class _PageMenuActions implements PageContextMenuActions {
     this._controller,
     this._language,
     this._selection,
+    this._editable,
   );
 
   final _BrowserShellState _shell;
@@ -2284,6 +2286,7 @@ class _PageMenuActions implements PageContextMenuActions {
   final WebViewControllerPort _controller;
   final String _language;
   final String _selection;
+  final bool _editable;
 
   @override
   void copy(String text) {
@@ -2330,9 +2333,24 @@ class _PageMenuActions implements PageContextMenuActions {
             appTabId: _tab.id,
             pageUrl: _tab.url,
             selectionText: _selection,
-            editable: false,
+            editable: _editable,
           )
           .catchError((Object _) {}),
+    );
+  }
+
+  @override
+  void editKey(PageEditKey key) {
+    unawaited(_controller.sendEditKey(key).catchError((Object _) {}));
+  }
+
+  @override
+  void share(String text) {
+    unawaited(
+      _shell._platformPort.shareUrl(url: text.trim()).then(
+        (_) {},
+        onError: (Object _) {},
+      ),
     );
   }
 

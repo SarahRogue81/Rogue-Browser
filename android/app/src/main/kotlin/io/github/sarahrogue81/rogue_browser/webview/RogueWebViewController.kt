@@ -524,8 +524,15 @@ class RogueWebViewController(
                 }
             }
             "restorePageMenuSelection" -> {
-                (webView as RogueWebView).restorePageMenuSelection()
-                result.success(null)
+                (webView as RogueWebView).restorePageMenuSelection { result.success(null) }
+            }
+            "sendEditKey" -> {
+                val key = PageContextMenu.editKey(call.argument<String>("command") ?: "")
+                if (key != null) {
+                    webView.requestFocus()
+                    dispatchCtrlKey(key.first, shift = key.second)
+                }
+                result.success(key != null)
             }
             "execEditCommand" -> {
                 val command = call.argument<String>("command") ?: ""
@@ -762,14 +769,12 @@ class RogueWebViewController(
         webView.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0))
     }
 
-    private fun dispatchCtrlKey(keyCode: Int) {
+    private fun dispatchCtrlKey(keyCode: Int, shift: Boolean = false) {
         val now = SystemClock.uptimeMillis()
-        webView.dispatchKeyEvent(
-            KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, KeyEvent.META_CTRL_ON),
-        )
-        webView.dispatchKeyEvent(
-            KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, KeyEvent.META_CTRL_ON),
-        )
+        val meta = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON or
+            if (shift) KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON else 0
+        webView.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, meta))
+        webView.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, meta))
     }
 
     private fun emitEvent(payload: Map<String, Any?>) {
@@ -881,7 +886,7 @@ class RogueWebViewController(
         val items = if (incognito) {
             emptyList()
         } else {
-            ExtensionContextMenus.pick(ExtensionContextMenus.itemsFor(profileId), text, false, pageUrl)
+            ExtensionContextMenus.pick(ExtensionContextMenus.itemsFor(profileId), text, request.editable, pageUrl)
         }
         emitEvent(
             mapOf(
@@ -892,6 +897,7 @@ class RogueWebViewController(
                 "pageUrl" to pageUrl,
                 "pageTitle" to webView.title,
                 "hasArticle" to request.hasArticle,
+                "editable" to request.editable,
                 "extensionItems" to items.map {
                     mapOf(
                         "extensionId" to it.extensionId,

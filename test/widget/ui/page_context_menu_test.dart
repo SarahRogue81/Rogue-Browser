@@ -23,15 +23,22 @@ class _Recorder implements PageContextMenuActions {
       calls.add('ext:${item.extensionId}:${item.itemKey}');
   @override
   void inspect() => calls.add('inspect');
+  @override
+  void editKey(PageEditKey key) => calls.add('key:${key.name}');
+  @override
+  void share(String text) => calls.add('share:$text');
 }
 
 PageContextMenuEvent _event({
   bool hasArticle = true,
+  bool editable = false,
+  String text = 'welcome to my website',
   List<PageMenuExtensionItem> items = const <PageMenuExtensionItem>[],
 }) => PageContextMenuEvent(
   x: 10,
   y: 10,
-  selectionText: 'welcome to my website',
+  editable: editable,
+  selectionText: text,
   pageUrl: 'https://sarah-rogue.me/',
   hasArticle: hasArticle,
   extensionItems: items,
@@ -252,5 +259,71 @@ void main() {
     expect(event.extensionItems, hasLength(1));
     expect(event.extensionItems.single.enabled, isFalse);
     expect(event.extensionItems.single.iconFile, isNull);
+  });
+
+  testWidgets('in editable text it is Chrome’s editing menu, with Share', (
+    tester,
+  ) async {
+    final recorder = await _open(
+      tester,
+      _event(
+        editable: true,
+        text: 'good morning',
+        items: const <PageMenuExtensionItem>[
+          PageMenuExtensionItem(
+            extensionId: 'oldceeleldhonbafppcapldpdifcinji',
+            itemKey: '1',
+            title: 'Check text in Editor',
+          ),
+        ],
+      ),
+    );
+    final labels = <String>[
+      'Undo',
+      'Redo',
+      'Cut',
+      'Copy',
+      'Paste',
+      'Paste as plain text',
+      'Select all',
+      'Search Google for “good morning”',
+      'Share…',
+      'Check text in Editor',
+      'Inspect',
+    ];
+    double lastY = -1;
+    for (final label in labels) {
+      final y = tester.getTopLeft(find.text(label)).dy;
+      expect(y, greaterThan(lastY), reason: label);
+      lastY = y;
+    }
+    expect(find.text('Print…'), findsNothing);
+    expect(find.text('Copy link to highlight'), findsNothing);
+    await tester.tap(find.text('Paste as plain text'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Share…'));
+    await tester.pumpAndSettle();
+    expect(recorder.calls, <String>[
+      'restored',
+      'key:pastePlain',
+      'restored',
+      'share:good morning',
+    ]);
+  });
+
+  testWidgets('in editable text with nothing selected, Cut and Copy are off', (
+    tester,
+  ) async {
+    final recorder = await _open(tester, _event(editable: true, text: ''));
+    expect(find.text('Share…'), findsNothing);
+    expect(find.textContaining('Search Google'), findsNothing);
+    await tester.tap(find.text('Cut'));
+    await tester.pumpAndSettle();
+    expect(recorder.calls, isEmpty);
+    await tester.tap(find.text('Paste'));
+    await tester.pumpAndSettle();
+    expect(recorder.calls, <String>['restored', 'key:paste']);
   });
 }

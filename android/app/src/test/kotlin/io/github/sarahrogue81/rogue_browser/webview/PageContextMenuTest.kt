@@ -1,5 +1,6 @@
 package io.github.sarahrogue81.rogue_browser.webview
 
+import android.view.KeyEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -12,6 +13,21 @@ class PageContextMenuTest {
         assertEquals("welcome to my website", request.selectionText)
         assertTrue(request.hasArticle)
         assertEquals(false, PageContextMenu.parse("""{"text":"hi"}""")!!.hasArticle)
+    }
+
+    @Test
+    fun `editable text asks for the menu even with nothing selected`() {
+        val request = PageContextMenu.parse("""{"text":"","editable":true}""")!!
+        assertEquals("", request.selectionText)
+        assertTrue(request.editable)
+    }
+
+    @Test
+    fun `each editing item is its key chord`() {
+        assertEquals(KeyEvent.KEYCODE_V to true, PageContextMenu.editKey("pastePlain"))
+        assertEquals(KeyEvent.KEYCODE_Z to true, PageContextMenu.editKey("redo"))
+        assertEquals(KeyEvent.KEYCODE_X to false, PageContextMenu.editKey("cut"))
+        assertNull(PageContextMenu.editKey("format"))
     }
 
     @Test

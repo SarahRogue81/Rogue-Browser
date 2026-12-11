@@ -17,6 +17,8 @@ abstract interface class PageContextMenuActions {
   void translate(String text);
   void clickExtensionItem(PageMenuExtensionItem item);
   void inspect();
+  void editKey(PageEditKey key);
+  void share(String text);
 }
 
 /// Chrome's limit for the selection in "Search … for “…”"
@@ -153,9 +155,11 @@ const Map<String, String> _languageNames = <String, String>{
   'zh': 'Chinese',
 };
 
-/// Shows Rogue's menu for a right-click on selected text at [position]
-/// (global), laid out as Chrome's: Copy, Copy link to highlight, Search,
-/// Print, Open in reading mode, Translate, the extensions' items, Inspect.
+/// Shows Rogue's menu for a right-click at [position] (global), laid out as
+/// Chrome's. On selected text: Copy, Copy link to highlight, Search, Print,
+/// Open in reading mode, Translate. In editable text: Undo, Redo, Cut,
+/// Copy, Paste, Paste as plain text, Select all, then Search and Share when
+/// text is selected. Then the extensions' items, and Inspect.
 Future<void> showPageContextMenu({
   required BuildContext context,
   required Offset position,
@@ -168,42 +172,83 @@ Future<void> showPageContextMenu({
   final overlay = Overlay.of(context).context.findRenderObject()! as RenderBox;
   final link = highlightLink(event.pageUrl, event.selectionText);
   final shown = elidedSelection(event.selectionText);
+  final hasText = event.selectionText.trim().isNotEmpty;
+  PopupMenuItem<VoidCallback> editItem(
+    String name,
+    String label,
+    String shortcut,
+    PageEditKey key, {
+    bool enabled = true,
+  }) => _item(
+    key: ValueKey<String>('pageMenu_$name'),
+    label: label,
+    shortcut: shortcut,
+    enabled: enabled,
+    run: () => actions.editKey(key),
+  );
+  final search = _item(
+    key: const ValueKey<String>('pageMenuSearch'),
+    label: 'Search $searchEngineName for “$shown”',
+    run: () => actions.search(event.selectionText),
+  );
   final entries = <PopupMenuEntry<VoidCallback>>[
-    _item(
-      key: const ValueKey<String>('pageMenuCopy'),
-      label: 'Copy',
-      shortcut: 'Ctrl+C',
-      run: () => actions.copy(event.selectionText),
-    ),
-    _item(
-      key: const ValueKey<String>('pageMenuCopyLink'),
-      label: 'Copy link to highlight',
-      enabled: link != null,
-      run: () => actions.copyLinkToHighlight(link!),
-    ),
-    _item(
-      key: const ValueKey<String>('pageMenuSearch'),
-      label: 'Search $searchEngineName for “$shown”',
-      run: () => actions.search(event.selectionText),
-    ),
-    _item(
-      key: const ValueKey<String>('pageMenuPrint'),
-      label: 'Print…',
-      shortcut: 'Ctrl+P',
-      run: actions.print,
-    ),
-    _item(
-      key: const ValueKey<String>('pageMenuReadingMode'),
-      label: 'Open in reading mode',
-      shortcut: 'Alt+Shift+R',
-      enabled: event.hasArticle,
-      run: actions.openReadingMode,
-    ),
-    _item(
-      key: const ValueKey<String>('pageMenuTranslate'),
-      label: 'Translate selection to $translateTarget',
-      run: () => actions.translate(event.selectionText),
-    ),
+    if (event.editable) ...<PopupMenuEntry<VoidCallback>>[
+      // Chrome's menu in editable text, with Share as Android has it.
+      editItem('undo', 'Undo', 'Ctrl+Z', PageEditKey.undo),
+      editItem('redo', 'Redo', 'Ctrl+Shift+Z', PageEditKey.redo),
+      const PopupMenuDivider(),
+      editItem('cut', 'Cut', 'Ctrl+X', PageEditKey.cut, enabled: hasText),
+      editItem('copy', 'Copy', 'Ctrl+C', PageEditKey.copy, enabled: hasText),
+      editItem('paste', 'Paste', 'Ctrl+V', PageEditKey.paste),
+      editItem(
+        'pastePlain',
+        'Paste as plain text',
+        'Ctrl+Shift+V',
+        PageEditKey.pastePlain,
+      ),
+      editItem('selectAll', 'Select all', 'Ctrl+A', PageEditKey.selectAll),
+      if (hasText) ...<PopupMenuEntry<VoidCallback>>[
+        const PopupMenuDivider(),
+        search,
+        _item(
+          key: const ValueKey<String>('pageMenuShare'),
+          label: 'Share…',
+          run: () => actions.share(event.selectionText),
+        ),
+      ],
+    ] else ...<PopupMenuEntry<VoidCallback>>[
+      _item(
+        key: const ValueKey<String>('pageMenuCopy'),
+        label: 'Copy',
+        shortcut: 'Ctrl+C',
+        run: () => actions.copy(event.selectionText),
+      ),
+      _item(
+        key: const ValueKey<String>('pageMenuCopyLink'),
+        label: 'Copy link to highlight',
+        enabled: link != null,
+        run: () => actions.copyLinkToHighlight(link!),
+      ),
+      search,
+      _item(
+        key: const ValueKey<String>('pageMenuPrint'),
+        label: 'Print…',
+        shortcut: 'Ctrl+P',
+        run: actions.print,
+      ),
+      _item(
+        key: const ValueKey<String>('pageMenuReadingMode'),
+        label: 'Open in reading mode',
+        shortcut: 'Alt+Shift+R',
+        enabled: event.hasArticle,
+        run: actions.openReadingMode,
+      ),
+      _item(
+        key: const ValueKey<String>('pageMenuTranslate'),
+        label: 'Translate selection to $translateTarget',
+        run: () => actions.translate(event.selectionText),
+      ),
+    ],
     if (event.extensionItems.isNotEmpty) ...<PopupMenuEntry<VoidCallback>>[
       const PopupMenuDivider(),
       for (final item in event.extensionItems)

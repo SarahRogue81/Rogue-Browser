@@ -78,9 +78,9 @@ internal class RogueWebView(context: Context) : WebView(context) {
      */
     fun savePageMenuSelection() = evaluateJavascript(SelectionSnapshot.save(PAGE_MENU_KEY), null)
 
-    fun restorePageMenuSelection() {
+    fun restorePageMenuSelection(done: () -> Unit) {
         requestFocus()
-        evaluateJavascript(SelectionSnapshot.restore(PAGE_MENU_KEY), null)
+        evaluateJavascript(SelectionSnapshot.restore(PAGE_MENU_KEY)) { done() }
     }
 
     /** Where (view pixels) and when the mouse's right button last went down. */

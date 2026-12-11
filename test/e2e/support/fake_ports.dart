@@ -380,6 +380,9 @@ class FakeWebViewController implements WebViewControllerPort {
   Future<void> restorePageMenuSelection() async {}
 
   @override
+  Future<void> sendEditKey(PageEditKey key) async {}
+
+  @override
   Future<void> printPage({String? jobName}) async {
     calls.add(
       RecordedPortCall('printPage', <String, dynamic>{'jobName': jobName}),

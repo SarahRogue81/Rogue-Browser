@@ -11,6 +11,9 @@ String webViewMethodChannelName(int viewId) => 'rogue_browser/webview/$viewId';
 String webViewEventChannelName(int viewId) =>
     'rogue_browser/webview/$viewId/events';
 
+/// The editing items of Rogue's page menu, each sent as its key chord.
+enum PageEditKey { undo, redo, cut, copy, paste, pastePlain, selectAll }
+
 enum WebViewEditCommand {
   cut,
   copy,
@@ -169,6 +172,7 @@ sealed class WebViewEvent {
           pageUrl: map['pageUrl'] as String?,
           pageTitle: map['pageTitle'] as String?,
           hasArticle: map['hasArticle'] as bool? ?? false,
+          editable: map['editable'] as bool? ?? false,
           extensionItems: <PageMenuExtensionItem>[
             if (rawItems is List)
               for (final item in rawItems)
@@ -394,7 +398,7 @@ final class ExtensionMenuItemClickedEvent extends WebViewEvent {
   final bool editable;
 }
 
-/// A mouse right-click on selected text, for Rogue's own menu (WebView's
+/// A mouse right-click on selected or editable text, for Rogue's own menu (WebView's
 /// was kept from showing). [x] and [y] are where, in logical pixels from
 /// the WebView's top left.
 final class PageContextMenuEvent extends WebViewEvent {
@@ -405,6 +409,7 @@ final class PageContextMenuEvent extends WebViewEvent {
     this.pageUrl,
     this.pageTitle,
     this.hasArticle = false,
+    this.editable = false,
     this.extensionItems = const <PageMenuExtensionItem>[],
   });
 
@@ -416,6 +421,10 @@ final class PageContextMenuEvent extends WebViewEvent {
 
   /// The page has an `<article>`, which reading mode shows.
   final bool hasArticle;
+
+  /// The click was in text the user can edit ([selectionText] may be
+  /// empty then).
+  final bool editable;
 
   /// The extensions' items that match, in order.
   final List<PageMenuExtensionItem> extensionItems;
@@ -489,6 +498,10 @@ abstract interface class WebViewControllerPort {
   /// Gives the page back its focus and the selection it had when Rogue's
   /// page menu opened (WebView clears it as the menu takes focus).
   Future<void> restorePageMenuSelection();
+
+  /// Sends the page the key chord for one of the page menu's editing items
+  /// ([PageEditKey]), as typing it would.
+  Future<void> sendEditKey(PageEditKey key);
   Future<void> execEditCommand(WebViewEditCommand command);
   Future<String?> saveWebArchive(String filePath);
   Future<String?> captureHtml();

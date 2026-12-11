@@ -184,6 +184,14 @@ class MethodChannelWebViewController implements WebViewControllerPort {
   }
 
   @override
+  Future<void> sendEditKey(PageEditKey key) {
+    _ensureNotDisposed();
+    return _methodChannel.invokeMethod<void>('sendEditKey', <String, dynamic>{
+      'command': key.name,
+    });
+  }
+
+  @override
   Future<void> printPage({String? jobName}) {
     _ensureNotDisposed();
     return _methodChannel.invokeMethod<void>(
