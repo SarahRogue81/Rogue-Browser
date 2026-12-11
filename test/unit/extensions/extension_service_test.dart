@@ -283,7 +283,9 @@ class _FakeWebViewController implements WebViewControllerPort {
   Future<void> sendEditKey(PageEditKey key) async {}
 
   @override
-  Future<void> reloadBypassingCache() async {}
+  Future<void> reloadBypassingCache() async => bypassingReloads++;
+
+  int bypassingReloads = 0;
 
   @override
   Future<void> printPage({String? jobName}) async {}
@@ -1814,8 +1816,19 @@ void main() {
           await call('tabs', 'reload');
           await call('tabs', 'reload', <Object?>[
             1,
+            <String, Object?>{'bypassCache': false},
+          ]);
+          expect(page.reloads, 2);
+          // bypassCache skips the cache, as Ctrl+Shift+R; the properties
+          // may come without a tab ID, as Chrome allows.
+          await call('tabs', 'reload', <Object?>[
+            1,
             <String, Object?>{'bypassCache': true},
           ]);
+          await call('tabs', 'reload', <Object?>[
+            <String, Object?>{'bypassCache': true},
+          ]);
+          expect(page.bypassingReloads, 2);
           expect(page.reloads, 2);
           const defaults = <String, Object?>{
             'mode': 'automatic',

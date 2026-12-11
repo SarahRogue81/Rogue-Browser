@@ -3269,16 +3269,26 @@ class ExtensionService implements ExtensionServicePort {
         return 'und';
 
       case 'reload':
-        // reload(tabId?, reloadProperties?): bypassCache is accepted, but
-        // WebView's reload may still use its cache.
+        // reload(tabId?, reloadProperties?), either one optional, as in
+        // Chrome: `bypassCache: true` reloads skipping the cache, as
+        // Ctrl+Shift+R does.
         final positional = _positional(args);
         final id = positional.isNotEmpty && positional[0] is num
             ? (positional[0] as num).toInt()
             : null;
-        await (_tabController(
+        final properties = positional.firstWhere(
+          (a) => a is Map,
+          orElse: () => null,
+        );
+        final bypassCache =
+            properties is Map && properties['bypassCache'] == true;
+        final controller = _tabController(
           profileId,
           await _tabIdOrActive(profileId, id),
-        )).reload();
+        );
+        await (bypassCache
+            ? controller.reloadBypassingCache()
+            : controller.reload());
         return null;
 
       case 'getZoomSettings':
