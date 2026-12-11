@@ -83,6 +83,9 @@ class _FakeWebViewController implements WebViewControllerPort {
   Future<void> focusPage() async {}
 
   @override
+  Future<void> setMutedSites(List<String> sites) async {}
+
+  @override
   Future<void> reloadBypassingCache() async {}
 
   @override

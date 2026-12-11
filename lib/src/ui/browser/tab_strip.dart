@@ -1,18 +1,20 @@
-import 'dart:convert';
-import 'dart:typed_data';
-
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../contracts/app_keys.dart';
 import '../../contracts/models.dart';
+import '../../state/tab_manager.dart';
+import 'split_view.dart';
 
 /// What a tab's right-click menu asks for (Chrome's tab context menu).
 enum TabMenuAction {
   newTabToRight,
+  addToNewSplit,
   reload,
   duplicate,
   togglePin,
+  toggleMuteSite,
   close,
   closeOthers,
   closeToRight,
@@ -31,9 +33,10 @@ const double kPinnedTabWidth = 52;
 const double _corner = 8;
 
 /// Chrome's tab strip: tab search on the left, then the tabs, then the new
-/// tab button right after the last tab. The active tab has the toolbar's
-/// colour and joins it; thin lines divide the others.
-class TabStrip extends StatelessWidget {
+/// tab button right after the last tab. The active tab (or split) has the
+/// toolbar's colour and joins it; thin lines divide the others. A split's
+/// two tabs sit together in one shape.
+class TabStrip extends StatefulWidget {
   const TabStrip({
     super.key,
     required this.tabs,
@@ -43,6 +46,10 @@ class TabStrip extends StatelessWidget {
     required this.onReorderTab,
     required this.onNewTab,
     required this.onTabMenuAction,
+    this.splitFor,
+    this.siteMuted,
+    this.onSplitMenuAction,
+    this.onSwapIntoSplit,
   });
 
   final List<BrowserTab> tabs;
@@ -53,93 +60,288 @@ class TabStrip extends StatelessWidget {
   final VoidCallback onNewTab;
   final void Function(String tabId, TabMenuAction action) onTabMenuAction;
 
-  /// The strip's colour, behind the inactive tabs: a neutral grey that
-  /// stands apart from the toolbar and the active tab, whatever the
-  /// profile's theme colour.
-  static Color frameColor(ThemeData theme) =>
-      theme.brightness == Brightness.dark
-      ? const Color(0xFF303030)
-      : const Color(0xFFDEDEDE);
+  /// The split a tab is in, if any.
+  final TabSplit? Function(String tabId)? splitFor;
+
+  /// Whether a tab's site is muted, or null when it can't be (an internal
+  /// page).
+  final bool? Function(BrowserTab tab)? siteMuted;
+
+  /// A split view menu item chosen from the "Arrange split view" submenu.
+  final void Function(String tabId, SplitMenuAction action)? onSplitMenuAction;
+
+  /// "Move tab into split view": [tabId] takes [viewId]'s place.
+  final void Function(String tabId, String viewId)? onSwapIntoSplit;
+
+  /// The strip's colour, behind the inactive tabs.
+  static Color frameColor(ThemeData theme) => TabStripColors.frame(theme);
+
+  @override
+  State<TabStrip> createState() => _TabStripState();
+}
+
+class _TabStripState extends State<TabStrip> {
+  final MenuController _menu = MenuController();
+  final GlobalKey _anchorKey = GlobalKey();
+  String? _menuTabId;
+
+  TabSplit? _splitOf(String tabId) => widget.splitFor?.call(tabId);
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final activeIndex = tabs.indexWhere((t) => t.id == activeTabId);
+    final tabs = widget.tabs;
+    final activeIndex = tabs.indexWhere((t) => t.id == widget.activeTabId);
+    final activeSplit = widget.activeTabId == null
+        ? null
+        : _splitOf(widget.activeTabId!);
+    // Tabs drawn in the toolbar's colour: the active one and its split.
+    bool lit(int i) =>
+        i == activeIndex || (activeSplit?.contains(tabs[i].id) ?? false);
 
-    return Material(
-      key: AppKeys.tabStrip,
-      color: frameColor(theme),
-      child: SizedBox(
-        height: kTabStripHeight,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: <Widget>[
-            const SizedBox(width: 8),
-            Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: _TabSearchButton(tabs: tabs, onSelectTab: onSelectTab),
-            ),
-            Flexible(
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final widths = _tabWidths(
-                    constraints.maxWidth - _newTabButtonRoom,
-                  );
-                  return Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: <Widget>[
-                      Flexible(
-                        child: ReorderableListView.builder(
-                          scrollDirection: Axis.horizontal,
-                          shrinkWrap: true,
-                          buildDefaultDragHandles: false,
-                          // Room for the active tab's curves at either end.
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: _corner,
-                          ),
-                          proxyDecorator: (child, _, _) => child,
-                          onReorderItem: (oldIndex, newIndex) {
-                            final rawNewIndex = newIndex > oldIndex
-                                ? newIndex + 1
-                                : newIndex;
-                            onReorderTab(oldIndex, rawNewIndex);
-                          },
-                          itemCount: tabs.length,
-                          itemBuilder: (context, index) {
-                            final tab = tabs[index];
-                            return ReorderableDragStartListener(
-                              key: AppKeys.tabItem(tab.id),
-                              index: index,
-                              child: _Tab(
-                                tab: tab,
-                                width: widths[index],
-                                isActive: index == activeIndex,
-                                // No line beside the active tab, or after
-                                // the last one (the new tab button's line
-                                // is there).
-                                showSeparator:
-                                    index != activeIndex &&
-                                    index + 1 != activeIndex &&
-                                    index + 1 < tabs.length,
-                                onTap: () => onSelectTab(tab.id),
-                                onClose: () => onCloseTab(tab.id),
-                                onMenu: (position) =>
-                                    _showTabMenu(context, position, index),
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                      _newTabButton(theme),
-                    ],
-                  );
-                },
+    return MenuAnchor(
+      controller: _menu,
+      useRootOverlay: true,
+      menuChildren: _menuChildren(),
+      child: Material(
+        key: AppKeys.tabStrip,
+        color: TabStripColors.frame(theme),
+        child: SizedBox(
+          key: _anchorKey,
+          height: kTabStripHeight,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: <Widget>[
+              const SizedBox(width: 8),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: _TabSearchButton(
+                  tabs: tabs,
+                  onSelectTab: widget.onSelectTab,
+                ),
               ),
+              Flexible(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final widths = _tabWidths(
+                      constraints.maxWidth - _newTabButtonRoom,
+                    );
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: <Widget>[
+                        Flexible(
+                          child: ReorderableListView.builder(
+                            scrollDirection: Axis.horizontal,
+                            shrinkWrap: true,
+                            buildDefaultDragHandles: false,
+                            // Room for the active tab's curves at either end.
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: _corner,
+                            ),
+                            proxyDecorator: (child, _, _) => child,
+                            onReorderItem: (oldIndex, newIndex) {
+                              final rawNewIndex = newIndex > oldIndex
+                                  ? newIndex + 1
+                                  : newIndex;
+                              widget.onReorderTab(oldIndex, rawNewIndex);
+                            },
+                            itemCount: tabs.length,
+                            itemBuilder: (context, index) {
+                              final tab = tabs[index];
+                              final split = _splitOf(tab.id);
+                              final part = split == null
+                                  ? _SplitPart.none
+                                  : (split.startId == tab.id
+                                        ? _SplitPart.start
+                                        : _SplitPart.end);
+                              return ReorderableDragStartListener(
+                                key: AppKeys.tabItem(tab.id),
+                                index: index,
+                                child: _Tab(
+                                  tab: tab,
+                                  width: widths[index],
+                                  isActive: index == activeIndex,
+                                  isLit: lit(index),
+                                  splitPart: part,
+                                  // No line beside a lit tab, between a
+                                  // split's tabs, or after the last tab
+                                  // (the new tab button's line is there).
+                                  showSeparator:
+                                      index + 1 < tabs.length &&
+                                      !lit(index) &&
+                                      !lit(index + 1) &&
+                                      part != _SplitPart.start,
+                                  onTap: () => widget.onSelectTab(tab.id),
+                                  onClose: () => widget.onCloseTab(tab.id),
+                                  onMenu: (position) =>
+                                      _openMenu(tab.id, position),
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                        _newTabButton(theme),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openMenu(String tabId, Offset globalPosition) {
+    final box = _anchorKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null) return;
+    setState(() => _menuTabId = tabId);
+    _menu.open(position: box.globalToLocal(globalPosition));
+  }
+
+  void _run(VoidCallback action) {
+    _menu.close();
+    action();
+  }
+
+  /// Chrome's tab context menu (TabMenuModel) for the tab right-clicked.
+  List<Widget> _menuChildren() {
+    final tabs = widget.tabs;
+    final index = tabs.indexWhere((t) => t.id == _menuTabId);
+    if (index < 0) return const <Widget>[];
+    final tab = tabs[index];
+    final isActive = tab.id == widget.activeTabId;
+    final split = _splitOf(tab.id);
+    final activeSplit = widget.activeTabId == null
+        ? null
+        : _splitOf(widget.activeTabId!);
+    final muted = widget.siteMuted?.call(tab);
+    const indent = SizedBox(width: 18);
+
+    MenuItemButton item(
+      TabMenuAction action,
+      String label, {
+      Key? key,
+      Widget leading = indent,
+      MenuSerializableShortcut? shortcut,
+      bool enabled = true,
+    }) {
+      return MenuItemButton(
+        key: key,
+        leadingIcon: leading,
+        shortcut: shortcut,
+        onPressed: enabled
+            ? () => _run(() => widget.onTabMenuAction(tab.id, action))
+            : null,
+        child: Text(label),
+      );
+    }
+
+    final Widget splitItem;
+    if (split != null) {
+      splitItem = SubmenuButton(
+        key: AppKeys.tabMenuSplit,
+        leadingIcon: SplitViewIcon(stacked: split.stacked),
+        menuChildren: splitMenuItems(
+          split: split,
+          onAction: (action) =>
+              _run(() => widget.onSplitMenuAction?.call(tab.id, action)),
+        ),
+        child: const Text('Arrange split view'),
+      );
+    } else if (activeSplit != null) {
+      final startSide = activeSplit.stacked ? 'top' : 'left';
+      final endSide = activeSplit.stacked ? 'bottom' : 'right';
+      splitItem = SubmenuButton(
+        key: AppKeys.tabMenuSplit,
+        leadingIcon: SplitViewIcon(stacked: activeSplit.stacked),
+        menuChildren: <Widget>[
+          MenuItemButton(
+            onPressed: () => _run(
+              () => widget.onSwapIntoSplit?.call(tab.id, activeSplit.startId),
+            ),
+            child: Text('Swap with $startSide view'),
+          ),
+          MenuItemButton(
+            onPressed: () => _run(
+              () => widget.onSwapIntoSplit?.call(tab.id, activeSplit.endId),
+            ),
+            child: Text('Swap with $endSide view'),
+          ),
+        ],
+        child: const Text('Move tab into split view'),
+      );
+    } else {
+      splitItem = item(
+        TabMenuAction.addToNewSplit,
+        isActive
+            ? 'Add tab to new split view'
+            : 'New split view with current tab',
+        key: AppKeys.tabMenuSplit,
+        leading: const SplitViewIcon(),
+      );
+    }
+
+    return <Widget>[
+      ConstrainedBox(
+        key: AppKeys.tabContextMenu,
+        constraints: const BoxConstraints(minWidth: 280),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            item(TabMenuAction.newTabToRight, 'New tab to the right'),
+            splitItem,
+            const Divider(height: 9),
+            item(
+              TabMenuAction.reload,
+              'Reload',
+              shortcut: const SingleActivator(
+                LogicalKeyboardKey.keyR,
+                control: true,
+              ),
+            ),
+            item(TabMenuAction.duplicate, 'Duplicate'),
+            item(TabMenuAction.togglePin, tab.isPinned ? 'Unpin' : 'Pin'),
+            item(
+              TabMenuAction.toggleMuteSite,
+              muted == true ? 'Unmute site' : 'Mute site',
+              key: AppKeys.tabMenuMute,
+              enabled: muted != null,
+            ),
+            const Divider(height: 9),
+            item(
+              TabMenuAction.close,
+              'Close',
+              shortcut: const SingleActivator(
+                LogicalKeyboardKey.keyW,
+                control: true,
+              ),
+            ),
+            item(
+              TabMenuAction.closeOthers,
+              'Close other tabs',
+              // As in Chrome, pinned tabs and the tab's split stay open.
+              enabled: closesOthers(
+                tabs,
+                tab.id,
+                keep: split?.partnerOf(tab.id),
+              ).isNotEmpty,
+            ),
+            item(
+              TabMenuAction.closeToRight,
+              'Close tabs to the right',
+              enabled: closesToRight(
+                tabs,
+                tab.id,
+                keep: split?.partnerOf(tab.id),
+              ).isNotEmpty,
             ),
           ],
         ),
       ),
-    );
+    ];
   }
 
   /// The divider and new tab button after the last tab.
@@ -164,7 +366,7 @@ class TabStrip extends StatelessWidget {
             icon: const Icon(Icons.add, size: 20),
             style: _compactIconStyle(28),
             constraints: const BoxConstraints.tightFor(width: 28, height: 28),
-            onPressed: onNewTab,
+            onPressed: widget.onNewTab,
           ),
         ],
       ),
@@ -175,6 +377,7 @@ class TabStrip extends StatelessWidget {
   /// what is left, as wide as Chrome's tabs at most and narrowing as tabs
   /// are added, until they scroll.
   List<double> _tabWidths(double available) {
+    final tabs = widget.tabs;
     final pinned = tabs.where((t) => t.isPinned).length;
     final normal = tabs.length - pinned;
     final room = available - 2 * _corner - pinned * kPinnedTabWidth;
@@ -185,76 +388,43 @@ class TabStrip extends StatelessWidget {
       for (final tab in tabs) tab.isPinned ? kPinnedTabWidth : width,
     ];
   }
-
-  Future<void> _showTabMenu(
-    BuildContext context,
-    Offset position,
-    int index,
-  ) async {
-    final tab = tabs[index];
-    final overlay =
-        Overlay.of(context).context.findRenderObject()! as RenderBox;
-    PopupMenuItem<TabMenuAction> item(TabMenuAction action, String label) =>
-        PopupMenuItem<TabMenuAction>(
-          value: action,
-          height: 36,
-          child: Text(label),
-        );
-    final action = await showMenu<TabMenuAction>(
-      context: context,
-      position: RelativeRect.fromRect(
-        position & const Size(1, 1),
-        Offset.zero & overlay.size,
-      ),
-      items: <PopupMenuEntry<TabMenuAction>>[
-        item(TabMenuAction.newTabToRight, 'New tab to the right'),
-        const PopupMenuDivider(),
-        item(TabMenuAction.reload, 'Reload'),
-        item(TabMenuAction.duplicate, 'Duplicate'),
-        item(TabMenuAction.togglePin, tab.isPinned ? 'Unpin' : 'Pin'),
-        const PopupMenuDivider(),
-        item(TabMenuAction.close, 'Close'),
-        PopupMenuItem<TabMenuAction>(
-          value: TabMenuAction.closeOthers,
-          height: 36,
-          // As in Chrome, pinned tabs stay open.
-          enabled: closesOthers(tabs, tab.id).isNotEmpty,
-          child: const Text('Close other tabs'),
-        ),
-        PopupMenuItem<TabMenuAction>(
-          value: TabMenuAction.closeToRight,
-          height: 36,
-          enabled: closesToRight(tabs, tab.id).isNotEmpty,
-          child: const Text('Close tabs to the right'),
-        ),
-      ],
-    );
-    if (action != null) onTabMenuAction(tab.id, action);
-  }
 }
 
-/// The tabs "Close other tabs" closes: all but [tabId], pinned tabs aside
-/// (TabStripModel::GetTabsClosedByCommand).
-List<String> closesOthers(List<BrowserTab> tabs, String tabId) => <String>[
+/// The tabs "Close other tabs" closes: all but [tabId] and [keep] (its
+/// split), pinned tabs aside (TabStripModel::GetTabsClosedByCommand).
+List<String> closesOthers(
+  List<BrowserTab> tabs,
+  String tabId, {
+  String? keep,
+}) => <String>[
   for (final t in tabs)
-    if (t.id != tabId && !t.isPinned) t.id,
+    if (t.id != tabId && t.id != keep && !t.isPinned) t.id,
 ];
 
-/// The tabs "Close tabs to the right" closes: those after [tabId], pinned
-/// tabs aside.
-List<String> closesToRight(List<BrowserTab> tabs, String tabId) {
+/// The tabs "Close tabs to the right" closes: those after [tabId], but for
+/// [keep] (its split) and pinned tabs.
+List<String> closesToRight(
+  List<BrowserTab> tabs,
+  String tabId, {
+  String? keep,
+}) {
   final index = tabs.indexWhere((t) => t.id == tabId);
   return <String>[
     for (final t in tabs.skip(index + 1))
-      if (!t.isPinned) t.id,
+      if (t.id != keep && !t.isPinned) t.id,
   ];
 }
+
+/// Where a tab sits in a split: not in one, its start view or its end view.
+enum _SplitPart { none, start, end }
 
 class _Tab extends StatefulWidget {
   const _Tab({
     required this.tab,
     required this.width,
     required this.isActive,
+    required this.isLit,
+    required this.splitPart,
     required this.showSeparator,
     required this.onTap,
     required this.onClose,
@@ -264,6 +434,10 @@ class _Tab extends StatefulWidget {
   final BrowserTab tab;
   final double width;
   final bool isActive;
+
+  /// Drawn in the toolbar's colour: the active tab, or a tab of its split.
+  final bool isLit;
+  final _SplitPart splitPart;
   final bool showSeparator;
   final VoidCallback onTap;
   final VoidCallback onClose;
@@ -310,13 +484,14 @@ class _TabState extends State<_Tab> {
                 widget.onMenu(details.globalPosition),
             child: CustomPaint(
               painter: _TabPainter(
-                active: widget.isActive,
-                hovered: _hovered && !widget.isActive,
+                lit: widget.isLit,
+                splitPart: widget.splitPart,
+                hovered: _hovered && !widget.isLit,
                 activeColor: theme.colorScheme.surface,
                 hoverColor: theme.colorScheme.onSurface.withValues(alpha: 0.06),
-                separatorColor: widget.showSeparator && !_hovered
-                    ? theme.colorScheme.outlineVariant
-                    : null,
+                splitColor: theme.colorScheme.onSurface.withValues(alpha: 0.1),
+                separatorColor: theme.colorScheme.outlineVariant,
+                showSeparator: widget.showSeparator && !_hovered,
               ),
               child: SizedBox(
                 width: widget.width,
@@ -330,7 +505,7 @@ class _TabState extends State<_Tab> {
                         ? MainAxisAlignment.center
                         : MainAxisAlignment.start,
                     children: <Widget>[
-                      _TabFavicon(tab: tab, color: foreground),
+                      TabFavicon(tab: tab, color: foreground),
                       if (!pinnedOnly) ...<Widget>[
                         const SizedBox(width: 8),
                         Expanded(
@@ -369,77 +544,112 @@ class _TabState extends State<_Tab> {
   }
 }
 
-/// Paints a tab as Chrome draws it: the active one in the toolbar's colour
-/// with rounded top corners and curves that flow into the toolbar; a hovered
-/// one as a rounded highlight; and the line dividing it from the next tab.
+/// Paints a tab as Chrome draws it: a lit one (the active tab, or a tab of
+/// its split) in the toolbar's colour with rounded top corners and curves
+/// that flow into the toolbar, a split's two tabs joined in one shape; an
+/// unlit split as a rounded highlight round both tabs; a hovered tab as a
+/// rounded highlight; and the line dividing a tab from the next.
 class _TabPainter extends CustomPainter {
   const _TabPainter({
-    required this.active,
+    required this.lit,
+    required this.splitPart,
     required this.hovered,
     required this.activeColor,
     required this.hoverColor,
+    required this.splitColor,
     required this.separatorColor,
+    required this.showSeparator,
   });
 
-  final bool active;
+  final bool lit;
+  final _SplitPart splitPart;
   final bool hovered;
   final Color activeColor;
   final Color hoverColor;
-  final Color? separatorColor;
+  final Color splitColor;
+  final Color separatorColor;
+  final bool showSeparator;
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (active) {
-      final w = size.width;
-      final h = size.height;
-      const r = _corner;
-      final path = Path()
-        ..moveTo(-r, h)
-        ..arcToPoint(
-          Offset(0, h - r),
-          radius: const Radius.circular(r),
-          clockwise: false,
-        )
-        ..lineTo(0, r)
-        ..arcToPoint(const Offset(r, 0), radius: const Radius.circular(r))
-        ..lineTo(w - r, 0)
-        ..arcToPoint(Offset(w, r), radius: const Radius.circular(r))
-        ..lineTo(w, h - r)
-        ..arcToPoint(
-          Offset(w + r, h),
-          radius: const Radius.circular(r),
-          clockwise: false,
-        )
-        ..close();
+    final w = size.width;
+    final h = size.height;
+    const r = _corner;
+    const radius = Radius.circular(r);
+    // The shape's ends: rounded where the tab (or split) ends, flat where a
+    // split's two tabs meet.
+    final roundStart = splitPart != _SplitPart.end;
+    final roundEnd = splitPart != _SplitPart.start;
+    if (lit) {
+      final path = Path();
+      if (roundStart) {
+        path
+          ..moveTo(-r, h)
+          ..arcToPoint(Offset(0, h - r), radius: radius, clockwise: false)
+          ..lineTo(0, r)
+          ..arcToPoint(const Offset(r, 0), radius: radius);
+      } else {
+        path
+          ..moveTo(0, h)
+          ..lineTo(0, 0);
+      }
+      if (roundEnd) {
+        path
+          ..lineTo(w - r, 0)
+          ..arcToPoint(Offset(w, r), radius: radius)
+          ..lineTo(w, h - r)
+          ..arcToPoint(Offset(w + r, h), radius: radius, clockwise: false);
+      } else {
+        path
+          ..lineTo(w, 0)
+          ..lineTo(w, h);
+      }
+      path.close();
       canvas.drawPath(path, Paint()..color = activeColor);
+      if (splitPart == _SplitPart.start) {
+        _drawSeparator(canvas, size);
+      }
       return;
     }
-    if (hovered) {
+    if (splitPart != _SplitPart.none || hovered) {
+      final rect = Rect.fromLTRB(
+        roundStart ? 2 : 0,
+        2,
+        roundEnd ? w - 2 : w,
+        h - 4,
+      );
       canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromLTRB(2, 2, size.width - 2, size.height - 4),
-          const Radius.circular(_corner),
+        RRect.fromRectAndCorners(
+          rect,
+          topLeft: roundStart ? radius : Radius.zero,
+          bottomLeft: roundStart ? radius : Radius.zero,
+          topRight: roundEnd ? radius : Radius.zero,
+          bottomRight: roundEnd ? radius : Radius.zero,
         ),
-        Paint()..color = hoverColor,
+        Paint()..color = splitPart != _SplitPart.none ? splitColor : hoverColor,
       );
     }
-    final separator = separatorColor;
-    if (separator != null) {
-      final top = (size.height - 16) / 2 - 1;
-      canvas.drawRect(
-        Rect.fromLTWH(size.width - 0.5, top, 1, 16),
-        Paint()..color = separator,
-      );
-    }
+    if (showSeparator) _drawSeparator(canvas, size);
+  }
+
+  void _drawSeparator(Canvas canvas, Size size) {
+    final top = (size.height - 16) / 2 - 1;
+    canvas.drawRect(
+      Rect.fromLTWH(size.width - 0.5, top, 1, 16),
+      Paint()..color = separatorColor,
+    );
   }
 
   @override
   bool shouldRepaint(_TabPainter old) =>
-      old.active != active ||
+      old.lit != lit ||
+      old.splitPart != splitPart ||
       old.hovered != hovered ||
       old.activeColor != activeColor ||
       old.hoverColor != hoverColor ||
-      old.separatorColor != separatorColor;
+      old.splitColor != splitColor ||
+      old.separatorColor != separatorColor ||
+      old.showSeparator != showSeparator;
 }
 
 /// Chrome's tab search button: a list of the open tabs to search and switch
@@ -575,7 +785,7 @@ class _TabSearchPopoverState extends State<_TabSearchPopover> {
                   for (final tab in matches)
                     ListTile(
                       dense: true,
-                      leading: _TabFavicon(
+                      leading: TabFavicon(
                         tab: tab,
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
@@ -608,51 +818,6 @@ class _TabSearchPopoverState extends State<_TabSearchPopover> {
         ),
       ),
     );
-  }
-}
-
-class _TabFavicon extends StatelessWidget {
-  const _TabFavicon({required this.tab, required this.color});
-
-  final BrowserTab tab;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    if (tab.isLoading) {
-      return SizedBox(
-        width: 16,
-        height: 16,
-        child: CircularProgressIndicator(
-          value: tab.progress > 0 && tab.progress < 1 ? tab.progress : 0.15,
-          strokeWidth: 2,
-        ),
-      );
-    }
-    if (tab.isIncognito) {
-      return Icon(Icons.shield, size: 16, color: color);
-    }
-    final bytes = _decodeBase64(tab.faviconBase64);
-    if (bytes != null) {
-      return Image.memory(
-        bytes,
-        width: 16,
-        height: 16,
-        fit: BoxFit.contain,
-        errorBuilder: (_, _, _) => Icon(Icons.public, size: 16, color: color),
-      );
-    }
-    return Icon(Icons.public, size: 16, color: color);
-  }
-
-  static Uint8List? _decodeBase64(String? raw) {
-    if (raw == null || raw.trim().isEmpty) return null;
-    try {
-      final cleaned = raw.contains(',') ? raw.split(',').last : raw;
-      return base64Decode(cleaned.trim());
-    } catch (_) {
-      return null;
-    }
   }
 }
 

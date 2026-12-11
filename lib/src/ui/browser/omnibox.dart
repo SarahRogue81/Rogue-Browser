@@ -80,7 +80,7 @@ class _OmniboxState extends State<Omnibox> {
   }
 
   static String _displayUrl(String url) {
-    return url == RbRoutes.newTab ? '' : url;
+    return url == RbRoutes.newTab || url == RbRoutes.splitViewNewTab ? '' : url;
   }
 
   void _handleSubmit(String raw) {
@@ -184,7 +184,9 @@ class _OmniboxState extends State<Omnibox> {
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
     );
     final canBookmark =
-        widget.tab.url != RbRoutes.newTab && widget.tab.url.trim().isNotEmpty;
+        widget.tab.url != RbRoutes.newTab &&
+        widget.tab.url != RbRoutes.splitViewNewTab &&
+        widget.tab.url.trim().isNotEmpty;
 
     return Container(
       height: widget.compact ? 34 : 36,

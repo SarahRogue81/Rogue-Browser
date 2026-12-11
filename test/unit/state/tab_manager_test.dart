@@ -337,4 +337,115 @@ void main() {
       'content://com.android.providers.downloads.documents/document/1',
     );
   });
+
+  group('split view', () {
+    late TabManager manager;
+    late List<String> ids;
+    List<String> order() => manager.activeProfileTabs.map((t) => t.id).toList();
+
+    setUp(() {
+      manager = TabManager();
+      ids = <String>[
+        for (final name in <String>['a', 'b', 'c', 'd'])
+          manager.createTab(url: 'https://$name.sarah-rogue.me/').id,
+      ];
+    });
+
+    test('an inactive tab joins the active one, keeping their order', () {
+      // [d] is active; [a] is left of it, so [a] becomes the left view.
+      final split = manager.createSplit(ids[3], ids[0])!;
+      expect(split.startId, ids[0]);
+      expect(split.endId, ids[3]);
+      expect(order(), <String>[ids[1], ids[2], ids[0], ids[3]]);
+      expect(manager.splitFor(ids[0]), same(split));
+      expect(manager.splitFor(ids[3]), same(split));
+      expect(manager.splitFor(ids[1]), isNull);
+
+      manager.separateSplit(ids[3]);
+      expect(manager.splitFor(ids[0]), isNull);
+      expect(order(), <String>[ids[1], ids[2], ids[0], ids[3]]);
+    });
+
+    test('the active tab splits with a tab chooser beside it', () {
+      manager.selectTab(ids[1]);
+      final created = manager.splitActiveWithNewTab()!;
+      expect(created.url, RbRoutes.splitViewNewTab);
+      expect(created.title, 'Choose a tab');
+      expect(manager.activeTabId, created.id);
+      expect(order(), <String>[ids[0], ids[1], created.id, ids[2], ids[3]]);
+      expect(manager.splitFor(ids[1])!.endId, created.id);
+
+      // Choosing [d] puts it in the chooser's place; the chooser closes.
+      manager.replaceInSplit(created.id, ids[3]);
+      expect(manager.tabById(created.id), isNull);
+      expect(order(), <String>[ids[0], ids[1], ids[3], ids[2]]);
+      final split = manager.splitFor(ids[1])!;
+      expect((split.startId, split.endId), (ids[1], ids[3]));
+      expect(manager.activeTabId, ids[3]);
+    });
+
+    test('a lone tab, or an incognito one, splits with a new tab page', () {
+      final lone = TabManager();
+      lone.createTab(url: 'https://a.sarah-rogue.me/');
+      expect(lone.splitActiveWithNewTab()!.url, RbRoutes.newTab);
+
+      manager.createTab(url: 'https://e.sarah-rogue.me/', isIncognito: true);
+      expect(manager.splitActiveWithNewTab()!.url, RbRoutes.newTab);
+    });
+
+    test('reverse, stack and resize', () {
+      final split = manager.createSplit(ids[3], ids[2])!;
+      manager.setSplitRatio(ids[2], 0.3);
+      manager.reverseSplit(ids[2]);
+      expect((split.startId, split.endId), (ids[3], ids[2]));
+      expect(order().sublist(2), <String>[ids[3], ids[2]]);
+      expect(split.ratio, closeTo(0.7, 1e-9));
+
+      manager.setSplitRatio(ids[2], 0.05);
+      expect(split.ratio, 0.2);
+      manager.setSplitRatio(ids[2], 0.95);
+      expect(split.ratio, 0.8);
+
+      manager.setSplitStacked(ids[3], true);
+      expect(split.stacked, isTrue);
+    });
+
+    test('a tab swaps into a view, taking its place', () {
+      final split = manager.createSplit(ids[3], ids[2])!;
+      manager.swapIntoSplit(ids[0], ids[3]);
+      expect((split.startId, split.endId), (ids[2], ids[0]));
+      expect(order(), <String>[ids[3], ids[1], ids[2], ids[0]]);
+      // The active view was swapped out: its replacement is active.
+      expect(manager.activeTabId, ids[0]);
+    });
+
+    test('closing a view ends the split', () {
+      manager.createSplit(ids[3], ids[2]);
+      manager.closeTab(ids[3]);
+      expect(manager.splitFor(ids[2]), isNull);
+    });
+
+    test('a split is pinned and moved as one', () {
+      manager.createSplit(ids[3], ids[2]);
+      manager.setPinned(ids[3], true);
+      expect(order().take(2), <String>[ids[2], ids[3]]);
+      expect(manager.tabById(ids[2])!.isPinned, isTrue);
+      manager.setPinned(ids[2], false);
+      expect(manager.tabById(ids[3])!.isPinned, isFalse);
+      expect(order(), <String>[ids[0], ids[1], ids[2], ids[3]]);
+
+      // Dragging the start view to the front brings the end view along.
+      manager.reorderTab(2, 0);
+      expect(order(), <String>[ids[2], ids[3], ids[0], ids[1]]);
+    });
+
+    test("a tab dropped between a split's views lands after them", () {
+      manager.createSplit(ids[1], ids[2]);
+      // Move [d] (index 3) to index 2, between [b] and [c].
+      manager.reorderTab(3, 2);
+      expect(order(), <String>[ids[0], ids[1], ids[2], ids[3]]);
+      manager.reorderTab(0, 2);
+      expect(order(), <String>[ids[1], ids[2], ids[0], ids[3]]);
+    });
+  });
 }

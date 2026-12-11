@@ -99,6 +99,12 @@ class _FakeWebViewController implements WebViewControllerPort {
   @override
   Future<void> focusPage() async {}
 
+  final List<List<String>> mutedSitesCalls = <List<String>>[];
+
+  @override
+  Future<void> setMutedSites(List<String> sites) async =>
+      mutedSitesCalls.add(sites);
+
   @override
   Future<void> reloadBypassingCache() async {}
 
@@ -614,6 +620,57 @@ Future<void> _toggleTabPin(WidgetTester tester, String tabId) async {
   await tester.pumpAndSettle();
 }
 
+/// Right-clicks a tab, opening its menu.
+Future<void> _rightClickTab(WidgetTester tester, String tabId) async {
+  await tester.tap(
+    find.byKey(AppKeys.tabItem(tabId)),
+    buttons: kSecondaryMouseButton,
+    kind: PointerDeviceKind.mouse,
+  );
+  await tester.pumpAndSettle();
+}
+
+/// The browser shell, wide as a laptop's screen, with fakes for the
+/// platform.
+Future<
+  ({
+    TabManager tabManager,
+    ProfileRepository repo,
+    _FakeWebViewFactory webViews,
+  })
+>
+_pumpShell(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(1600, 1000);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  final store = InMemoryPersistenceStore();
+  final dlPort = _FakeDownloadPort();
+  final wvFactory = _FakeWebViewFactory();
+  final extService = _FakeExtensionService();
+  final repo = ProfileRepository(persistenceStore: store, downloadPort: dlPort);
+  await repo.initialize();
+  final tabManager = TabManager(initialProfileId: repo.activeProfileId);
+  addTearDown(repo.dispose);
+  addTearDown(tabManager.dispose);
+  addTearDown(dlPort.dispose);
+  addTearDown(extService.dispose);
+  await tester.pumpWidget(
+    MaterialApp(
+      home: BrowserShell(
+        webViewFactory: wvFactory,
+        downloadPort: dlPort,
+        platformPort: _FakePlatformPort(),
+        extensionService: extService,
+        persistenceStore: store,
+        profileRepository: repo,
+        tabManager: tabManager,
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return (tabManager: tabManager, repo: repo, webViews: wvFactory);
+}
+
 void main() {
   testWidgets(
     'BrowserShell falls back to InMemoryPersistenceStore when platform channel is unmocked',
@@ -660,6 +717,260 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets("Chrome's tab menu: split view items, Mute site, shortcuts", (
+    tester,
+  ) async {
+    final rig = await _pumpShell(tester);
+    final tabManager = rig.tabManager;
+    final a = tabManager.activeProfileTabs.single.id;
+    tabManager.navigateFromOmnibox(a, 'https://a.sarah-rogue.me/');
+    final b = tabManager.createTab(url: 'https://b.sarah-rogue.me/').id;
+    await tester.pumpAndSettle();
+
+    // On the active tab: "Add tab to new split view", Chrome's items in
+    // Chrome's order, Ctrl+R and Ctrl+W beside Reload and Close.
+    await _rightClickTab(tester, b);
+    final labels = <String>[
+      'New tab to the right',
+      'Add tab to new split view',
+      'Reload',
+      'Duplicate',
+      'Pin',
+      'Mute site',
+      'Close',
+      'Close other tabs',
+      'Close tabs to the right',
+    ];
+    final tops = <double>[
+      for (final label in labels) tester.getTopLeft(find.text(label)).dy,
+    ];
+    expect(tops, List<double>.of(tops)..sort());
+    expect(find.text('Ctrl+R'), findsOneWidget);
+    expect(find.text('Ctrl+W'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+
+    // On an inactive tab: "New split view with current tab".
+    await _rightClickTab(tester, a);
+    expect(find.text('New split view with current tab'), findsOneWidget);
+    expect(find.text('Add tab to new split view'), findsNothing);
+    await tester.tap(find.text('New split view with current tab'));
+    await tester.pumpAndSettle();
+    final split = tabManager.splitFor(b)!;
+    expect((split.startId, split.endId), (a, b));
+    expect(tabManager.activeTabId, b);
+
+    // A split tab's menu arranges the split.
+    await _rightClickTab(tester, a);
+    await tester.tap(find.text('Arrange split view'));
+    await tester.pumpAndSettle();
+    for (final label in <String>[
+      'Separate views',
+      'Close left view',
+      'Close right view',
+      'Show stacked',
+      'Reverse views',
+    ]) {
+      expect(find.text(label), findsOneWidget, reason: label);
+    }
+    await tester.tap(find.text('Reverse views'));
+    await tester.pumpAndSettle();
+    expect((split.startId, split.endId), (b, a));
+
+    // Another tab moves into the split in a view's place.
+    final c = tabManager
+        .createTab(url: 'https://c.sarah-rogue.me/', activate: false)
+        .id;
+    await tester.pumpAndSettle();
+    await _rightClickTab(tester, c);
+    await tester.tap(find.text('Move tab into split view'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Swap with right view'));
+    await tester.pumpAndSettle();
+    expect((split.startId, split.endId), (b, c));
+  });
+
+  testWidgets(
+    'Split view: two panes, mini toolbars, the split button and its menu',
+    (tester) async {
+      final rig = await _pumpShell(tester);
+      final tabManager = rig.tabManager;
+      final a = tabManager.activeProfileTabs.single.id;
+      tabManager.navigateFromOmnibox(a, 'https://a.sarah-rogue.me/');
+      final b = tabManager.createTab(url: 'https://www.b.sarah-rogue.me/').id;
+      await tester.pumpAndSettle();
+      final views = rig.webViews.createdControllers.length;
+
+      expect(find.byKey(AppKeys.splitViewButton), findsNothing);
+      tabManager.createSplit(b, a);
+      await tester.pumpAndSettle();
+
+      // Both pages show, side by side, neither rebuilt.
+      expect(rig.webViews.createdControllers.length, views);
+      final left = tester.getRect(find.byKey(AppKeys.splitPane(a)));
+      final right = tester.getRect(find.byKey(AppKeys.splitPane(b)));
+      expect(left.right, lessThan(right.left));
+      expect(left.width, closeTo(right.width, 1));
+
+      // The active pane's mini toolbar has only its close button; the
+      // other shows its site.
+      expect(
+        find.descendant(
+          of: find.byKey(AppKeys.splitPaneMiniToolbar(a)),
+          matching: find.text('a.sarah-rogue.me'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(AppKeys.splitPaneMiniToolbar(b)),
+          matching: find.byType(Text),
+        ),
+        findsNothing,
+      );
+
+      // A press in the inactive pane makes its tab active.
+      await tester.tapAt(left.center);
+      await tester.pumpAndSettle();
+      expect(tabManager.activeTabId, a);
+
+      // Dragging the handle resizes the views.
+      await tester.drag(
+        find.byKey(AppKeys.splitResizeHandle),
+        const Offset(-100, 0),
+      );
+      await tester.pumpAndSettle();
+      expect(tabManager.splitFor(a)!.ratio, lessThan(0.5));
+
+      // The toolbar's split button opens the split view menu.
+      await tester.tap(find.byKey(AppKeys.splitViewButton));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Show stacked'));
+      await tester.pumpAndSettle();
+      final top = tester.getRect(find.byKey(AppKeys.splitPane(a)));
+      final bottom = tester.getRect(find.byKey(AppKeys.splitPane(b)));
+      expect(top.bottom, lessThan(bottom.top));
+
+      await tester.tap(find.byKey(AppKeys.splitViewButton));
+      await tester.pumpAndSettle();
+      expect(find.text('Close top view'), findsOneWidget);
+      await tester.tap(find.byKey(AppKeys.splitMenuSeparate));
+      await tester.pumpAndSettle();
+      expect(tabManager.splitFor(a), isNull);
+      expect(find.byKey(AppKeys.splitViewButton), findsNothing);
+      expect(rig.webViews.createdControllers.length, views);
+
+      // A pane's close button closes its tab.
+      tabManager.createSplit(a, b);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(AppKeys.splitPaneClose(b)));
+      await tester.pumpAndSettle();
+      expect(tabManager.tabById(b), isNull);
+      expect(tabManager.splitFor(a), isNull);
+    },
+  );
+
+  testWidgets('The split view new tab page offers the other tabs', (
+    tester,
+  ) async {
+    final rig = await _pumpShell(tester);
+    final tabManager = rig.tabManager;
+    final a = tabManager.activeProfileTabs.single.id;
+    tabManager.navigateFromOmnibox(a, 'https://a.sarah-rogue.me/');
+    final b = tabManager
+        .createTab(url: 'https://b.sarah-rogue.me/', title: 'Page B')
+        .id;
+    tabManager.selectTab(a);
+    await tester.pumpAndSettle();
+
+    await _rightClickTab(tester, a);
+    await tester.tap(find.text('Add tab to new split view'));
+    await tester.pumpAndSettle();
+    final chooser = tabManager.activeTab!;
+    expect(chooser.url, RbRoutes.splitViewNewTab);
+    expect(find.text('Choose a tab'), findsOneWidget);
+    expect(find.text('Choose a tab to add to split view'), findsOneWidget);
+    // The omnibox is empty, as for a new tab page.
+    expect(
+      tester
+          .widget<EditableText>(
+            find.descendant(
+              of: find.byKey(AppKeys.omniboxField),
+              matching: find.byType(EditableText),
+            ),
+          )
+          .controller
+          .text,
+      isEmpty,
+    );
+
+    await tester.tap(find.byKey(AppKeys.splitViewChoice(b)));
+    await tester.pumpAndSettle();
+    expect(tabManager.tabById(chooser.id), isNull);
+    final split = tabManager.splitFor(a)!;
+    expect((split.startId, split.endId), (a, b));
+    expect(tabManager.activeTabId, b);
+  });
+
+  testWidgets('Mute site mutes the site in every tab, and is saved', (
+    tester,
+  ) async {
+    final rig = await _pumpShell(tester);
+    final tabManager = rig.tabManager;
+    final a = tabManager.activeProfileTabs.single.id;
+    tabManager.navigateFromOmnibox(a, 'https://music.sarah-rogue.me/one');
+    final b = tabManager.createTab(url: 'https://music.sarah-rogue.me/two').id;
+    await tester.pumpAndSettle();
+
+    await _rightClickTab(tester, a);
+    await tester.tap(find.text('Mute site'));
+    await tester.pumpAndSettle();
+    const origin = 'https://music.sarah-rogue.me';
+    expect(rig.repo.activeSettings.mutedSites, <String>[origin]);
+    for (final id in <String>[a, b]) {
+      expect(rig.webViews.byTabId[id]!.mutedSitesCalls.last, <String>[origin]);
+    }
+    // A page opened on the site later starts muted.
+    final c = tabManager.createTab(url: 'https://music.sarah-rogue.me/');
+    await tester.pumpAndSettle();
+    expect(rig.webViews.byTabId[c.id]!.params.mutedSites, <String>[origin]);
+
+    await _rightClickTab(tester, b);
+    expect(find.text('Unmute site'), findsOneWidget);
+    await tester.tap(find.text('Unmute site'));
+    await tester.pumpAndSettle();
+    expect(rig.repo.activeSettings.mutedSites, isEmpty);
+    expect(rig.webViews.byTabId[a]!.mutedSitesCalls.last, isEmpty);
+
+    // An internal page has no site to mute.
+    final internal = tabManager.createTab().id;
+    await tester.pumpAndSettle();
+    await _rightClickTab(tester, internal);
+    expect(
+      tester.widget<MenuItemButton>(find.byKey(AppKeys.tabMenuMute)).onPressed,
+      isNull,
+    );
+  });
+
+  testWidgets("Incognito's Mute site lasts the session, unsaved", (
+    tester,
+  ) async {
+    final rig = await _pumpShell(tester);
+    final tabManager = rig.tabManager;
+    final tab = tabManager.createTab(
+      url: 'https://quiet.sarah-rogue.me/',
+      isIncognito: true,
+    );
+    await tester.pumpAndSettle();
+    await _rightClickTab(tester, tab.id);
+    await tester.tap(find.text('Mute site'));
+    await tester.pumpAndSettle();
+    expect(rig.repo.activeSettings.mutedSites, isEmpty);
+    expect(rig.webViews.byTabId[tab.id]!.mutedSitesCalls.last, <String>[
+      'https://quiet.sarah-rogue.me',
+    ]);
+  });
 
   test('The tab strip is grey, apart from the toolbar and active tab', () {
     for (final brightness in Brightness.values) {

@@ -22,6 +22,7 @@ import android.webkit.URLUtil
 import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import io.github.sarahrogue81.rogue_browser.contracts.PageLifecycleHook
@@ -76,7 +77,13 @@ class RogueWebViewController(
      * grows to the size the popup's page asked for.
      */
     private val isExtensionPopup: Boolean = false,
+    /** The origins whose sound is muted (see [SiteMute]). */
+    initialMutedSites: List<String> = emptyList(),
 ) : PlatformView, MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
+    /** The origins whose sound is muted (see [SiteMute]). */
+    private var mutedSites: List<String> = initialMutedSites
+    private var siteMuteScript: ScriptHandler? = null
+
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val moduleExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
@@ -326,6 +333,7 @@ class RogueWebViewController(
         // First, so the bridge is gone and window.chrome is Chrome's before
         // any other script runs.
         installPageIdentity()
+        installSiteMute()
         installContentScriptIsolation()
         installCwsShim()
         installPageContextMenu()
@@ -381,6 +389,7 @@ class RogueWebViewController(
             pageLifecycleHookProvider = pageLifecycleHookProvider,
             onDisposed = {},
             supportsNewWindows = true,
+            initialMutedSites = mutedSites,
         )
         val windowId = PendingWindows.park(child)
         emitEvent(
@@ -431,6 +440,13 @@ class RogueWebViewController(
             }
             "focusPage" -> {
                 (webView as RogueWebView).focusPage()
+                result.success(null)
+            }
+            "setMutedSites" -> {
+                mutedSites = (call.argument<List<*>>("sites") ?: emptyList<Any>())
+                    .filterIsInstance<String>()
+                installSiteMute()
+                webView.evaluateJavascript(SiteMute.updateJs(mutedSites), null)
                 result.success(null)
             }
             "captureVisibleTab" -> {
@@ -890,6 +906,20 @@ class RogueWebViewController(
             callers.markIsolationReady(webView)
         } catch (_: Exception) {
             // Leave content scripts off rather than run them unprotected.
+        }
+    }
+
+    /** Replaces the [SiteMute] script, for the pages loaded from now on. */
+    private fun installSiteMute() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        try {
+            siteMuteScript?.remove()
+            siteMuteScript = WebViewCompat.addDocumentStartJavaScript(
+                webView,
+                SiteMute.buildJs(mutedSites),
+                setOf("*"),
+            )
+        } catch (_: Exception) {
         }
     }
 
