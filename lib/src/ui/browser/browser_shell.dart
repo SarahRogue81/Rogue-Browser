@@ -686,6 +686,55 @@ class _BrowserShellState extends State<BrowserShell> {
         unawaited(answerHttpAuth(context, controller, event));
       case PageContextMenuEvent():
         _showPageMenu(tab, controller, event);
+      case BrowserShortcutEvent():
+        if (_tabManager?.activeTab?.id == tabId) {
+          _runShortcut(event.command);
+        }
+    }
+  }
+
+  /// Runs a browser shortcut typed in the page, as the same keys do in
+  /// Rogue's own UI ([BrowserKeyboardShortcuts]).
+  void _runShortcut(String command) {
+    final tabManager = _tabManager;
+    final repo = _profileRepo;
+    final active = tabManager?.activeTab;
+    if (tabManager == null || repo == null || active == null || _disposed) {
+      return;
+    }
+    final isInternal = InternalUrlRouter.isInternalUrl(active.url);
+    final controller = _controllersByTabId[active.id];
+    switch (command) {
+      case 'newTab':
+        tabManager.createTab();
+      case 'closeTab':
+        _closeTab(active.id);
+      case 'reopenTab':
+        tabManager.reopenLastClosedTab();
+      case 'newIncognitoTab':
+        tabManager.createTab(isIncognito: true);
+      case 'focusOmnibox':
+        _omniboxFocusNode.requestFocus();
+      case 'find':
+        _openFindBar();
+      case 'toggleBookmarksBar':
+        unawaited(
+          repo.patchSettings(
+            showBookmarksBar: !repo.activeSettings.showBookmarksBar,
+          ),
+        );
+      case 'reload':
+        if (!isInternal) controller?.reload();
+      case 'hardReload':
+        if (!isInternal) unawaited(controller?.reloadBypassingCache());
+      case 'print':
+        _printActiveTab(active);
+      case 'readingMode':
+        if (controller != null && !isInternal) {
+          unawaited(_openReadingMode(active, controller));
+        }
+      case 'toggleFullscreen':
+        _toggleWindowFullscreen();
     }
   }
 
@@ -1741,6 +1790,11 @@ class _BrowserShellState extends State<BrowserShell> {
         onReload: () {
           if (!isInternal) {
             activeController?.reload();
+          }
+        },
+        onHardReload: () {
+          if (!isInternal) {
+            unawaited(activeController?.reloadBypassingCache());
           }
         },
         onToggleFullscreen: _toggleWindowFullscreen,

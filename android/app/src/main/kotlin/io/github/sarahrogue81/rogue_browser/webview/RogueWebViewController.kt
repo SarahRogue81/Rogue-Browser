@@ -263,7 +263,10 @@ class RogueWebViewController(
         // Chrome's context menu has extensions' items; an extension's popup
         // and incognito (where extensions are off by default) have none.
         if (!isExtensionPopup) {
-            (webView as RogueWebView).selectionMenu = ExtensionSelectionMenu(
+            (webView as RogueWebView).onBrowserShortcut = { command ->
+                emitEvent(mapOf("type" to "onBrowserShortcut", "command" to command))
+            }
+            webView.selectionMenu = ExtensionSelectionMenu(
                 webView = webView,
                 items = { if (incognito) emptyList() else ExtensionContextMenus.itemsFor(profileId) },
                 onClick = { item, selectionText, editable ->
@@ -417,6 +420,10 @@ class RogueWebViewController(
             }
             "reload" -> {
                 webView.reload()
+                result.success(null)
+            }
+            "reloadBypassingCache" -> {
+                (webView as RogueWebView).reloadBypassingCache()
                 result.success(null)
             }
             "stopLoading" -> {

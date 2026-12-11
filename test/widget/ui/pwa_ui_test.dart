@@ -67,6 +67,9 @@ class _FakeWebViewController implements WebViewControllerPort {
   Future<void> sendEditKey(PageEditKey key) async {}
 
   @override
+  Future<void> reloadBypassingCache() async {}
+
+  @override
   Future<void> printPage({String? jobName}) async {
     printJobs.add(jobName);
   }

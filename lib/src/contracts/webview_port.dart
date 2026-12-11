@@ -163,6 +163,8 @@ sealed class WebViewEvent {
           selectionText: map['selectionText'] as String? ?? '',
           editable: map['editable'] as bool? ?? false,
         );
+      case 'onBrowserShortcut':
+        return BrowserShortcutEvent(map['command'] as String? ?? '');
       case 'onPageContextMenu':
         final rawItems = map['extensionItems'];
         return PageContextMenuEvent(
@@ -398,6 +400,18 @@ final class ExtensionMenuItemClickedEvent extends WebViewEvent {
   final bool editable;
 }
 
+/// A browser shortcut typed while the page had the keyboard: Chrome's
+/// reserved ones (new tab, close tab, reopen a closed tab, new incognito)
+/// always, the rest when the page didn't take the key. [command] is one of
+/// newTab, closeTab, reopenTab, newIncognitoTab, focusOmnibox, find,
+/// toggleBookmarksBar, reload, hardReload, print, readingMode,
+/// toggleFullscreen.
+final class BrowserShortcutEvent extends WebViewEvent {
+  const BrowserShortcutEvent(this.command);
+
+  final String command;
+}
+
 /// A mouse right-click on selected or editable text, for Rogue's own menu (WebView's
 /// was kept from showing). [x] and [y] are where, in logical pixels from
 /// the WebView's top left.
@@ -483,6 +497,10 @@ abstract interface class WebViewControllerPort {
 
   Future<void> loadUrl(String url, {Map<String, String>? headers});
   Future<void> reload();
+
+  /// Reloads the page and everything in it from the network, skipping the
+  /// cache for this load (Chrome's Ctrl+Shift+R).
+  Future<void> reloadBypassingCache();
   Future<void> stopLoading();
   Future<void> goBack();
   Future<void> goForward();
