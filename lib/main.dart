@@ -393,6 +393,7 @@ class _RogueBrowserAppState extends State<RogueBrowserApp> {
         tabManager == null ||
         extService == null) {
       return MaterialApp(
+        builder: withoutTitleBarPadding,
         title: 'Rogue Browser',
         debugShowCheckedModeBanner: false,
         theme: _defaultMaterialYouTheme(Brightness.light),
@@ -406,6 +407,7 @@ class _RogueBrowserAppState extends State<RogueBrowserApp> {
     }
 
     return MaterialApp(
+      builder: withoutTitleBarPadding,
       title: 'Rogue Browser',
       debugShowCheckedModeBanner: false,
       theme: repo.buildThemeData(Brightness.light),
@@ -693,6 +695,7 @@ class _RoguePwaAppState extends State<RoguePwaApp> {
 
     if (!_initialized || repo == null || extService == null) {
       return MaterialApp(
+        builder: withoutTitleBarPadding,
         title: _effectiveTitle,
         debugShowCheckedModeBanner: false,
         theme: _defaultMaterialYouTheme(Brightness.light),
@@ -725,6 +728,7 @@ class _RoguePwaAppState extends State<RoguePwaApp> {
     };
 
     return MaterialApp(
+      builder: withoutTitleBarPadding,
       title: _effectiveTitle,
       debugShowCheckedModeBanner: false,
       theme: repo.buildThemeData(Brightness.light, seedColor: seedColor),
@@ -1443,4 +1447,18 @@ Future<dynamic> _dispatchRuntimeMessage(
   } on FormatException {
     return raw;
   }
+}
+
+/// Googlebook OS lays a window's content out below its title bar, which it
+/// draws solid, yet Flutter still widens the top padding to the title bar
+/// (FlutterViewDelegate.growViewportMetricsToCaptionBar), which left an empty
+/// band above the tab strip. Nothing covers the top of Rogue's window (the
+/// status bar is outside it), so the top padding is dropped for the whole app.
+@visibleForTesting
+Widget withoutTitleBarPadding(BuildContext context, Widget? child) {
+  return MediaQuery.removePadding(
+    context: context,
+    removeTop: true,
+    child: child ?? const SizedBox.shrink(),
+  );
 }
