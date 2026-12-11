@@ -828,12 +828,13 @@ class RogueWebViewController(
         }
     }
 
-    /** See [PageIdentity] and [UserStyleSheets]. */
+    /** See [PageIdentity], [UserStyleSheets] and [AltArrowKeys]. */
     private fun installPageIdentity() {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
         try {
             WebViewCompat.addDocumentStartJavaScript(webView, PageIdentity.JS, setOf("*"))
             WebViewCompat.addDocumentStartJavaScript(webView, UserStyleSheets.JS, setOf("*"))
+            WebViewCompat.addDocumentStartJavaScript(webView, AltArrowKeys.JS, setOf("*"))
         } catch (_: Exception) {
         }
     }

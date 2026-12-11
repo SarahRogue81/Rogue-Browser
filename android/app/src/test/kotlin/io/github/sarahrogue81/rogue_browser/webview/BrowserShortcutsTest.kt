@@ -27,6 +27,8 @@ class BrowserShortcutsTest {
         assertEquals("reload", BrowserShortcuts.commandFor(KeyEvent.KEYCODE_F5, false, false, false))
         assertEquals("toggleFullscreen", BrowserShortcuts.commandFor(KeyEvent.KEYCODE_F11, false, false, false))
         assertEquals("readingMode", BrowserShortcuts.commandFor(KeyEvent.KEYCODE_R, false, true, true))
+        assertEquals("back", BrowserShortcuts.commandFor(KeyEvent.KEYCODE_DPAD_LEFT, false, false, true))
+        assertEquals("forward", BrowserShortcuts.commandFor(KeyEvent.KEYCODE_DPAD_RIGHT, false, false, true))
     }
 
     @Test
@@ -37,12 +39,17 @@ class BrowserShortcutsTest {
         assertNull(ctrl(KeyEvent.KEYCODE_N))
         assertNull(BrowserShortcuts.commandFor(KeyEvent.KEYCODE_R, false, false, false))
         assertNull(BrowserShortcuts.commandFor(KeyEvent.KEYCODE_T, true, false, true))
+        // Alt+Up and Alt+Down are not the browser's (AltArrowKeys keeps them from scrolling).
+        assertNull(BrowserShortcuts.commandFor(KeyEvent.KEYCODE_DPAD_UP, false, false, true))
+        assertNull(BrowserShortcuts.commandFor(KeyEvent.KEYCODE_DPAD_DOWN, false, false, true))
+        // Shift+Alt+Left selects text in some editors; not back.
+        assertNull(BrowserShortcuts.commandFor(KeyEvent.KEYCODE_DPAD_LEFT, false, true, true))
     }
 
     @Test
     fun `only Chrome's reserved shortcuts go before the page`() {
         for (c in listOf("newTab", "closeTab", "reopenTab", "newIncognitoTab")) assertTrue(c, BrowserShortcuts.isReserved(c))
-        for (c in listOf("focusOmnibox", "find", "reload", "print", "hardReload", "readingMode", "toggleFullscreen", "toggleBookmarksBar")) {
+        for (c in listOf("focusOmnibox", "find", "reload", "print", "hardReload", "readingMode", "back", "forward", "toggleFullscreen", "toggleBookmarksBar")) {
             assertFalse(c, BrowserShortcuts.isReserved(c))
         }
         assertTrue(BrowserShortcuts.movesKeyboard("focusOmnibox"))
