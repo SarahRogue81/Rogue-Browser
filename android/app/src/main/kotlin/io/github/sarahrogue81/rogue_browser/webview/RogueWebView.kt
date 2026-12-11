@@ -104,12 +104,16 @@ internal class RogueWebView(context: Context) : WebView(context) {
 
     /**
      * Reloads the page and everything in it from the network, as Chrome's
-     * Ctrl+Shift+R (IDC_RELOAD_BYPASSING_CACHE): the cache is kept, just not
-     * used, for this load only.
+     * Ctrl+Shift+R (IDC_RELOAD_BYPASSING_CACHE). The disk cache is kept, just
+     * not used for this load (LOAD_NO_CACHE). Blink also keeps files in
+     * memory, which no cache mode reaches and which a reload would still
+     * use (the page's pictures, for one), so that is emptied: clearCache(false)
+     * empties only memory, so other tabs at most read a file from disk again.
      */
     fun reloadBypassingCache() {
         settings.cacheMode = WebSettings.LOAD_NO_CACHE
         bypassingCache = true
+        clearCache(false)
         reload()
     }
 
