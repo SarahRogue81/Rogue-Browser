@@ -53,11 +53,13 @@ class TabStrip extends StatelessWidget {
   final VoidCallback onNewTab;
   final void Function(String tabId, TabMenuAction action) onTabMenuAction;
 
-  /// The strip's colour, Chrome's frame: darker than the toolbar.
+  /// The strip's colour, behind the inactive tabs: a neutral grey that
+  /// stands apart from the toolbar and the active tab, whatever the
+  /// profile's theme colour.
   static Color frameColor(ThemeData theme) =>
       theme.brightness == Brightness.dark
-      ? theme.colorScheme.surfaceContainerLowest
-      : theme.colorScheme.surfaceContainerHighest;
+      ? const Color(0xFF303030)
+      : const Color(0xFFDEDEDE);
 
   @override
   Widget build(BuildContext context) {
@@ -460,7 +462,7 @@ class _TabSearchButton extends StatelessWidget {
         fixedSize: const Size(28, 28),
         padding: EdgeInsets.zero,
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        backgroundColor: theme.colorScheme.surfaceContainerHigh,
+        backgroundColor: theme.colorScheme.onSurface.withValues(alpha: 0.1),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       ),
       constraints: const BoxConstraints.tightFor(width: 28, height: 28),

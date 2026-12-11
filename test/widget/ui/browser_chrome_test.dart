@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rogue_browser/src/ui/browser/tab_strip.dart';
 import 'package:rogue_browser/src/contracts/app_keys.dart';
 import 'package:rogue_browser/src/contracts/download_port.dart';
 import 'package:rogue_browser/src/contracts/extension_port.dart';
@@ -659,6 +660,31 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  test('The tab strip is grey, apart from the toolbar and active tab', () {
+    for (final brightness in Brightness.values) {
+      for (final seed in <Color>[
+        const Color(0xFFD93025),
+        const Color(0xFF1A73E8),
+      ]) {
+        final theme = ThemeData(
+          colorScheme: ColorScheme.fromSeed(
+            seedColor: seed,
+            brightness: brightness,
+          ),
+        );
+        final frame = TabStrip.frameColor(theme);
+        // Neutral grey: no tint from the profile's colour.
+        expect(frame.r, frame.g);
+        expect(frame.g, frame.b);
+        final contrast =
+            (frame.computeLuminance() -
+                    theme.colorScheme.surface.computeLuminance())
+                .abs();
+        expect(contrast, greaterThan(0.015), reason: '$brightness $seed');
+      }
+    }
+  });
 
   testWidgets(
     "A tab's right-click menu, tab search and middle-click work as in Chrome",
