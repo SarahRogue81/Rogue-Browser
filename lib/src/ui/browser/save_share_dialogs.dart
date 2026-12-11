@@ -155,7 +155,7 @@ Future<void> showSavePageAsDialog({
       if (settings.askBeforeDownloading) {
         targetFileUri = await downloadPort.pickSaveFileUri(
           suggestedFileName: fileName,
-          mimeType: 'message/rfc822',
+          mimeType: 'multipart/related',
         );
         if (targetFileUri == null) return;
       }
@@ -163,7 +163,7 @@ Future<void> showSavePageAsDialog({
       final safUri = await downloadPort.saveLocalFileToSaf(
         localPath: savedLocalPath,
         fileName: fileName,
-        mimeType: 'message/rfc822',
+        mimeType: 'multipart/related',
         treeUri: settings.downloadTreeUri,
         targetFileUri: targetFileUri,
       );
@@ -178,7 +178,7 @@ Future<void> showSavePageAsDialog({
           profileId: profileId,
           url: currentUrl,
           fileName: fileName,
-          mimeType: 'message/rfc822',
+          mimeType: 'multipart/related',
           targetUri: safUri,
           status: DownloadStatus.completed,
           startedAt: now,

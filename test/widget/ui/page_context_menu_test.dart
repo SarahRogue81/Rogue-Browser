@@ -478,49 +478,5 @@ void main() {
       expect(html, contains('atob("AQID")'));
       expect(html, contains('f.submit()'));
     });
-
-    test('view source numbers lines and colours the markup', () {
-      final html = viewSourceDocument(
-        url: 'https://sarah-rogue.me/',
-        source:
-            '<!DOCTYPE html>\r\n<a href="/x" hidden>Hi & bye</a>\n'
-            '<!-- two\nlines --><script>1<2</script>',
-      );
-      expect(
-        html,
-        contains('<title>view-source:https://sarah-rogue.me/</title>'),
-      );
-      expect(html, contains("default-src 'none'"));
-      expect(
-        html,
-        contains(
-          '<td class="n">1</td><td class="c"><span class="m">&lt;!DOCTYPE html&gt;</span></td>',
-        ),
-      );
-      expect(
-        html,
-        contains(
-          '<span class="t">&lt;a </span><span class="a">href</span>='
-          '<span class="v">"/x"</span><span class="t"> </span>'
-          '<span class="a">hidden</span><span class="t">&gt;</span>'
-          'Hi &amp; bye<span class="t">&lt;/a&gt;</span>',
-        ),
-      );
-      // A comment over two lines is coloured on both.
-      expect(
-        html,
-        contains(
-          '<td class="n">3</td><td class="c"><span class="m">&lt;!-- two</span></td>',
-        ),
-      );
-      expect(
-        html,
-        contains(
-          '<td class="n">4</td><td class="c"><span class="m">lines --&gt;</span>',
-        ),
-      );
-      expect(html, isNot(contains('<script>')));
-      expect('<td class="n">'.allMatches(html), hasLength(4));
-    });
   });
 }

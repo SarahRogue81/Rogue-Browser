@@ -17,6 +17,15 @@ object PageSource {
     fun isFetchable(url: String?): Boolean =
         url != null && (url.startsWith("http://") || url.startsWith("https://"))
 
+    /** A view-source: address of a web page, as Chrome's address bar shows it. */
+    fun isViewSource(url: String?): Boolean =
+        url != null && url.startsWith(VIEW_SOURCE) && isFetchable(url.substring(VIEW_SOURCE.length))
+
+    const val VIEW_SOURCE = "view-source:"
+
+    /** What the source view shows when the page couldn't be fetched. */
+    fun unavailable(url: String) = "<!-- Rogue Browser couldn't get the source of $url -->"
+
     /** The charset a Content-Type names, or UTF-8. */
     fun charsetOf(contentType: String?): Charset {
         val name = contentType?.split(';')

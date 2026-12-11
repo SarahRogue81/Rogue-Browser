@@ -90,7 +90,7 @@ class _FakeWebViewController implements WebViewControllerPort {
   Future<Uint8List?> captureVisibleTab() async => null;
 
   @override
-  Future<String?> fetchPageSource() async => null;
+  Future<void> focusPage() async {}
 
   @override
   Future<void> reloadBypassingCache() async {}

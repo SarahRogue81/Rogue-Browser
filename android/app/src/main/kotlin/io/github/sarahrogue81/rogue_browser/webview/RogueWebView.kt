@@ -66,6 +66,7 @@ internal class RogueWebView(context: Context) : WebView(context) {
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
         super.onVisibilityChanged(changedView, visibility)
+        if (focusWhenShown && isShown && isAttachedToWindow) focusPage()
         if (hiddenWithFocus && isShown) {
             hiddenWithFocus = false
             requestFocus()
@@ -92,6 +93,63 @@ internal class RogueWebView(context: Context) : WebView(context) {
             p = p.parent
         }
         return null
+    }
+
+    /** The viewport settings to put back once a source view is left. */
+    private var viewportBeforeSource: Pair<Boolean, Boolean>? = null
+
+    /**
+     * Shows [source] as Chrome's source view of [pageUrl], at [viewSourceUrl]
+     * (see RogueWebViewController.loadViewSource). Its long lines would
+     * have WebView zoom the page out to fit them; Chrome lays the source
+     * out at the window's width, so the overview zoom is off while it shows.
+     */
+    fun showSource(source: String, pageUrl: String, viewSourceUrl: String) {
+        useSourceViewport(true)
+        loadDataWithBaseURL(pageUrl, source, "text/html", "utf-8", viewSourceUrl)
+    }
+
+    /** The page's URL as Rogue shows it: a source view's is its view-source: address. */
+    fun shownUrl(reported: String?): String = url?.takeIf { PageSource.isViewSource(it) } ?: reported ?: ""
+
+    /** Called as a page starts: the viewport settings follow whether it is a source view. */
+    fun onLoadStarted() = useSourceViewport(PageSource.isViewSource(url))
+
+    private fun useSourceViewport(source: Boolean) {
+        if (source) {
+            if (viewportBeforeSource == null) {
+                viewportBeforeSource = settings.useWideViewPort to settings.loadWithOverviewMode
+            }
+            settings.useWideViewPort = false
+            settings.loadWithOverviewMode = false
+        } else {
+            val before = viewportBeforeSource ?: return
+            viewportBeforeSource = null
+            settings.useWideViewPort = before.first
+            settings.loadWithOverviewMode = before.second
+        }
+    }
+
+    /** Set while the page is to get the keyboard once it is on screen. */
+    private var focusWhenShown = false
+
+    /**
+     * Gives the page the keyboard, as Chrome does for a tab that is opened
+     * from a link or switched to. A view not yet on screen takes it once it
+     * is.
+     */
+    fun focusPage() {
+        if (isAttachedToWindow && isShown) {
+            focusWhenShown = false
+            requestFocus()
+        } else {
+            focusWhenShown = true
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (focusWhenShown && isShown) focusPage()
     }
 
     fun restorePageMenuSelection(done: () -> Unit) {

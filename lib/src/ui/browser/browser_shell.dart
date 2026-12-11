@@ -19,6 +19,7 @@ import '../../native/method_channel_platform.dart';
 import '../../native/method_channel_webview.dart';
 import '../../pages/internal_page_host.dart';
 import '../../routing/internal_url_router.dart';
+import '../../routing/view_source.dart';
 import '../../state/persistence_store.dart';
 import '../../state/profile_repository.dart';
 import '../../state/startup_session.dart';
@@ -517,8 +518,31 @@ class _BrowserShellState extends State<BrowserShell> {
         _findQuery = '';
       }
       _syncWindowFullscreenPlatform();
+      if (currentActiveId != null) _focusPageOf(currentActiveId);
     }
     setState(() {});
+  }
+
+  /// Gives a web page's tab the keyboard once it is the one shown, as Chrome
+  /// does for a tab opened from a link or switched to (the new tab page keeps
+  /// the address bar's). Without it, browser shortcuts did nothing until the
+  /// page was clicked.
+  void _focusPageOf(String tabId) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final tab = _tabManager?.tabById(tabId);
+      final controller = _controllersByTabId[tabId];
+      if (_disposed ||
+          !mounted ||
+          tab == null ||
+          controller == null ||
+          _tabManager?.activeTabId != tabId ||
+          InternalUrlRouter.isInternalUrl(tab.url) ||
+          _omniboxFocusNode.hasFocus ||
+          _isFindBarVisible) {
+        return;
+      }
+      unawaited(controller.focusPage().catchError((Object _) {}));
+    });
   }
 
   void _onDownloadCompletedNotification(DownloadItem item) {
@@ -589,6 +613,7 @@ class _BrowserShellState extends State<BrowserShell> {
     if (createdUrl != null && createdUrl != tab.url) {
       unawaited(controller.loadUrl(tab.url).catchError((Object _) {}));
     }
+    _focusPageOf(tabId);
   }
 
   void _disposeTabController(String tabId) {
@@ -736,7 +761,7 @@ class _BrowserShellState extends State<BrowserShell> {
       case 'savePage':
         _saveTabAs(active);
       case 'viewSource':
-        if (controller != null) unawaited(_viewSource(active, controller));
+        _viewSource(active);
       case 'readingMode':
         if (controller != null && !isInternal) {
           unawaited(_openReadingMode(active, controller));
@@ -828,25 +853,13 @@ class _BrowserShellState extends State<BrowserShell> {
     );
   }
 
-  /// View page source (Ctrl+U): the page's HTML, in a new tab after it.
-  Future<void> _viewSource(
-    BrowserTab tab,
-    WebViewControllerPort controller,
-  ) async {
-    if (InternalUrlRouter.isInternalUrl(tab.url)) return;
-    final source = await controller.fetchPageSource().catchError(
-      (Object _) => null,
-    );
-    if (_disposed || !mounted) return;
-    if (source == null) {
-      _showSnack('Can’t get this page’s source');
-      return;
-    }
-    final html = viewSourceDocument(url: tab.url, source: source);
-    _openFromPageMenu(
-      tab,
-      'data:text/html;charset=utf-8;base64,${base64Encode(utf8.encode(html))}',
-    );
+  /// View page source (Ctrl+U): a new tab after the page, at its
+  /// `view-source:` address, as Chrome opens it (native code fetches the
+  /// page and has Blink show its source).
+  void _viewSource(BrowserTab tab) {
+    final target = viewSourceTarget(viewSourceUrlFor(tab.url));
+    if (target == null) return;
+    _openFromPageMenu(tab, viewSourceUrlFor(target));
   }
 
   /// Search this tab with image search: a picture of what the tab shows,
@@ -1896,11 +1909,7 @@ class _BrowserShellState extends State<BrowserShell> {
         onEscape: _handleEscape,
         onPrint: () => _printActiveTab(activeTab),
         onSavePage: () => _saveTabAs(activeTab),
-        onViewSource: () {
-          if (activeController != null && !isInternal) {
-            unawaited(_viewSource(activeTab, activeController));
-          }
-        },
+        onViewSource: () => _viewSource(activeTab),
         onReadingMode: () {
           if (activeController != null && !isInternal) {
             unawaited(_openReadingMode(activeTab, activeController));
@@ -2530,9 +2539,7 @@ class _PageMenuActions implements PageContextMenuActions {
   }
 
   @override
-  void viewSource() {
-    unawaited(_shell._viewSource(_tab, _controller));
-  }
+  void viewSource() => _shell._viewSource(_tab);
 
   @override
   void inspect() {

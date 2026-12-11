@@ -275,4 +275,42 @@ void main() {
     expect(httpInfo.isSecure, isFalse);
     expect(httpInfo.securityLabel, 'Not secure');
   });
+
+  test('view-source: and a web address opens its source, as in Chrome', () {
+    for (final (typed, resolved) in <(String, String)>[
+      (
+        'view-source:https://sarah-rogue.me/',
+        'view-source:https://sarah-rogue.me/',
+      ),
+      ('view-source:sarah-rogue.me', 'view-source:https://sarah-rogue.me'),
+      (
+        '  VIEW-SOURCE:https://sarah-rogue.me/a?b=1 ',
+        'view-source:https://sarah-rogue.me/a?b=1',
+      ),
+    ]) {
+      final res = TabManager.resolveOmniboxInput(typed);
+      expect(res.type, OmniboxResolutionType.webUrl, reason: typed);
+      expect(res.resolvedUrl, resolved, reason: typed);
+    }
+    // Not a web address after it: a search, as Chrome treats it.
+    expect(
+      TabManager.resolveOmniboxInput('view-source:hello world').type,
+      OmniboxResolutionType.searchQuery,
+    );
+    expect(
+      TabManager.resolveOmniboxInput('view-source:rb://newtab').type,
+      OmniboxResolutionType.searchQuery,
+    );
+  });
+
+  test('a content: address, as a file manager hands one over, is a page', () {
+    final res = TabManager.resolveOmniboxInput(
+      'content://com.android.providers.downloads.documents/document/1',
+    );
+    expect(res.type, OmniboxResolutionType.webUrl);
+    expect(
+      res.resolvedUrl,
+      'content://com.android.providers.downloads.documents/document/1',
+    );
+  });
 }

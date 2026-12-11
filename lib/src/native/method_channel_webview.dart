@@ -106,9 +106,9 @@ class MethodChannelWebViewController implements WebViewControllerPort {
   }
 
   @override
-  Future<String?> fetchPageSource() {
+  Future<void> focusPage() {
     _ensureNotDisposed();
-    return _methodChannel.invokeMethod<String>('fetchPageSource');
+    return _methodChannel.invokeMethod<void>('focusPage');
   }
 
   @override

@@ -80,7 +80,7 @@ class _FakeWebViewController implements WebViewControllerPort {
   Future<Uint8List?> captureVisibleTab() async => null;
 
   @override
-  Future<String?> fetchPageSource() async => null;
+  Future<void> focusPage() async {}
 
   @override
   Future<void> reloadBypassingCache() async {}
@@ -733,7 +733,7 @@ void main() {
       await tester.tap(find.byKey(AppKeys.savePageMhtOption));
       await tester.pumpAndSettle();
       expect(dlPort.savedLocalFiles.length, 1);
-      expect(dlPort.savedLocalFiles.first.mimeType, 'message/rfc822');
+      expect(dlPort.savedLocalFiles.first.mimeType, 'multipart/related');
       expect(repo.activeDownloads.length, 1);
 
       // 2. HTML export with askBeforeDownloading ON

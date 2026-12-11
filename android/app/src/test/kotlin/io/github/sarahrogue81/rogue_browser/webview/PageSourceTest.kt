@@ -16,6 +16,15 @@ class PageSourceTest {
     }
 
     @Test
+    fun `a view-source address names a web page`() {
+        assertTrue(PageSource.isViewSource("view-source:https://sarah-rogue.me/"))
+        assertTrue(PageSource.isViewSource("view-source:http://sarah-rogue.me/a"))
+        assertFalse(PageSource.isViewSource("view-source:file:///sdcard/a.html"))
+        assertFalse(PageSource.isViewSource("https://sarah-rogue.me/"))
+        assertFalse(PageSource.isViewSource(null))
+    }
+
+    @Test
     fun `the charset comes from the content type`() {
         assertEquals(Charsets.ISO_8859_1, PageSource.charsetOf("text/html; charset=ISO-8859-1"))
         assertEquals(Charsets.UTF_8, PageSource.charsetOf("text/html; charset=\"utf-8\""))

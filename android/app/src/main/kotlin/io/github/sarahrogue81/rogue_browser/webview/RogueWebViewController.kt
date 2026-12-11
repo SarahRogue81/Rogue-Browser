@@ -330,7 +330,9 @@ class RogueWebViewController(
         installCwsShim()
         installPageContextMenu()
 
-        if (initialUrl.isNotBlank() && initialUrl != "about:blank") {
+        if (PageSource.isViewSource(initialUrl)) {
+            loadViewSource(initialUrl)
+        } else if (initialUrl.isNotBlank() && initialUrl != "about:blank") {
             webRequestHookProvider()?.onAppNavigation(webView, initialUrl)
             webView.loadUrl(initialUrl)
         }
@@ -409,6 +411,11 @@ class RogueWebViewController(
                     result.error("INVALID_ARGS", "url is required", null)
                     return
                 }
+                if (PageSource.isViewSource(url)) {
+                    loadViewSource(url)
+                    result.success(null)
+                    return
+                }
                 val headers = call.argument<Map<String, String>>("headers")
                 webRequestHookProvider()?.onAppNavigation(webView, url)
                 if (!headers.isNullOrEmpty()) {
@@ -422,23 +429,9 @@ class RogueWebViewController(
                 webView.reload()
                 result.success(null)
             }
-            "fetchPageSource" -> {
-                val url = webView.url
-                if (!PageSource.isFetchable(url)) {
-                    result.success(null)
-                    return
-                }
-                val cookies = CookieManager.getInstance().getCookie(url)
-                val userAgent = webView.settings.userAgentString
-                val main = Handler(Looper.getMainLooper())
-                Thread {
-                    val source = try {
-                        PageSource.fetch(url!!, cookies, userAgent)
-                    } catch (_: Exception) {
-                        null
-                    }
-                    main.post { result.success(source) }
-                }.start()
+            "focusPage" -> {
+                (webView as RogueWebView).focusPage()
+                result.success(null)
             }
             "captureVisibleTab" -> {
                 // What the tab shows, as a JPEG at most 1600 px wide: for
@@ -721,6 +714,36 @@ class RogueWebViewController(
         pendingCwsCalls.clear()
         webView.destroy()
         onDisposed()
+    }
+
+    /**
+     * Opens a view-source: address as Chrome does. WebView can't load one,
+     * so the page is requested again with the tab's cookies and user agent
+     * ([PageSource]), and handed to Blink with the page as its base and the
+     * view-source: address as its URL: Blink then shows Chrome's own source
+     * view (line numbers, colours, Line wrap, links to the page's files).
+     */
+    private fun loadViewSource(viewSourceUrl: String) {
+        val pageUrl = viewSourceUrl.removePrefix(PageSource.VIEW_SOURCE)
+        val cookies = CookieManager.getInstance().getCookie(pageUrl)
+        val userAgent = webView.settings.userAgentString
+        val main = Handler(Looper.getMainLooper())
+        Thread {
+            val source = try {
+                PageSource.fetch(pageUrl, cookies, userAgent)
+            } catch (_: Exception) {
+                null
+            }
+            main.post {
+                if (!disposed) {
+                    (webView as RogueWebView).showSource(
+                        source ?: PageSource.unavailable(pageUrl),
+                        pageUrl,
+                        viewSourceUrl,
+                    )
+                }
+            }
+        }.start()
     }
 
     private fun resolveActivity(): Activity? {

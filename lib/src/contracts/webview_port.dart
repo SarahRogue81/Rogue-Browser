@@ -506,9 +506,9 @@ abstract interface class WebViewControllerPort {
   /// What the tab shows, as a JPEG (null if it can't be drawn).
   Future<Uint8List?> captureVisibleTab();
 
-  /// The page's HTML as its server sends it (null for pages that aren't on
-  /// the web, or when it can't be fetched).
-  Future<String?> fetchPageSource();
+  /// Gives the page the keyboard, as Chrome does for a tab opened from a
+  /// link or switched to.
+  Future<void> focusPage();
   Future<void> stopLoading();
   Future<void> goBack();
   Future<void> goForward();
