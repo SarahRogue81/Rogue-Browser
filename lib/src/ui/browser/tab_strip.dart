@@ -43,6 +43,8 @@ class TabStrip extends StatefulWidget {
     required this.activeTabId,
     required this.onSelectTab,
     required this.onCloseTab,
+    this.onMenuOpened,
+    this.onMenuClosed,
     required this.onReorderTab,
     required this.onNewTab,
     required this.onTabMenuAction,
@@ -56,6 +58,11 @@ class TabStrip extends StatefulWidget {
   final String? activeTabId;
   final ValueChanged<String> onSelectTab;
   final ValueChanged<String> onCloseTab;
+
+  /// Called as the tab menu opens and closes: the page loses the keyboard
+  /// to the menu, and gets it back.
+  final VoidCallback? onMenuOpened;
+  final VoidCallback? onMenuClosed;
   final void Function(int oldIndex, int newIndex) onReorderTab;
   final VoidCallback onNewTab;
   final void Function(String tabId, TabMenuAction action) onTabMenuAction;
@@ -82,6 +89,18 @@ class TabStrip extends StatefulWidget {
 
 class _TabStripState extends State<TabStrip> {
   final MenuController _menu = MenuController();
+
+  /// The open menu's hold on the keyboard, so Esc reaches it, and what had
+  /// the keyboard before, which gets it back when the menu closes.
+  final FocusNode _menuFocus = FocusNode(debugLabel: 'Tab menu');
+  FocusNode? _focusBeforeMenu;
+
+  @override
+  void dispose() {
+    _menuFocus.dispose();
+    super.dispose();
+  }
+
   final GlobalKey _anchorKey = GlobalKey();
   String? _menuTabId;
 
@@ -109,6 +128,7 @@ class _TabStripState extends State<TabStrip> {
         controller: _menu,
         useRootOverlay: true,
         consumeOutsideTap: true,
+        onClose: _onMenuClosed,
         menuChildren: _menuChildren(),
         child: const SizedBox.shrink(),
       ),
@@ -211,7 +231,26 @@ class _TabStripState extends State<TabStrip> {
     final box = _anchorKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null) return;
     setState(() => _menuTabId = tabId);
+    _focusBeforeMenu = FocusManager.instance.primaryFocus;
+    widget.onMenuOpened?.call();
     _menu.open(position: box.globalToLocal(globalPosition));
+    // The menu hangs from an empty point that never has the keyboard, so it
+    // takes the keyboard itself, for Esc to close it.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _menu.isOpen) _menuFocus.requestFocus();
+    });
+  }
+
+  void _onMenuClosed() {
+    widget.onMenuClosed?.call();
+    final before = _focusBeforeMenu;
+    _focusBeforeMenu = null;
+    if (!_menuFocus.hasFocus) return;
+    if (before != null && before.context?.mounted == true) {
+      before.requestFocus();
+    } else {
+      _menuFocus.unfocus();
+    }
   }
 
   void _run(VoidCallback action) {
@@ -298,61 +337,64 @@ class _TabStripState extends State<TabStrip> {
     }
 
     return <Widget>[
-      ConstrainedBox(
-        key: AppKeys.tabContextMenu,
-        constraints: const BoxConstraints(minWidth: 280),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            item(TabMenuAction.newTabToRight, 'New tab to the right'),
-            splitItem,
-            const Divider(height: 9),
-            item(
-              TabMenuAction.reload,
-              'Reload',
-              shortcut: const SingleActivator(
-                LogicalKeyboardKey.keyR,
-                control: true,
+      Focus(
+        focusNode: _menuFocus,
+        child: ConstrainedBox(
+          key: AppKeys.tabContextMenu,
+          constraints: const BoxConstraints(minWidth: 280),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              item(TabMenuAction.newTabToRight, 'New tab to the right'),
+              splitItem,
+              const Divider(height: 9),
+              item(
+                TabMenuAction.reload,
+                'Reload',
+                shortcut: const SingleActivator(
+                  LogicalKeyboardKey.keyR,
+                  control: true,
+                ),
               ),
-            ),
-            item(TabMenuAction.duplicate, 'Duplicate'),
-            item(TabMenuAction.togglePin, tab.isPinned ? 'Unpin' : 'Pin'),
-            item(
-              TabMenuAction.toggleMuteSite,
-              muted == true ? 'Unmute site' : 'Mute site',
-              key: AppKeys.tabMenuMute,
-              enabled: muted != null,
-            ),
-            const Divider(height: 9),
-            item(
-              TabMenuAction.close,
-              'Close',
-              shortcut: const SingleActivator(
-                LogicalKeyboardKey.keyW,
-                control: true,
+              item(TabMenuAction.duplicate, 'Duplicate'),
+              item(TabMenuAction.togglePin, tab.isPinned ? 'Unpin' : 'Pin'),
+              item(
+                TabMenuAction.toggleMuteSite,
+                muted == true ? 'Unmute site' : 'Mute site',
+                key: AppKeys.tabMenuMute,
+                enabled: muted != null,
               ),
-            ),
-            item(
-              TabMenuAction.closeOthers,
-              'Close other tabs',
-              // As in Chrome, pinned tabs and the tab's split stay open.
-              enabled: closesOthers(
-                tabs,
-                tab.id,
-                keep: split?.partnerOf(tab.id),
-              ).isNotEmpty,
-            ),
-            item(
-              TabMenuAction.closeToRight,
-              'Close tabs to the right',
-              enabled: closesToRight(
-                tabs,
-                tab.id,
-                keep: split?.partnerOf(tab.id),
-              ).isNotEmpty,
-            ),
-          ],
+              const Divider(height: 9),
+              item(
+                TabMenuAction.close,
+                'Close',
+                shortcut: const SingleActivator(
+                  LogicalKeyboardKey.keyW,
+                  control: true,
+                ),
+              ),
+              item(
+                TabMenuAction.closeOthers,
+                'Close other tabs',
+                // As in Chrome, pinned tabs and the tab's split stay open.
+                enabled: closesOthers(
+                  tabs,
+                  tab.id,
+                  keep: split?.partnerOf(tab.id),
+                ).isNotEmpty,
+              ),
+              item(
+                TabMenuAction.closeToRight,
+                'Close tabs to the right',
+                enabled: closesToRight(
+                  tabs,
+                  tab.id,
+                  keep: split?.partnerOf(tab.id),
+                ).isNotEmpty,
+              ),
+            ],
+          ),
         ),
       ),
     ];

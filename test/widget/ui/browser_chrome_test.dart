@@ -91,6 +91,9 @@ class _FakeWebViewController implements WebViewControllerPort {
   Future<void> restorePageMenuSelection() async {}
 
   @override
+  Future<bool> keepSelectionForMenu() async => false;
+
+  @override
   Future<void> sendEditKey(PageEditKey key) async {}
 
   @override
@@ -741,6 +744,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(AppKeys.tabContextMenu), findsNothing);
     expect(tabManager.activeProfileTabs, hasLength(2));
+
+    // Esc closes it too, though something else (here the address bar) had
+    // the keyboard just before it opened.
+    await tester.tap(find.byKey(AppKeys.omniboxField));
+    await tester.pumpAndSettle();
+    await _rightClickTab(tester, b);
+    expect(find.byKey(AppKeys.tabContextMenu), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byKey(AppKeys.tabContextMenu), findsNothing);
   });
 
   testWidgets("Chrome's tab menu: split view items, Mute site, shortcuts", (

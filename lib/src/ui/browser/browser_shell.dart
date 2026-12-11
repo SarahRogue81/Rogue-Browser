@@ -524,6 +524,33 @@ class _BrowserShellState extends State<BrowserShell> {
     setState(() {});
   }
 
+  /// The page that had the keyboard when the tab menu opened, which gets it
+  /// back, with its selection, when the menu closes.
+  WebViewControllerPort? _pageBeforeTabMenu;
+
+  /// Rogue's menus are Flutter's, but Android sends keys to the view with
+  /// the focus, so a page with the keyboard would keep Esc from the tab menu.
+  void _pageKeyboardToMenu(String tabId) {
+    final controller = _controllersByTabId[tabId];
+    _pageBeforeTabMenu = null;
+    if (controller == null) return;
+    unawaited(
+      controller
+          .keepSelectionForMenu()
+          .then((had) {
+            if (had && mounted && !_disposed) _pageBeforeTabMenu = controller;
+          })
+          .catchError((Object _) {}),
+    );
+  }
+
+  void _pageKeyboardFromMenu() {
+    final controller = _pageBeforeTabMenu;
+    _pageBeforeTabMenu = null;
+    if (controller == null || _disposed) return;
+    unawaited(controller.restorePageMenuSelection().catchError((Object _) {}));
+  }
+
   /// Gives a web page's tab the keyboard once it is the one shown, as Chrome
   /// does for a tab opened from a link or switched to (the new tab page keeps
   /// the address bar's). Without it, browser shortcuts did nothing until the
@@ -2266,6 +2293,8 @@ class _BrowserShellState extends State<BrowserShell> {
                     activeTabId: activeTab.id,
                     onSelectTab: tabManager.selectTab,
                     onCloseTab: _closeTab,
+                    onMenuOpened: () => _pageKeyboardToMenu(activeTab.id),
+                    onMenuClosed: _pageKeyboardFromMenu,
                     onReorderTab: tabManager.reorderTab,
                     onNewTab: () => tabManager.createTab(),
                     onTabMenuAction: _onTabMenuAction,

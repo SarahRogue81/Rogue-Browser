@@ -209,6 +209,13 @@ class MethodChannelWebViewController implements WebViewControllerPort {
   }
 
   @override
+  Future<bool> keepSelectionForMenu() async {
+    _ensureNotDisposed();
+    return await _methodChannel.invokeMethod<bool>('keepSelectionForMenu') ??
+        false;
+  }
+
+  @override
   Future<void> sendEditKey(PageEditKey key) {
     _ensureNotDisposed();
     return _methodChannel.invokeMethod<void>('sendEditKey', <String, dynamic>{

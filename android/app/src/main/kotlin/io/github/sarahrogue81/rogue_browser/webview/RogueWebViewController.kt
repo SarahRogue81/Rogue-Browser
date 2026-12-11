@@ -584,6 +584,11 @@ class RogueWebViewController(
             "restorePageMenuSelection" -> {
                 (webView as RogueWebView).restorePageMenuSelection { result.success(null) }
             }
+            "keepSelectionForMenu" -> {
+                val hadKeyboard = webView.hasFocus()
+                if (hadKeyboard) (webView as RogueWebView).savePageMenuSelection()
+                result.success(hadKeyboard)
+            }
             "sendEditKey" -> {
                 val key = PageContextMenu.editKey(call.argument<String>("command") ?: "")
                 if (key != null) {

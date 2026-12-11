@@ -535,6 +535,13 @@ abstract interface class WebViewControllerPort {
   /// page menu opened (WebView clears it as the menu takes focus).
   Future<void> restorePageMenuSelection();
 
+  /// For a menu of Rogue's own (the tab menu) opening while this page has
+  /// the keyboard: saves the page's selection, as the page menu does, and
+  /// hands the keyboard to Rogue's UI so the menu gets Esc and arrow keys.
+  /// True if the page had the keyboard; then [restorePageMenuSelection]
+  /// gives it back when the menu closes.
+  Future<bool> keepSelectionForMenu();
+
   /// Sends the page the key chord for one of the page menu's editing items
   /// ([PageEditKey]), as typing it would.
   Future<void> sendEditKey(PageEditKey key);

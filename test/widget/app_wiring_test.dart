@@ -142,6 +142,9 @@ class _TestWebViewController implements WebViewControllerPort {
   Future<void> restorePageMenuSelection() async {}
 
   @override
+  Future<bool> keepSelectionForMenu() async => false;
+
+  @override
   Future<void> sendEditKey(PageEditKey key) async {}
 
   @override
