@@ -31,7 +31,7 @@ dependencies:
   flutter:
     sdk: flutter
   material_ui: ^1.1.0
-  archive: ^3.6.1
+  archive: ^4.7.1
   qr: ^4.0.0
   path: ^1.9.1
 
