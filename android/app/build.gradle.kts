@@ -99,7 +99,7 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // A real JavaScript engine, to run the content-script bootstrap against
     // a hostile page in JVM tests.
-    testImplementation("org.graalvm.polyglot:polyglot:24.2.2")
+    testImplementation("org.graalvm.polyglot:polyglot:25.6.5.1")
     testImplementation("org.graalvm.polyglot:js-community:24.2.2")
     // Real org.json for unit tests (android.jar only ships stubs).
     testImplementation("org.json:json:20250517")
