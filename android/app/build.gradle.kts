@@ -102,7 +102,7 @@ dependencies {
     testImplementation("org.graalvm.polyglot:polyglot:24.2.2")
     testImplementation("org.graalvm.polyglot:js-community:24.2.2")
     // Real org.json for unit tests (android.jar only ships stubs).
-    testImplementation("org.json:json:20250517")
+    testImplementation("org.json:json:20261213")
 }
 
 kotlin {
